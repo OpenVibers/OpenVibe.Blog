@@ -37,7 +37,7 @@ function formInput(body) {
 }
 
 function createEditorRoutes(ctx) {
-    const { config, store, blogs, posts, publication, access, people, viewers, effects, publicRoutes, limits, sharing } = ctx;
+    const { config, store, blogs, posts, publication, access, people, viewers, effects, publicRoutes, limits, sharing, apiKeys } = ctx;
     const router = express.Router();
     const form = express.urlencoded({ extended: false, limit: '600kb' });
     router.use(viewers.middleware({ services: false }));
@@ -123,6 +123,22 @@ function createEditorRoutes(ctx) {
         const official = await blogs.official();
         if (req.viewer.editorial && !mine.some((b) => b.id === official.id)) mine.unshift({ ...official, role: 'owner (staff)' });
         page(req, res, 'Write', editor.home({ viewer: req.viewer, blogs: mine, csrf: csrf(req), suggestedHandle: req.viewer.user && req.viewer.user.username ? String(req.viewer.user.username).toLowerCase() : '', message: flashOf(req) }));
+    }));
+
+    // ── Blog keys: a bot posts as you over the API (11-29) ──────
+    router.get('/keys', wrap(async (req, res) => {
+        page(req, res, 'Blog keys', editor.keysPage({ keys: apiKeys ? await apiKeys.list(req.viewer.subject) : [], csrf: csrf(req), message: flashOf(req), baseUrl: config.baseUrl }));
+    }));
+    router.post('/keys', wrap(async (req, res) => {
+        const b = formInput(req.body);
+        const { key, record } = await apiKeys.create(req.viewer, { label: b.label, ai: b.ai === '1' });
+        // Shown once, on this answer only: never in a URL, a log or the list.
+        res.set('Cache-Control', 'no-store');
+        page(req, res, 'Your new key', editor.keyMade({ key, record, baseUrl: config.baseUrl }));
+    }));
+    router.post('/keys/:id/revoke', wrap(async (req, res) => {
+        const ok = await apiKeys.revoke(req.viewer.subject, req.params.id);
+        res.redirect(303, `/write/keys?saved=${encodeURIComponent(ok ? 'Key revoked: it stops working now.' : 'That key was already revoked.')}`);
     }));
 
     router.post('/start', wrap(async (req, res) => {

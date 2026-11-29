@@ -95,7 +95,8 @@ async function createApp(opts = {}) {
     const auth = opts.auth || sso;
     // Warm the shared JWKS cache at boot (non-fatal if the Network is down).
     if (auth === sso) jwksClient(networkJwksUrl).keysForKid(null).catch(() => {});
-    const viewers = createViewerResolver({ auth, config, people });
+    const apiKeys = require('./domain/api-keys').createApiKeys({ store });
+    const viewers = createViewerResolver({ auth, config, people, keys: apiKeys });
     const worker = createWorker({ config, store, posts, media, outbox, log });
     await blogs.ensureOfficial();
 
@@ -113,7 +114,7 @@ async function createApp(opts = {}) {
     posts.setPublishGate(patchNotes.gate);
     // The AI desks (server/desks/): digests from Sources' items and the satire desk, beside the blogs.
     const desks = opts.desks || require('./desks/desks').createDesks({ config, store, fetchImpl, log });
-    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing };
+    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys };
 
     const app = express();
     app.disable('x-powered-by');

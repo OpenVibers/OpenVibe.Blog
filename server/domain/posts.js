@@ -180,6 +180,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             // OpenVibe.AI output (blog.draft_post): AI-generated, draft + noindex until a person reviews it.
             return authorship.record({ mode: 'ai', workflow: a.workflow, stubProvider: Boolean(a.stubProvider || a.stub_provider), source: a.source || null });
         }
+        // A person's bot with a Blog key made for an AI (11-29): AI-assisted, the person accountable, the key named.
+        if (viewer.via === 'key' && viewer.key && viewer.key.ai) {
+            return authorship.record({ mode: 'hybrid', authors: [subject], workflow: { id: 'blog.api_key', runId: viewer.key.id }, source: { label: viewer.key.label } });
+        }
         if (a.mode === 'hybrid' || (previous && (previous.mode === 'ai' || previous.mode === 'hybrid'))) {
             const workflow = a.workflow || (previous && previous.workflow);
             return authorship.record({ mode: 'hybrid', authors: [subject], workflow });
@@ -192,6 +196,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
 
     function authorLabel(viewer) {
         if (viewer.kind === 'service') return viewer.origin === 'ai' ? `${viewer.service} (ai)` : `${viewer.service} for ${viewer.subject}`;
+        if (viewer.via === 'key' && viewer.key) return `${viewer.subject} via key ${viewer.key.label}`.slice(0, 200);
         return viewer.subject;
     }
 
