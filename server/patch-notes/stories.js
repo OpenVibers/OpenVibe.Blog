@@ -178,8 +178,11 @@ const NEWNESS = /\b(new|adds?|added|first|lets? you|you can|your own|now (?:has|
 function scoreOf(group) {
     const sites = new Set(group.entries.map((e) => e.service)).size;
     const distinct = new Set(group.entries.map(sameKey)).size;
-    const fresh = group.entries.some((e) => NEWNESS.test(normaliseSubject(e))) ? 6 : 0;
-    return (group.kind === 'feature' ? 10 : 4) + fresh + Math.min(distinct, 8) * 4 + Math.min(sites, 10) * 1.5;
+    const fresh = group.entries.some((e) => NEWNESS.test(normaliseSubject(e))) ? 10 : 0;
+    // A sweep (one or two changes repeated on many sites: a text size, a glyph) is polish: it is worth a section, but
+    // after the things people can do now (11-29: the 12px sweep led the post and the new Antigravity harness was cut).
+    const sweep = distinct <= 2 && sites >= 5;
+    return (sweep ? 4 : group.kind === 'feature' ? 10 : 4) + fresh + Math.min(distinct, 8) * 4 + Math.min(sites, sweep ? 6 : 10) * 1.5;
 }
 
 /**

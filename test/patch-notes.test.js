@@ -66,6 +66,19 @@ const entry = (service, sha, subject, body = null) => ({
         assert.ok(!rollout.blocking.some((b) => b.code === 'story.old_news'), 'the day the rollout really happens, it is news');
     });
 
+    await check('something new outranks a sweep of one small change on many sites', async () => {
+        const sweep = Array.from({ length: 30 }, (_, i) => entry(`site${i}`, `a${String(i).padStart(39, '0')}`, `Text at the 12px floor: tags, units, chart days, chips (#${300 + i})`));
+        const fresh = [
+            entry('actor', 'b'.repeat(40), "Harnesses: Antigravity, Google's agent on your own account (#681)"),
+            entry('codes', 'c'.repeat(40), "Runner 0.17.0: Antigravity CLI, Google's agent on your own account (#591)"),
+        ];
+        const map = build([...sweep, ...fresh]);
+        assert.ok(/Antigravity/.test(map.stories[0].title), map.stories.map((s) => `${s.score} ${s.title}`).join(' | '));
+        assert.ok(map.stories.some((s) => /12px floor/.test(s.title)), 'the sweep is still a story');
+        const brief = briefFor({ map, voice: seedCard(), blog: { handle: 'openvibe' } });
+        assert.ok(/for EVERY story below, in the order given/.test(brief) && /true to the changes/.test(brief));
+    });
+
     await check('the brief keeps the voice card on a long day: stories take only the room left', async () => {
         const many = Array.from({ length: 80 }, (_, i) => entry(`site${i % 20}`, String(i).padStart(40, '0'), `Feature ${i}: a new page with its own gallery for members number${i} widget${i % 7}`));
         const brief = briefFor({ map: build(many, { maxStories: 8 }), voice: seedCard(), blog: { handle: 'openvibe' } });
