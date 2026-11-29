@@ -8,6 +8,8 @@
  *   node scripts/patch-notes.js --dry-run       # print the post, write nothing
  *   node scripts/patch-notes.js --reason manual # what the changelog row records
  *   node scripts/patch-notes.js --publish-waiting 30  # auto-publish the finished days' waiting drafts of the last 30
+ *   node scripts/patch-notes.js --rewrite pst_…       # rewrite one of the pipeline's posts from its commits (v3)
+ *   node scripts/patch-notes.js --rewrite-recent 14   # rewrite the pipeline's published posts of the last 14 days
  *                                               # days (each dated to its own day), as BLOG_AUTO_PUBLISH would
  *
  * Runs with the service's environment (DATABASE_URL, OV_OAUTH_CLIENT_SECRET, OV_AI_INTERNAL_URL) and its outbox.
@@ -21,6 +23,13 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
     const { ctx } = await createApp();
     try {
         const reason = opt('reason') || 'manual';
+        if (args.includes('--rewrite') || args.includes('--rewrite-recent')) {
+            const out = args.includes('--rewrite')
+                ? [await ctx.patchNotes.rewrite(opt('rewrite'), { useAi: !args.includes('--no-ai') })]
+                : await ctx.patchNotes.rewriteRecent({ days: Number(opt('rewrite-recent')) || 14, useAi: !args.includes('--no-ai') });
+            console.log(JSON.stringify(out, null, 2));
+            return;
+        }
         if (args.includes('--publish-waiting')) {
             const days = Math.max(1, Math.min(60, Number(opt('publish-waiting')) || 30));
             const out = await ctx.patchNotes.autoPublish({ days, force: true });

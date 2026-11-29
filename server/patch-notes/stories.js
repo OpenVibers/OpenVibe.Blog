@@ -2,10 +2,10 @@
 /**
  * Patch notes v2, steps 4–6: commits become stories (devblog §3.2).
  *
- * The unit is a workstream, not a commit. Entries cluster by intent first (text.intentOf), then by an explicit
- * `Workstream:` trailer, then by a package they share; a gap of more than 72 hours starts a new cluster. Each
- * cluster is classified (feature | fix | chore | internal) and ranked by player impact — how many sites it reaches,
- * how many commits carry it, and how central the page is — not by how many lines the diff had. A 2,000-line
+ * The unit is a story, not a commit, and the batch decides the stories (v3, 11-29): the same change on several sites,
+ * commits that share a distinctive word, or an explicit `Workstream:` trailer; a gap of more than 72 hours starts a
+ * new one. Each is classified (feature | fix | chore | internal) and ranked by reader impact — something new first,
+ * then how many sites it reaches and how many commits carry it — never by how many lines the diff had. A 2,000-line
  * dependency bump is not a story; it is Under the hood.
  *
  * build(entries) → {
@@ -14,8 +14,8 @@
  *   chores:       lockfiles, package versions and docs (one Under the hood paragraph)
  *   internal:     no user-visible surface (not written about; in the full list)
  * }
- * The four workstreams the 29–30 October batch is known by have fixed headlines; every other one gets a headline
- * from its first subject, because a headline nobody recognises is worse than a plain one.
+ * Headlines come from the commits themselves: v2's fixed October headlines ("One sign-in, N sites", "The design system,
+ * now as tools") were re-used for any day that touched those words, and announced old features as news.
  */
 const { normaliseSubject, intentOf, siteLabel } = require('./text');
 
@@ -33,85 +33,133 @@ function words(n) {
 }
 const plural = (n, one, many = `${one}s`) => (n === 1 ? one : many);
 
-/** How central and how visible a workstream is (ranking is player impact, never line count). */
-const WEIGHT = { 'sign-in': 30, 'phone-home': 25, touch: 20, orbit: 35, comfort: 10, mcp: 8, outbox: 5, docs: 0, chore: 0, other: 4 };
-const HEADLINES = {
-    'sign-in': (n) => `One sign-in, ${words(n)} ${plural(n, 'site')}`,
-    touch: '44px, or it doesn\'t count',
-    'phone-home': 'Homes that scroll sideways',
-    orbit: 'The orbit stays put',
-    comfort: 'Comfort settings that follow you',
-    mcp: 'The design system, now as tools',
+// Words too common to tie two changes together ("page", "now", "every"): a story is made of changes that share
+// something specific, like "Antigravity" or "deep search".
+const STOP = new Set(('the and with from that this then than they them their there these those into onto over under '
+    + 'when what which while where each every more less most only never ever also just like your yours ours have been '
+    + 'were will would could should about after before again once still even same other others page pages site sites '
+    + 'home homes open opens opened shows show shown says said gets gives takes keeps runs made make makes work works '
+    + 'down back away here thing things part parts first last next one two three four five whole some many much does '
+    + 'done doing being able now new adds added text link links card cards list lists name names button buttons phone '
+    + 'phones desktop tablet screen screens people person someone anyone everyone time times view views reads read '
+    + 'answer answers their its theirs size sizes look looks line lines row rows rest left right says tells instead '
+    + 'without within across behind beside below above along onto upon openvibe openvibers network service services').split(/\s+/));
+
+/** The distinctive words of a commit subject (lower case, four letters or more, no stop words, no version). */
+function tokensOf(entry) {
+    const s = normaliseSubject(entry).toLowerCase().replace(/v?\d+\.\d+(?:\.\d+)?/g, ' ');
+    return new Set((s.match(/[a-z][a-z0-9-]{3,}/g) || []).map((w) => w.replace(/-+$/, '')).filter((w) => w.length >= 4 && !STOP.has(w)));
+}
+
+/**
+ * A subject without versions and package paths, for spotting the same change on several sites. A name of three words
+ * or more before a colon is the change's own name ("Text at the 12px floor: the sizes the first pass missed").
+ */
+const sameKey = (entry) => {
+    const s = normaliseSubject(entry).toLowerCase();
+    const head = s.split(':')[0];
+    const base = s.includes(':') && head.trim().split(/\s+/).length >= 3 ? head : s;
+    return base.replace(/openvibe-[a-z]+(?:\/[a-z-]+)?/g, '').replace(/v?\d+\.\d+(?:\.\d+)?/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 };
 
+/** A headline from the change itself: the subject the story's commits share, else its most connected one. */
 function headlineFor(key, entries) {
-    const sites = new Set(entries.map((e) => e.service)).size;
-    // "Wider than a phone" is a fit fix, not a sideways row: say which one this round is.
-    if (key === 'phone-home' && entries.every((e) => /wider than a phone/i.test(String(e.subject)))) return 'Homes that fit a phone';
-    const h = HEADLINES[key];
-    if (typeof h === 'function') return h(sites);
-    if (h) return h;
-    const first = normaliseSubject(entries[0]);
-    const short = first.length > 64 ? `${first.slice(0, 61).replace(/[,;:\s]+$/, '')}…` : first;
-    return short.charAt(0).toUpperCase() + short.slice(1);
+    const counts = new Map();
+    for (const e of entries) counts.set(sameKey(e), (counts.get(sameKey(e)) || 0) + 1);
+    let lead = entries[0];
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (top && top[1] > 1) lead = entries.find((e) => sameKey(e) === top[0]);
+    else if (entries.length > 2) {
+        const toks = entries.map(tokensOf);
+        let best = -1;
+        entries.forEach((e, i) => {
+            const shared = [...toks[i]].filter((w) => toks.some((o, j) => j !== i && o.has(w))).length;
+            if (shared > best) { best = shared; lead = e; }
+        });
+    }
+    // No package paths, versions or parentheses (an audit's name, a rule number, an API path): those are the list's.
+    let s = normaliseSubject(lead).replace(/:\s*openvibe-[a-z]+(?:\/[a-z-]+)?\s+v?\d+(?:\.\d+)*.*$/i, '').replace(/\s+v?\d+\.\d+\.\d+\b/g, '')
+        .replace(/\s*\([^)]*\)/g, '').replace(/\s*;.*$/, '').trim();
+    if (s.length > 72) s = `${s.slice(0, 69).replace(/[,;:\s]+[^,;:\s]*$/, '')}…`;
+    return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 /** A commit subject that is only housekeeping: a version, a lockfile, docs, tests, CI, a merge. */
 function isChoreKind(kind) { return kind === 'chore'; }
 
 /**
- * One story per intent (or explicit Workstream trailer), split when its entries are more than 72 hours apart.
+ * Stories from the batch itself. Chores go together, internal changes stay apart, an explicit Workstream trailer
+ * groups its commits, and the rest join when they are the same change on several sites (the same subject) or share a
+ * distinctive word that only a few commits use ("antigravity", "deep"). A gap of more than 72 hours splits a story.
  * `entries` carry service, repo, sha, subject, body?, files?, deployed_at.
  */
 function cluster(entries) {
-    const sorted = [...entries]
+    const list = [...entries]
         .map((e) => ({ ...e, _at: Date.parse(e.deployed_at || e.committed_at || 0) || 0 }))
         .sort((a, b) => a._at - b._at);
+    const info = list.map((e) => ({ e, ...intentOf(e) }));
+    const parent = info.map((_, i) => i);
+    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    const join = (a, b) => { const x = find(a); const y = find(b); if (x !== y) parent[Math.max(x, y)] = Math.min(x, y); };
+    const open = info.map((x, i) => i).filter((i) => !info[i].explicit && (info[i].kind === 'feature' || info[i].kind === 'fix'));
+    // The same change on several sites (a rollout) is one story.
+    const bySame = new Map();
+    for (const i of open) {
+        const k = sameKey(info[i].e);
+        if (!k) continue;
+        if (bySame.has(k)) join(bySame.get(k), i); else bySame.set(k, i);
+    }
+    // A distinctive word a few commits share ties them: each commit joins the group of its rarest shared word (its
+    // anchor), and only that one, so groups never chain into each other ("SEO" to "Video" to "times" on a busy day).
+    const toks = new Map(open.map((i) => [i, tokensOf(info[i].e)]));
+    const subjectsWith = new Map();
+    for (const i of open) for (const w of toks.get(i)) {
+        if (!subjectsWith.has(w)) subjectsWith.set(w, new Set());
+        subjectsWith.get(w).add(sameKey(info[i].e));
+    }
+    const rollout = new Set([...bySame.keys()].filter((k) => open.filter((i) => sameKey(info[i].e) === k).length > 1));
+    const anchorOf = new Map();
+    for (const i of open) {
+        if (rollout.has(sameKey(info[i].e))) continue;
+        const words = [...toks.get(i)].filter((w) => { const n = subjectsWith.get(w).size; return n >= 2 && n <= 4; })
+            .sort((a, b) => subjectsWith.get(a).size - subjectsWith.get(b).size || b.length - a.length || a.localeCompare(b));
+        if (words.length) anchorOf.set(i, words[0]);
+    }
+    const byAnchor = new Map();
+    for (const [i, w] of anchorOf) {
+        if (byAnchor.has(w)) join(byAnchor.get(w), i); else byAnchor.set(w, i);
+    }
     const groups = new Map();
-    for (const e of sorted) {
-        const { intent: key, kind } = intentOf(e);
-        if (!groups.has(key)) groups.set(key, { key, kind, entries: [], lastAt: 0 });
-        const g = groups.get(key);
-        // A workstream is one intent within 72 hours; a later commit of the same words is a new round.
-        if (g.entries.length && e._at - g.lastAt > WINDOW_MS) {
-            let n = 2;
-            while (groups.has(`${key}#${n}`)) n++;
-            groups.set(`${key}#${n}`, { key, kind, entries: [e], lastAt: e._at });
-            continue;
-        }
-        g.entries.push(e); g.lastAt = e._at;
-    }
-    return [...groups.values()];
-}
-
-/**
- * The module a commit belongs to, when it names one: `openvibe-sdk/sso`, `server/auth/sso.js` and
- * "sign-in" are the same workstream. Kept narrow on purpose — `public/css/app.css` is shared by most
- * sites and would merge unrelated stories.
- */
-function packageKey(entry) {
-    const subject = String(entry.subject || '');
-    if (/\bopenvibe-sdk\/sso\b/i.test(subject) || /\bsign[- ]?in\b|\bsso\b|\boauth\b/i.test(subject)) return 'sso';
-    for (const f of Array.isArray(entry.files) ? entry.files : []) {
-        if (/(?:^|\/)server\/auth\/sso\.[cm]?js$/.test(f) || /openvibe-sdk\/sso/i.test(f)) return 'sso';
-    }
-    return null;
-}
-
-/** Two rounds of the same module merge; the groups' entries keep their order. */
-function mergeByPackage(groups) {
+    info.forEach((x, i) => {
+        let key;
+        if (x.explicit) key = x.intent;
+        else if (x.kind === 'chore') key = x.intent === 'docs' ? 'docs' : 'chore';
+        else if (x.kind === 'internal') key = `internal:${x.e.sha || i}`;
+        else key = `story:${find(i)}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(x);
+    });
     const out = [];
-    for (const g of groups) {
-        if (g.kind === 'chore') { out.push(g); continue; }
-        const keys = new Set(g.entries.map(packageKey).filter(Boolean));
-        if (!keys.size) { out.push(g); continue; }
-        const hit = out.find((x) => x.kind !== 'chore' && x.entries.some((e) => keys.has(packageKey(e))));
-        if (hit) { hit.entries.push(...g.entries); hit.lastAt = Math.max(hit.lastAt, g.lastAt); } else out.push(g);
+    for (const [key, members] of groups) {
+        let cur = null;
+        for (const x of members) {
+            // A later commit of the same story more than 72 hours on is a new round.
+            if (!cur || x.e._at - cur.lastAt > WINDOW_MS) {
+                let k = key;
+                let n = 2;
+                while (cur && out.some((g) => g.key === k)) k = `${key}#${n++}`;
+                cur = { key: k, kind: x.kind, explicit: Boolean(x.explicit), entries: [], lastAt: 0 };
+                out.push(cur);
+            }
+            cur.entries.push(x.e);
+            cur.lastAt = x.e._at;
+            if (x.kind === 'feature') cur.kind = 'feature';
+        }
     }
     return out;
 }
 
-/** A shared package pulls two commits of different intents together only when both are chores. */
+/** Two rounds of an explicit workstream merge; chores go together. Kept for callers of v2's names. */
 function mergeSharedChores(groups) {
     const chores = groups.filter((g) => isChoreKind(g.kind));
     if (chores.length < 2) return groups;
@@ -120,18 +168,27 @@ function mergeSharedChores(groups) {
     return [...rest, { key: 'chore', kind: 'chore', entries: all, lastAt: Math.max(...all.map((e) => Date.parse(e.deployed_at) || 0)) }];
 }
 
+// Words that say a reader can do something they could not before.
+const NEWNESS = /\b(new|adds?|added|first|lets? you|you can|your own|now (?:has|shows|lists|opens|runs|answers|takes|works|reads)|opens? up|gets? (?:its|a|an) own)\b/i;
+
+/**
+ * Reader impact: something new first, then how much distinct work the story holds, then reach. A sweep that repeats
+ * one small change on twenty sites counts its sites, but less than several different changes to one thing.
+ */
 function scoreOf(group) {
     const sites = new Set(group.entries.map((e) => e.service)).size;
-    const weight = WEIGHT[group.key] == null ? WEIGHT.other : WEIGHT[group.key];
-    return sites * 10 + group.entries.length * 2 + weight + (group.kind === 'fix' ? 5 : 0);
+    const distinct = new Set(group.entries.map(sameKey)).size;
+    const fresh = group.entries.some((e) => NEWNESS.test(normaliseSubject(e))) ? 6 : 0;
+    return (group.kind === 'feature' ? 10 : 4) + fresh + Math.min(distinct, 8) * 4 + Math.min(sites, 10) * 1.5;
 }
 
 /**
  * The whole batch as a story map. `maxStories` caps the H2s; every user-visible entry outside them becomes an
- * "Also shipped" line, so nothing with a user-facing surface disappears.
+ * "Also shipped" line, so nothing with a user-facing surface disappears. A story is two or more commits, or one
+ * that adds something a reader can use; any other single change is an Also shipped line.
  */
 function build(entries, { maxStories = 6 } = {}) {
-    const groups = mergeSharedChores(mergeByPackage(cluster(entries)));
+    const groups = mergeSharedChores(cluster(entries));
     const stories = [];
     const also = [];
     const chores = [];
@@ -139,8 +196,7 @@ function build(entries, { maxStories = 6 } = {}) {
     for (const g of groups) {
         if (g.kind === 'chore') { chores.push(g); continue; }
         if (g.kind === 'internal' || baseKeyOf(g.key) === 'outbox') { internal.push(g); continue; }
-        // "Other" is not a workstream: unrelated one-off changes would be merged by site count alone.
-        if (baseKeyOf(g.key) === 'other') { also.push(...g.entries); continue; }
+        if (g.entries.length < 2 && !g.explicit && !(g.kind === 'feature' && NEWNESS.test(normaliseSubject(g.entries[0])))) { also.push(...g.entries); continue; }
         stories.push(g);
     }
     for (const s of stories) {
@@ -164,4 +220,4 @@ function sitesSentence(entries) {
     return `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
 }
 
-module.exports = { build, cluster, words, plural, sitesSentence, headlineFor, WEIGHT, WINDOW_MS };
+module.exports = { build, cluster, words, plural, sitesSentence, headlineFor, tokensOf, WINDOW_MS };
