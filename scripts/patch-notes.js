@@ -60,7 +60,10 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
         console.error(`[patch-notes] ${err.message}`);
         process.exitCode = 1;
     } finally {
-        await ctx.store.close();
+        // The pool's end waits for every borrowed connection; one never given back held the process for an hour on
+        // 11-29 (--rewrite-recent had finished; the sharing loops kept logging against the closed pool). Five seconds,
+        // then out.
+        await require('../server/one-off').closeWithin(() => ctx.store.close(), 5000);
     }
     // A one-off process: the AI/HTTP keep-alive sockets and the outbox's timers would hold it open.
     process.exit(process.exitCode || 0);
