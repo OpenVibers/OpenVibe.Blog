@@ -284,7 +284,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 args.push(restrictedAuthor);
             } else where.push("p.visibility = 'public'");
             if (service) { where.push('EXISTS (SELECT 1 FROM blog_devblog_slots ds WHERE ds.post_id = p.id AND ds.service = ?)'); args.push(service); }
-            if (categorySlug) { where.push("EXISTS (SELECT 1 FROM blog_term_links l JOIN blog_terms t ON t.id = l.term_id WHERE l.entity_id = p.id AND t.slug = ? AND t.vocabulary <> 'tag')"); args.push(categorySlug); }
+            // 'devblog' (11-29) also holds the network's update posts (linked to the commits they cover): every one wears the
+            // Devblog badge, and the Devblog tab said "Nothing published here yet" because they predate the category.
+            if (categorySlug === 'devblog') { where.push("(EXISTS (SELECT 1 FROM blog_term_links l JOIN blog_terms t ON t.id = l.term_id WHERE l.entity_id = p.id AND t.slug = ? AND t.vocabulary <> 'tag') OR EXISTS (SELECT 1 FROM changelog_entries e WHERE e.post_id = p.id))"); args.push(categorySlug); }
+            else if (categorySlug) { where.push("EXISTS (SELECT 1 FROM blog_term_links l JOIN blog_terms t ON t.id = l.term_id WHERE l.entity_id = p.id AND t.slug = ? AND t.vocabulary <> 'tag')"); args.push(categorySlug); }
             if (blogId) { where.push('p.blog_id = ?'); args.push(blogId); }
             if (seriesId) { where.push('p.series_id = ?'); args.push(seriesId); }
             if (authorSubject) { where.push('p.author_subject = ?'); args.push(authorSubject); }
