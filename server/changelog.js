@@ -487,9 +487,22 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
      * is the card image. `reading` extracts the art and the URL from the revision.
      */
     async function newestDevblog(service) {
-        if (!service || !reading || !posts || !blogs) return null;
+        if (!reading || !posts || !blogs) return null;
         const blog = await blogs.byHandle(c.blogHandle) || (c.blogHandle === config.official.handle ? await blogs.ensureOfficial() : null);
         if (!blog) return null;
+        // Network-wide (11-29): no site named, the newest published update of the whole network (Network's own "What's new"
+        // and /updates lead; the list without a site was empty, the daily updates predating the Devblog category).
+        if (!service) {
+            const row = await db.prepare(`SELECT p.* FROM blog_posts p
+                WHERE p.blog_id = ? AND p.state = 'published' AND p.visibility = 'public' AND p.deleted_at IS NULL
+                  AND EXISTS (SELECT 1 FROM changelog_entries e WHERE e.post_id = p.id)
+                ORDER BY p.published_at DESC LIMIT 1`).get(blog.id);
+            const it = row ? (await reading.listItems([row]))[0] || null : null;
+            if (!it || !it.rev) return null;
+            const at = it.post.published_at || it.post.first_published_at || null;
+            return { service: null, title: it.rev.fields.title || null, teaser: it.rev.fields.summary || null, date: at ? new Date(at).toISOString() : null,
+                url: `${String(config.baseUrl || '').replace(/\/+$/, '')}${it.url}`, hero_image_url: it.art ? it.art.url : null, art: it.rev.fields.art || null, site: it.rev.fields.site || null };
+        }
         const tag = await store.taxonomy.bySlug('tag', String(service));
         const { posts: rows } = tag ? await posts.listPublished({ blogId: blog.id, termIds: [tag.id], limit: 10 }) : { posts: [] };
         const items = rows.length ? await reading.listItems(rows) : [];
