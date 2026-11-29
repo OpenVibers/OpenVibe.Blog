@@ -35,6 +35,9 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         waiting: db.prepare(`SELECT d.post_id FROM blog_patch_note_drafts d JOIN blog_posts p ON p.id = d.post_id
             WHERE d.blog_id = ? AND p.state = 'draft' ORDER BY d.created_at DESC`),
         reviewed: db.prepare('SELECT 1 AS x FROM blog_post_reviews WHERE entity_id = ? LIMIT 1'),
+        // A review by anyone but OpenVibe's AI editor (auto-publish's own approval does not take a draft out of its hands).
+        reviewedByOthers: db.prepare("SELECT 1 AS x FROM blog_post_reviews WHERE entity_id = ? AND NOT (reviewer = 'svc:blog-editor') LIMIT 1"),
+        editorApproved: db.prepare("SELECT 1 AS x FROM blog_post_reviews WHERE entity_id = ? AND reviewer = 'svc:blog-editor' AND revision = ? AND decision = 'approved' LIMIT 1"),
     };
     const parse = (v) => (v == null ? null : typeof v === 'string' ? JSON.parse(v) : v);
 
@@ -192,7 +195,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
     const pipelineAuthor = (rev) => /^svc:patch-notes( |$)/.test(String((rev && rev.author) || ''));
 
     /** The waiting drafts nobody has touched (one revision, the pipeline's; no review), newest first, with their day. */
-    async function waitingDrafts(blog) {
+    async function waitingDrafts(blog, { editorOk = false } = {}) {
         if (!changelog || !changelog.entriesOf) return [];
         const out = [];
         for (const r of await q.waiting.all(blog.id)) {
@@ -200,7 +203,9 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             if (!post || post.state !== 'draft') continue;
             const head = await posts.head(post);
             if (!head || head.number !== 1 || !pipelineAuthor(head)) continue;
-            if (await q.reviewed.get(post.id)) continue;
+            // 11-29: auto-publish's own approval keeps a draft in its hands (a publish that failed after it, as the 50
+            // sources did, is tried again); any other review gives it to that person.
+            if (await (editorOk ? q.reviewedByOthers : q.reviewed).get(post.id)) continue;
             const owned = await changelog.entriesOf(post.id);
             if (!owned.length) continue;
             out.push({ post, entries: owned, day: dayOf(owned) });
@@ -224,7 +229,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const since = new Date(store.now() - days * 86400000).toISOString().slice(0, 10);
         const out = [];
         const latest = new Map();
-        for (const d of await waitingDrafts(blog)) {
+        for (const d of await waitingDrafts(blog, { editorOk: true })) {
             if (!d.day || d.day >= today || d.day < since) continue;
             if (!latest.has(d.day)) latest.set(d.day, d);
         }
@@ -233,8 +238,15 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             const result = await api.gate(d.post, rev);
             const left = ((result && result.blocking) || []).filter((b) => !/^review\./.test(b.code));
             if (left.length) { out.push({ post: d.post.id, day, published: false, blocking: [...new Set(left.map((b) => b.code))] }); continue; }
-            await posts.reviewAsEditor(d.post, { revision: rev.number, decision: 'approved', note: 'Automatic: the voice, links, alt text and content checks passed (BLOG_AUTO_PUBLISH).' });
-            await posts.publish({ kind: 'user', subject: owner }, d.post, { revision: rev.number });
+            if (!await q.editorApproved.get(d.post.id, rev.number)) {
+                await posts.reviewAsEditor(d.post, { revision: rev.number, decision: 'approved', note: 'Automatic: the voice, links, alt text and content checks passed (BLOG_AUTO_PUBLISH).' });
+            }
+            try { await posts.publish({ kind: 'user', subject: owner }, d.post, { revision: rev.number }); }
+            catch (err) {
+                log.warn && log.warn(`[patch-notes] auto-publish of ${d.post.id} (${day}) failed: ${err.code || err.message}`);
+                out.push({ post: d.post.id, day, published: false, error: err.code || err.message });
+                continue;
+            }
             log.log && log.log(`[patch-notes] auto-published ${d.post.id} (${day})`);
             out.push({ post: d.post.id, day, published: true });
         }
