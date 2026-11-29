@@ -58,7 +58,10 @@ function factsOf(entry, max = 2) {
         .map((l) => l.trim())
         .filter((l) => l && !/^[-*]\s/.test(l) && !/^(what this buys|the site's own copy|move the site's own copy)/i.test(l) && l.length > 40)
         // A squash merge's body starts with the subject again: that is the list's line, not a fact.
-        .filter((l) => !/\(#\d+\)\s*$/.test(l) && !l.toLowerCase().startsWith(normaliseSubject(entry).toLowerCase().slice(0, 30)));
+        .filter((l) => !/\(#\d+\)\s*$/.test(l) && !l.toLowerCase().startsWith(normaliseSubject(entry).toLowerCase().slice(0, 30)))
+        // A line the phrase check would stop (a commit's own jargon: "entry", "fleet audit") is not quoted to readers
+        // (11-29: the 7 November update could not be rewritten, AI or not, because its facts carried "entry").
+        .filter((l) => !require('./slop').scan({ body: l }).blocking.length);
     return lines.slice(0, max).map(sentence);
 }
 
