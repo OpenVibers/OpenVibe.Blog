@@ -52,6 +52,22 @@ const entry = (service, sha, subject, day) => ({
         assert.strictEqual(await t.ctx.changelog.newestDevblog('wiki'), null, 'a site it does not cover has none');
     });
 
+    await check('a publish that failed after the AI editor approved is tried again, approved once', async () => {
+        await insert([entry('chat', 'b'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#80)', day(2))]);
+        const rows = await t.ctx.changelog.pendingEntries();
+        const d = await t.ctx.patchNotes.draftPending({ entries: rows.filter((r) => r.sha === 'b'.repeat(40)), pullRequests: [], useAi: false, reason: 'test', noFold: true });
+        const real = t.ctx.posts.publish;
+        t.ctx.posts.publish = async () => { throw Object.assign(new Error('at most 50 provenance references'), { code: 'request.invalid' }); };
+        let out;
+        try { out = await t.ctx.patchNotes.autoPublish({ days: 3 }); } finally { t.ctx.posts.publish = real; }
+        assert.ok(out.find((x) => x.post === d.post.id && x.published === false && x.error), JSON.stringify(out));
+        assert.strictEqual((await t.ctx.posts.get(d.post.id)).state, 'draft');
+        const again = await t.ctx.patchNotes.autoPublish({ days: 3 });
+        assert.ok(again.find((x) => x.post === d.post.id && x.published), `tried again: ${JSON.stringify(again)}`);
+        const reviews = await db.prepare('SELECT COUNT(*) AS n FROM blog_post_reviews WHERE entity_id = ?').get(d.post.id);
+        assert.strictEqual(Number(reviews.n), 1, 'approved once');
+    });
+
     await check('a draft something else blocks stays a draft; today\'s waits', async () => {
         await insert([entry('play', 'e'.repeat(40), 'Uploads: delve into the tapestry of file pickers (#87)', day(2)), entry('help', 'f'.repeat(40), 'Touch targets on phones (#135)', day(0))]);
         const rows = await t.ctx.changelog.pendingEntries();
