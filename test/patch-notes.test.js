@@ -89,6 +89,18 @@ const entry = (service, sha, subject, body = null) => ({
         assert.strictEqual(sentenceCase('Chat reaches the share sheet on OpenVibe.Video', []), 'Chat reaches the share sheet on OpenVibe.Video', 'mostly lower case: untouched');
     });
 
+    await check('a commit line the phrase check would stop is never quoted to readers', async () => {
+        const day = [
+            { ...entry('help', '1'.repeat(40), 'Answers: every answer says when it last changed (#201)'), body: 'We leverage the new freshness stamp to tell readers how old an answer is.\nEvery answer now shows the day it last changed, in the reader\'s own time.' },
+            { ...entry('help', '2'.repeat(40), 'Answers: the date links to what changed (#202)'), body: 'The date under each answer links to the list of its changes since it was written.' },
+        ];
+        const doc = compose({ map: build(day), voice: { card: seedCard() }, pulls: [] });
+        const story = doc.body.split('<details>')[0];
+        assert.ok(!/leverage/i.test(story), story);
+        assert.ok(/shows the day it last changed/.test(story), 'the clean line is still quoted');
+        assert.ok(!scan({ title: doc.title, dek: doc.dek, body: doc.body }).blocking.length, 'the plain post passes the phrase check');
+    });
+
     await check('the brief keeps the voice card on a long day: stories take only the room left', async () => {
         const many = Array.from({ length: 80 }, (_, i) => entry(`site${i % 20}`, String(i).padStart(40, '0'), `Feature ${i}: a new page with its own gallery for members number${i} widget${i % 7}`));
         const brief = briefFor({ map: build(many, { maxStories: 8 }), voice: seedCard(), blog: { handle: 'openvibe' } });
