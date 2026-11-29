@@ -7,6 +7,8 @@
  *   node scripts/patch-notes.js --no-ai         # the deterministic post
  *   node scripts/patch-notes.js --dry-run       # print the post, write nothing
  *   node scripts/patch-notes.js --reason manual # what the changelog row records
+ *   node scripts/patch-notes.js --publish-waiting 30  # auto-publish the finished days' waiting drafts of the last 30
+ *                                               # days (each dated to its own day), as BLOG_AUTO_PUBLISH would
  *
  * Runs with the service's environment (DATABASE_URL, OV_OAUTH_CLIENT_SECRET, OV_AI_INTERNAL_URL) and its outbox.
  */
@@ -19,6 +21,13 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
     const { ctx } = await createApp();
     try {
         const reason = opt('reason') || 'manual';
+        if (args.includes('--publish-waiting')) {
+            const days = Math.max(1, Math.min(60, Number(opt('publish-waiting')) || 30));
+            const out = await ctx.patchNotes.autoPublish({ days, force: true });
+            for (const r of out) console.log(`${r.day} ${r.post} ${r.published ? 'published' : `waits: ${(r.blocking || [r.error]).join(', ')}`}`);
+            console.log(`${out.filter((r) => r.published).length} of ${out.length} published`);
+            return;
+        }
         if (args.includes('--dry-run')) {
             const blog = await ctx.blogs.byHandle(ctx.config.changelog.blogHandle) || await ctx.blogs.ensureOfficial();
             let entries = await ctx.changelog.pendingEntries();
