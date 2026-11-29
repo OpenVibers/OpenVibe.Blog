@@ -435,7 +435,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         },
 
         /** The idempotent effect: revision N is the published one. Returns { changed, post }. */
-        async applyPublish(postId, revisionNumber, actor, { traceparent } = {}) {
+        // at (11-29): when the post counts as published, for the pipeline's own posts only (auto-publish dates a day's
+        // update to that day); never later than now. The HTTP routes never pass it.
+        async applyPublish(postId, revisionNumber, actor, { traceparent, at } = {}) {
             return await store.tx(async () => {
                 const post = await q.byId.get(postId);
                 if (!post || post.state === 'deleted') throw new ApiError(409, 'post.deleted', 'The post was deleted');
@@ -454,11 +456,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 }
                 const before = publication.snapshot(await blogOf(post), post);
                 const now = store.now();
+                const when = Number.isFinite(at) && at > 0 && at < now ? at : now;
                 await db.prepare(`UPDATE blog_posts SET state = 'published', published_revision = ?, first_published_at = COALESCE(first_published_at, ?),
-                            published_at = ?, updated_at = ? WHERE id = ?`).run(rev.number, now, now, now, post.id);
+                            published_at = ?, updated_at = ? WHERE id = ?`).run(rev.number, when, when, now, post.id);
                 // Publishing a draft that was never shared widens it to the visibility the author chose.
                 if (sharing) await sharing.syncAudience(post.id, post.visibility);
-                const out = await publication.afterChange(before, post.id, { actor, traceparent });
+                // Dated more than two days back: published quietly (no product event; publication.afterChange).
+                const out = await publication.afterChange(before, post.id, { actor, traceparent, quiet: now - when > 2 * 86400000 });
                 return { changed: true, post: out.post };
             });
         },
@@ -476,13 +480,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             });
         },
 
-        async publish(viewer, post, { revision } = {}, ctx = {}) {
+        async publish(viewer, post, { revision, at } = {}, ctx = {}) {
             actingSubject(viewer);
             if (!await access.canWrite(store, viewer, await blogOf(post), 'publish', post)) throw new ApiError(403, 'post.forbidden', 'You cannot publish this post');
             const n = revision == null || revision === '' ? null : parseInt(revision, 10);
             return await store.tx(async () => {
                 await store.scheduler.cancelPending(post.id, 'publish');
-                return await api.applyPublish(post.id, n, viewer, ctx);
+                return await api.applyPublish(post.id, n, viewer, { ...ctx, at });
             });
         },
 

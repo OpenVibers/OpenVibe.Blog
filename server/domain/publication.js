@@ -187,7 +187,9 @@ function createPublication({ store, config, outbox, indexnow }) {
      * Emit the product event for a transition (blog.post.published|updated|unpublished|deleted),
      * and re-sync Search. Inside the caller's transaction, after the row changed.
      */
-    async function afterChange(before, postId, { actor, traceparent } = {}) {
+    // quiet (11-29): a post published long after its day (the backlog of daily updates) changes its page, the sitemap
+    // ping and Search, but sends no product event: feeds and followers do not get twenty old posts as new at once.
+    async function afterChange(before, postId, { actor, traceparent, quiet = false } = {}) {
         const post = await db.prepare('SELECT * FROM blog_posts WHERE id = ?').get(postId);
         const blog = await blogById.get(post.blog_id);
         const after = snapshot(blog, post);
@@ -196,7 +198,7 @@ function createPublication({ store, config, outbox, indexnow }) {
         let event = null;
         if (action) {
             const { doc, decision } = await documentFor(blog, post, { forSearch: false });
-            event = await outbox.emit(hooks.publicationEvent({
+            if (!quiet) event = await outbox.emit(hooks.publicationEvent({
                 product: OWNER, type: 'post', action, id: post.id, revision: post.published_revision || 0,
                 actor: actorRef(actor), document: doc, decision, now: store.now(),
                 extra: { blog: { id: blog.id, handle: blog.handle }, visibility: post.visibility },

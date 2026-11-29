@@ -49,6 +49,11 @@ const entry = (service, sha, subject, day) => ({
         const review = await db.prepare('SELECT reviewer, reviewer_kind, decision FROM blog_post_reviews WHERE entity_id = ? ORDER BY 1').get(post.id);
         assert.deepStrictEqual([review.reviewer, review.reviewer_kind, review.decision], ['svc:blog-editor', 'ai_editor', 'approved'], 'labelled as the AI editor, never a person');
         assert.deepStrictEqual(await t.ctx.patchNotes.autoPublish({ days: 3 }), [], 'published once');
+        // Dated to the end of its own day (11-29), never in the future; a day-old update is news: its event goes out.
+        const dayEnd = Date.parse(`${day(1)}T23:59:00.000Z`);
+        assert.strictEqual(Number(post.published_at), Math.min(dayEnd, t.ctx.store.now()), 'published at its day');
+        assert.ok(Number(post.published_at) <= t.ctx.store.now(), 'never in the future');
+        assert.ok(await db.prepare("SELECT 1 AS ok FROM event_outbox WHERE envelope::text LIKE ? AND envelope::text LIKE '%post.published%'").get(`%${post.id}%`), 'its published event went out');
         // Every site it covers leads its "What's new" card with it (no devblog of its own).
         const lead = await t.ctx.changelog.newestDevblog('design');
         assert.ok(lead && lead.title === (await t.ctx.posts.head(post)).fields.title && /^https?:\/\//.test(lead.url), JSON.stringify(lead));
@@ -96,6 +101,19 @@ const entry = (service, sha, subject, day) => ({
         assert.ok(blocked && blocked.published === false, JSON.stringify(out));
         assert.ok(blocked.blocking.length && blocked.blocking.every((c) => !/^review\./.test(c)), `blocked by a check, not by the approval: ${blocked.blocking}`);
         assert.strictEqual((await t.ctx.posts.get(old.post.id)).state, 'draft');
+    });
+
+    await check('the backlog (11-29): an old day\'s waiting draft is published at its day, quietly', async () => {
+        cfg.autoPublish = true;
+        await insert([entry('wiki', 'f'.repeat(40), 'Wiki pages keep their headings (#88)', day(12))]);
+        const old = await t.ctx.patchNotes.draftPending({ entries: await t.ctx.changelog.pendingEntries(), pullRequests: [], useAi: false, reason: 'test' });
+        assert.ok(old.created, JSON.stringify(old));
+        assert.deepStrictEqual((await t.ctx.patchNotes.autoPublish({ days: 3 })).filter((x) => x.post === old.post.id), [], 'outside the usual three days');
+        const out = await t.ctx.patchNotes.autoPublish({ days: 30, force: true });
+        assert.ok(out.some((x) => x.post === old.post.id && x.published), JSON.stringify(out));
+        const post = await t.ctx.posts.get(old.post.id);
+        assert.strictEqual(Number(post.published_at), Date.parse(`${day(12)}T23:59:00.000Z`), 'dated to its own day');
+        assert.strictEqual(await db.prepare("SELECT 1 AS ok FROM event_outbox WHERE envelope::text LIKE ? AND envelope::text LIKE '%post.published%'").get(`%${post.id}%`), undefined, 'no published event: feeds and followers do not get it as new');
     });
 
     await done(t);

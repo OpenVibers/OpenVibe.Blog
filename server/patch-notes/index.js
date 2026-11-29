@@ -245,7 +245,9 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             if (!await q.editorApproved.get(d.post.id, rev.number)) {
                 await posts.reviewAsEditor(d.post, { revision: rev.number, decision: 'approved', note: 'Automatic: the voice, links, alt text and content checks passed (BLOG_AUTO_PUBLISH).' });
             }
-            try { await posts.publish({ kind: 'user', subject: owner }, d.post, { revision: rev.number }); }
+            // Dated to the end of its own day (11-29): the 21 November updates published at once were not all "today".
+            const at = Math.min(store.now(), Date.parse(`${day}T23:59:00.000Z`) || store.now());
+            try { await posts.publish({ kind: 'user', subject: owner }, d.post, { revision: rev.number, at }); }
             catch (err) {
                 log.warn && log.warn(`[patch-notes] auto-publish of ${d.post.id} (${day}) failed: ${err.code || err.message}`);
                 out.push({ post: d.post.id, day, published: false, error: err.code || err.message });
