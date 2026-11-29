@@ -491,11 +491,18 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
         const blog = await blogs.byHandle(c.blogHandle) || (c.blogHandle === config.official.handle ? await blogs.ensureOfficial() : null);
         if (!blog) return null;
         const tag = await store.taxonomy.bySlug('tag', String(service));
-        if (!tag) return null;
-        const { posts: rows } = await posts.listPublished({ blogId: blog.id, termIds: [tag.id], limit: 10 });
-        const items = await reading.listItems(rows);
-        const item = items.find((i) => (i.categories || []).some((x) => /^devblog$/i.test(x.name || x.slug || ''))
+        const { posts: rows } = tag ? await posts.listPublished({ blogId: blog.id, termIds: [tag.id], limit: 10 }) : { posts: [] };
+        const items = rows.length ? await reading.listItems(rows) : [];
+        let item = items.find((i) => (i.categories || []).some((x) => /^devblog$/i.test(x.name || x.slug || ''))
             || (i.tags || []).some((x) => /^devblog$/i.test(x.slug || x.name || '')));
+        // No devblog of its own (the weekly writer is per site and often off): the newest published update that carries
+        // this site's changes (2026-11-28: every site's "What's new" card leads with a real post, in the devblog look).
+        if (!item) {
+            const row = await db.prepare(`SELECT p.* FROM changelog_entries e JOIN blog_posts p ON p.id = e.post_id
+                WHERE e.service = ? AND p.blog_id = ? AND p.state = 'published' AND p.visibility = 'public'
+                ORDER BY p.published_at DESC LIMIT 1`).get(String(service), blog.id);
+            if (row) item = (await reading.listItems([row]))[0] || null;
+        }
         if (!item || !item.rev) return null;
         const when = item.post.published_at || item.post.first_published_at || null;
         return {
@@ -505,6 +512,9 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
             date: when ? new Date(when).toISOString() : null,
             url: `${String(config.baseUrl || '').replace(/\/+$/, '')}${item.url}`,
             hero_image_url: item.art ? item.art.url : null,
+            // The devblog kit's art: the post's own choice, else its colour follows its title.
+            art: item.rev.fields.art || null,
+            site: item.rev.fields.site || null,
         };
     }
 

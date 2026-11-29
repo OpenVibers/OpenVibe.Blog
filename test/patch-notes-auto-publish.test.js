@@ -46,6 +46,10 @@ const entry = (service, sha, subject, day) => ({
         const review = await db.prepare('SELECT reviewer, reviewer_kind, decision FROM blog_post_reviews WHERE entity_id = ? ORDER BY 1').get(post.id);
         assert.deepStrictEqual([review.reviewer, review.reviewer_kind, review.decision], ['svc:blog-editor', 'ai_editor', 'approved'], 'labelled as the AI editor, never a person');
         assert.deepStrictEqual(await t.ctx.patchNotes.autoPublish({ days: 3 }), [], 'published once');
+        // Every site it covers leads its "What's new" card with it (no devblog of its own).
+        const lead = await t.ctx.changelog.newestDevblog('design');
+        assert.ok(lead && lead.title === (await t.ctx.posts.head(post)).fields.title && /^https?:\/\//.test(lead.url), JSON.stringify(lead));
+        assert.strictEqual(await t.ctx.changelog.newestDevblog('wiki'), null, 'a site it does not cover has none');
     });
 
     await check('a draft something else blocks stays a draft; today\'s waits', async () => {
