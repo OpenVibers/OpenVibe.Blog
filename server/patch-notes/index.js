@@ -144,9 +144,12 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             groups.get(key).push(s);
         }
         const attached = [];
+        // 11-29: up to two pages a story (shotsMod.pickStoryShots), and at most 16 pictures a post.
+        const MAX_PICTURES = 16;
         for (const story of stories || []) {
+            if (attached.length >= MAX_PICTURES) break;
             const at = (story.entries || []).map((e) => Date.parse(e.deployed_at || 0)).filter(Boolean).sort((a, b) => b - a)[0] || null;
-            let best = null;
+            const cands = [];
             for (const [key, list] of groups) {
                 const service = String(key).split('|')[0];
                 if (!story.sites || !story.sites.includes(service)) continue;
@@ -162,21 +165,22 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
                         continue;
                     }
                 }
-                const mode = shotsMod.decide(pair.before, pair.after, ratio);
-                if (!best || ratio > best.ratio) best = { key, ...pair, ratio, mode };
+                cands.push({ key, ...pair, ratio, mode: shotsMod.decide(pair.before, pair.after, ratio) });
             }
-            if (!best || best.mode === 'none') continue;
-            const meta = (best.after.metadata || {});
-            const date = String(meta.captured_at || new Date().toISOString()).slice(0, 10);
-            const whatChanged = (story.title || 'the page changed');
-            // Nothing says what was wrong: the caption names what changed, where and when, never a filler "before".
-            const caption = shotsMod.captionFor({ before: best.mode === 'both' ? best.before : null, after: best.after, viewport: meta.viewport, date, whatChanged });
-            const alt = shotsMod.altFor({ mode: best.mode, whatWasWrong: best.mode === 'both' ? 'the page before this release' : null, whatChanged, viewport: meta.viewport });
-            if (best.mode === 'both' && best.before) {
-                attached.push(await posts.attach(viewer, post, { mediaId: best.before.id, role: 'inline', alt, caption, position: 0 }));
-                attached.push(await posts.attach(viewer, post, { mediaId: best.after.id, role: 'inline', alt, caption, position: 1 }));
-            } else {
-                attached.push(await posts.attach(viewer, post, { mediaId: best.after.id, role: 'inline', alt, caption, position: 0 }));
+            for (const best of shotsMod.pickStoryShots(cands, 2)) {
+                if (attached.length >= MAX_PICTURES) break;
+                const meta = (best.after.metadata || {});
+                const date = String(meta.captured_at || new Date().toISOString()).slice(0, 10);
+                const whatChanged = (story.title || 'the page changed');
+                // Nothing says what was wrong: the caption names what changed, where and when, never a filler "before".
+                const caption = shotsMod.captionFor({ before: best.mode === 'both' ? best.before : null, after: best.after, viewport: meta.viewport, date, whatChanged });
+                const alt = shotsMod.altFor({ mode: best.mode, whatWasWrong: best.mode === 'both' ? 'the page before this release' : null, whatChanged, viewport: meta.viewport });
+                if (best.mode === 'both' && best.before) {
+                    attached.push(await posts.attach(viewer, post, { mediaId: best.before.id, role: 'inline', alt, caption, position: 0 }));
+                    attached.push(await posts.attach(viewer, post, { mediaId: best.after.id, role: 'inline', alt, caption, position: 1 }));
+                } else {
+                    attached.push(await posts.attach(viewer, post, { mediaId: best.after.id, role: 'inline', alt, caption, position: 0 }));
+                }
             }
         }
         return { attached };

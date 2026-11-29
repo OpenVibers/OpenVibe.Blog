@@ -167,4 +167,23 @@ function altFor({ mode, whatWasWrong = null, whatChanged = null, viewport = 'pho
     return `A ${what} screen: ${changed}.`;
 }
 
-module.exports = { DIFF_THRESHOLD, decodePng, diffRatio, groupKey, pickPair, decide, captionFor, plainCaption, altFor };
+/**
+ * A story's pictures (11-29): Host now shoots a few pages of each site, not only its home. The most-changed page leads
+ * (as one picture did before); another page joins only when it really changed (its before and after differ), at most
+ * `max`, one per page (a page's phone and desktop shots are one page: the more changed of the two).
+ * Candidates: { key: "service|path|viewport", ratio, mode, before, after }.
+ */
+function pickStoryShots(cands, max = 2) {
+    const byPage = new Map();
+    for (const c of cands || []) {
+        if (!c || !c.after || c.mode === 'none') continue;
+        const [svc, p] = String(c.key || '').split('|');
+        const page = `${svc}|${p}`;
+        const was = byPage.get(page);
+        if (!was || c.ratio > was.ratio) byPage.set(page, c);
+    }
+    const ranked = [...byPage.values()].sort((a, b) => b.ratio - a.ratio);
+    return ranked.filter((c, i) => i === 0 || c.mode === 'both').slice(0, Math.max(1, max));
+}
+
+module.exports = { DIFF_THRESHOLD, decodePng, diffRatio, groupKey, pickPair, decide, captionFor, plainCaption, altFor, pickStoryShots };
