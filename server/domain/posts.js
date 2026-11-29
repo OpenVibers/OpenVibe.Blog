@@ -8,7 +8,9 @@
  * Search document (index-hooks), so the event exists if and only if the change committed.
  *
  * Content lives in blog_post_revisions (openvibe-publishing/revisions): content = Markdown body,
- * fields = { title, summary }, meta = { authorship } (openvibe-publishing/authorship record).
+ * fields = { title, summary, layout?, art?, site?, sections? }, meta = { authorship } (openvibe-publishing/authorship record).
+ * The presentation fields (2026-11-28, the devblog look): layout 'devblog' | 'article', art { style, hue, kicker },
+ * site (the site or bot the post is about: its hue), sections [{ heading, author { name, url?, avatar? } }].
  * blog_posts.published_revision says which revision readers see; editing a published post adds a
  * revision without changing what readers see until that revision is published.
  *
@@ -107,6 +109,42 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         if (v == null) return null;
         const s = String(v).replace(/\s+/g, ' ').trim().slice(0, 500);
         return s || null;
+    }
+    // The presentation fields, checked: anything else in them is dropped, a wrong type is a 422.
+    const ART_STYLES = ['slab', 'neon', 'blueprint', 'stamp', 'chrome'];
+    const line = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+    const httpUrl = (v) => { const s = line(v, 2048); return /^https:\/\//i.test(s) || (s.startsWith('/') && !s.startsWith('//')) ? s : null; };
+    function presentation(input, head = {}) {
+        const out = {};
+        const has = (k) => input[k] !== undefined;
+        const layout = has('layout') ? input.layout : head.layout;
+        if (layout != null && layout !== '') {
+            if (!['devblog', 'article'].includes(layout)) throw new ApiError(422, 'post.layout', "layout is 'devblog' or 'article'");
+            out.layout = layout;
+        }
+        const art = has('art') ? input.art : head.art;
+        if (art != null) {
+            if (typeof art !== 'object' || Array.isArray(art)) throw new ApiError(422, 'post.art', 'art is { style, hue, kicker }');
+            const a = {};
+            if (art.style != null && art.style !== '') { if (!ART_STYLES.includes(art.style)) throw new ApiError(422, 'post.art_style', `art.style is one of ${ART_STYLES.join(', ')}`); a.style = art.style; }
+            if (art.hue != null && art.hue !== '') { const h = Number(art.hue); if (!Number.isFinite(h)) throw new ApiError(422, 'post.art_hue', 'art.hue is a number of degrees (0-359)'); a.hue = ((Math.round(h) % 360) + 360) % 360; }
+            if (art.kicker != null && line(art.kicker, 40)) a.kicker = line(art.kicker, 40);
+            if (Object.keys(a).length) out.art = a;
+        }
+        const site = has('site') ? input.site : head.site;
+        if (site != null && line(site, 64)) out.site = line(site, 64);
+        const sections = has('sections') ? input.sections : head.sections;
+        if (sections != null) {
+            if (!Array.isArray(sections)) throw new ApiError(422, 'post.sections', 'sections is a list of { heading, author }');
+            const list = sections.slice(0, 40).map((s) => {
+                const heading = line(s && s.heading, 200);
+                const a = s && s.author;
+                const author = a && line(a.name, 80) ? { name: line(a.name, 80), ...(httpUrl(a.url) ? { url: httpUrl(a.url) } : {}), ...(httpUrl(a.avatar) ? { avatar: httpUrl(a.avatar) } : {}) } : null;
+                return heading && author ? { heading, author } : null;
+            }).filter(Boolean);
+            if (list.length) out.sections = list;
+        }
+        return out;
     }
     function visibilityOf(blog, v, key) {
         const vis = v == null || v === '' ? 'public' : String(v);
@@ -306,7 +344,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     noindex: truthy(input.noindex) ? 1 : 0, now,
                 });
                 const { revision } = await store.revisions.create({
-                    entityId: id, expectedRevision: 0, content, fields: { title: t, summary: summary(input.summary) },
+                    entityId: id, expectedRevision: 0, content, fields: { title: t, summary: summary(input.summary), ...presentation(input) },
                     meta: { authorship: rec }, author: authorLabel(viewer), message: input.message || 'First draft',
                 });
                 await attachCitations({ id }, revision.number, input.citations);
@@ -347,13 +385,15 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 const head = await store.revisions.head(post.id);
                 let revision = head;
                 let created = false;
-                const contentChange = input.title !== undefined || input.body !== undefined || input.markdown !== undefined || input.blocks !== undefined || input.summary !== undefined;
+                const contentChange = input.title !== undefined || input.body !== undefined || input.markdown !== undefined || input.blocks !== undefined || input.summary !== undefined
+                    || ['layout', 'art', 'site', 'sections'].some((k) => input[k] !== undefined);
                 if (contentChange) {
                     const expected = input.expectedRevision ?? input.expected_revision;
                     if (expected == null || expected === '') throw new ApiError(428, 'revision.expected_required', 'Send expectedRevision (the revision you edited) so concurrent edits are not lost');
                     const fields = {
                         title: input.title !== undefined ? title(input.title) : head.fields.title,
                         summary: input.summary !== undefined ? summary(input.summary) : (head.fields.summary || null),
+                        ...presentation(input, head.fields || {}),
                     };
                     const rec = authorshipFor(viewer, input, publication.authorshipOf(head));
                     const out = await store.revisions.create({
@@ -625,6 +665,23 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     ? await store.reviews.recordAiEditor({ entityId: post.id, revision: n, principal: viewer.service, decision, note })
                     : await store.reviews.record({ entityId: post.id, revision: n, reviewer: viewer.subject, decision, note });
                 await publication.afterChange(before, post.id, { actor: viewer, ...ctx });
+                return row;
+            });
+        },
+
+        /**
+         * OpenVibe's AI editor approves a revision from inside Blog (the Patch notes auto-publish, 2026-11-28): the same
+         * ai_editor row a svc: principal with blog.review.ai_editor writes over the API, under svc:blog-editor. Never
+         * reachable over HTTP; the label stays "Checked by OpenVibe's AI editor".
+         */
+        async reviewAsEditor(post, { revision, decision = 'approved', note = null } = {}, ctx = {}) {
+            const n = parseInt(revision, 10);
+            if (!await store.revisions.get(post.id, n)) throw new ApiError(404, 'revision.not_found', `No revision ${revision}`);
+            const blog = await blogOf(post);
+            return await store.tx(async () => {
+                const before = publication.snapshot(blog, post);
+                const row = await store.reviews.recordAiEditor({ entityId: post.id, revision: n, principal: 'svc:blog-editor', decision, note });
+                await publication.afterChange(before, post.id, { actor: { kind: 'service', service: 'svc:blog-editor' }, ...ctx });
                 return row;
             });
         },

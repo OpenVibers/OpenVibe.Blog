@@ -26,9 +26,10 @@ assert.strictEqual(pages.readMinutes(`${words(530)} [a link](https://example.com
     assert.ok(out.html.includes('<h3 id="cafe-bar">Café &amp; <em>bar</em></h3>'), 'the heading keeps its markup');
 }
 
-// ── The page ──
+// ── The page (the article layout: a member's blog; the official blog's posts take the devblog layout, which
+// test/devblog-layout.test.js covers) ──
 const base = {
-    blog: { kind: 'official', title: 'The OpenVibe blog' }, blogUrl: '/@openvibe', author: { name: 'Eve', url: '/@openvibe/authors/eve' },
+    blog: { kind: 'member', title: 'The OpenVibe blog' }, blogUrl: '/@openvibe', author: { name: 'Eve', url: '/@openvibe/authors/eve' },
     tags: [], categories: [], attachments: [], citations: [], disclosure: null, decisionNote: null, comments: null, canEdit: false,
     urlFor: () => '#', breadcrumbs: [], jsonUrl: '/x.json',
     post: { id: 'pst_1', visibility: 'public', state: 'published', published_at: 1761000000000, first_published_at: 1761000000000 },

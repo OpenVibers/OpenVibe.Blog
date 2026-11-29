@@ -33,13 +33,14 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
     await check('the home: the newest post is the featured hero with its art and Read more', async () => {
         const home = await t.get('/');
         assert.strictEqual(home.status, 200, home.text);
-        const at = home.text.indexOf('class="bh-feature"');
+        // 11-28: the devblog look (openvibe-shared/devblog): the newest post is the banner atop the page.
+        const at = home.text.indexOf('class="bh-banner bh-banner-top"');
         assert.ok(at > 0, 'no featured hero');
-        const feature = home.text.slice(at, home.text.indexOf('</article>', at));
-        assert.match(feature, /class="bh-feature-art" href="\/@openvibe\/printed-polished"/);
-        assert.match(feature, /<h2 class="bh-feature-title"><a href="\/@openvibe\/printed-polished">Printed &amp; Polished<\/a><\/h2>/);
+        const feature = home.text.slice(at, home.text.indexOf('</section>', at));
+        assert.match(feature, /<a class="ovdb-hero-art" href="\/@openvibe\/printed-polished"><svg class="ovdb-art-svg"[^>]*aria-label="Printed &amp; Polished"/);
+        assert.match(feature, /--ovdb-bg:url\('[^']+'\)/, 'its art behind the title');
         assert.match(feature, /Read more/);
-        const cards = home.text.slice(home.text.indexOf('class="bh-cards bh-artcards"'));
+        const cards = home.text.slice(home.text.indexOf('class="ovdb ovdb-grid bh-artcards"'));
         assert.ok(cards.indexOf('A quieter morning') < cards.indexOf('Meet the builders'), 'the cards are newest first');
     });
 
@@ -71,7 +72,7 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
         const page = await t.get('/devblog');
         assert.strictEqual(page.status, 200, page.text);
         assert.match(page.text, /<title>Devblog · OpenVibe\.Blog<\/title>/);
-        assert.ok(page.text.includes('class="bh-feature"') && page.text.includes('Printed &amp; Polished'));
+        assert.ok(page.text.includes('class="bh-banner"') && page.text.includes('Printed &amp; Polished'));
         assert.match(page.text, /<nav class="bh-tabs"/);
         assert.doesNotMatch(page.text, /This week across OpenVibe/);
         assert.match(page.text, /<link rel="canonical" href="https:\/\/openvibe\.blog\/devblog">/);
@@ -89,10 +90,10 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
     await check('the cards are art cards with real page links, and the next page is a real link', async () => {
         const page = await t.get('/?tab=daily');
         assert.match(page.text, /A quieter morning/, 'the tab’s only post is its feature');
-        assert.doesNotMatch(page.text, /class="bh-cards bh-artcards"/, 'nothing is left for a card grid');
+        assert.doesNotMatch(page.text, /class="ovdb ovdb-grid bh-artcards"/, 'nothing is left for a card grid');
         for (let i = 0; i < 16; i++) await publish({ title: `Filler ${i}`, categories: 'Devblog', body: `Filler.\n\n${LONG}` });
         const first = await t.get('/devblog');
-        assert.match(first.text, /<li class="bh-card bh-artcard">/);
+        assert.match(first.text, /<li class="ovdb-card"/);
         assert.match(first.text, /<a class="bh-next" href="\/devblog\?page=2">Next page<\/a>/);
         assert.match(first.text, /<script src="\/js\/blog-index\.js" defer><\/script>/);
         const second = await t.get('/devblog?page=2');
@@ -100,8 +101,8 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
         assert.match(second.text, /aria-current="page">2<\/span>/);
         // Page 2 is cards alone: the first post of the page is not featured away, so loading the next
         // page in place never misses a post.
-        assert.doesNotMatch(second.text, /class="bh-feature"/);
-        assert.strictEqual((second.text.match(/<li class="bh-card bh-artcard">/g) || []).length, 2);
+        assert.doesNotMatch(second.text, /class="bh-banner"/);
+        assert.strictEqual((second.text.match(/<li class="ovdb-card"/g) || []).length, 2);
     });
 
     await check('the index keeps WebSite and ItemList structured data', async () => {

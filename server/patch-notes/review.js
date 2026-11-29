@@ -123,10 +123,11 @@ async function evaluate(draft) {
 
     // ── authorship and review ──
     const mode = rec && rec.mode;
-    const approved = Boolean(review && review.decision === 'approved' && /^usr_/.test(String(review.reviewer || '')));
+    // A person's approval, or OpenVibe's AI editor's (review-kind.js: labelled as the AI editor, never as a person).
+    const approved = Boolean(review && review.decision === 'approved' && (/^usr_/.test(String(review.reviewer || '')) || require('../domain/review-kind').approved(review)));
     checklist.push({ code: 'disclosure', label: 'The AI disclosure matches how the post was made', ok: mode !== 'ai' || Boolean(rec.workflow && rec.workflow.runId), detail: mode ? `${mode}${rec.workflow ? ` (${rec.workflow.id})` : ''}` : 'unknown' });
     if (mode === 'ai' && !approved) add(blocking, 'review.ai_required', 'The text is AI-generated and no person has approved this revision yet.');
-    if (!approved) add(blocking, 'review.required', 'A Patch notes post needs a named person to approve the revision before it can be published.');
+    if (!approved) add(blocking, 'review.required', 'A Patch notes post needs a named person (or OpenVibe\'s AI editor) to approve the revision before it can be published.');
     checklist.push({ code: 'review', label: 'A named human reviewer approved it', ok: approved, detail: approved ? `${review.reviewer}${review.note ? `: ${review.note}` : ''}` : 'not yet' });
 
     return { blocking, warnings, checklist };

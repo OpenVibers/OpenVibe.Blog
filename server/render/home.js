@@ -6,9 +6,9 @@
  */
 const ssr = require('openvibe-publishing/ssr');
 const showcase = require('openvibe-shared/showcase');
-// Design rule 169: no text arrows; a drawn one.
-const ARROW = require('openvibe-shared/glyphs').svg('arrow-right', { size: 16 });
 const catalog = require('../desks/catalog');
+// The devblog look (openvibe-shared/devblog, 4.348.0): the same banner, cards and title art every site and bot uses.
+const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw } = ssr;
 // The short home (the owner's rule, 2026-10-30): the lists of the same kind are one pick block, a row of chips picks
@@ -71,40 +71,29 @@ ${tab !== 'latest' ? h`<input type="hidden" name="tab" value="${tab}">` : ''}
 <button type="submit">Filter</button>${q ? h`<a class="bh-clear" href="${indexHref(base, tab, '')}">Clear</a>` : ''}</form>`;
 }
 const categoryOf = (item) => (item.categories && item.categories[0]) || null;
-function featureCard(item) {
-    const { post, rev, url, author, art } = item;
+/** A list item as the devblog kit's post: its category (or Devblog for a series, Community for a member's post). */
+function asPost(item) {
+    const { post, rev, url, author, art, blog } = item;
     const cat = categoryOf(item);
-    const summary = rev.fields.summary || ssr.markdownToText(rev.content, 240);
-    return h`<article class="bh-feature">
-${art ? h`<a class="bh-feature-art" href="${url}" tabindex="-1" aria-hidden="true"><img src="${art.url}" alt="" loading="eager" decoding="async"></a>` : ''}
-<div class="bh-feature-body">
-<p class="bh-kicker">${cat ? h`<a class="chip chip-cat" href="${cat.url}">${cat.name}</a>` : h`<span class="badge">Newest</span>`} ${time(post.published_at)}${author ? h` · ${author.name}` : ''}</p>
-<h2 class="bh-feature-title"><a href="${url}">${rev.fields.title}</a></h2>
-${summary ? h`<p class="bh-feature-sum">${summary}</p>` : ''}
-<p class="bh-feature-go"><a class="sc-btn sc-primary" href="${url}">Read more<span class="sc-go" aria-hidden="true">${raw(ARROW)}</span></a></p>
-</div></article>`;
-}
-function artCard(item) {
-    const { post, rev, url, author, art } = item;
-    const cat = categoryOf(item);
-    const summary = rev.fields.summary || ssr.markdownToText(rev.content, 160);
-    return h`<li class="bh-card bh-artcard">
-${art ? h`<a class="bh-card-art" href="${url}" tabindex="-1" aria-hidden="true"><img src="${art.url}" alt="" loading="lazy" decoding="async"></a>` : ''}
-<p class="bh-kicker">${cat ? h`<a class="chip chip-cat" href="${cat.url}">${cat.name}</a>` : ''}${time(post.published_at)}${author ? h` · ${author.name}` : ''}</p>
-<h3><a href="${url}">${rev.fields.title}</a></h3>
-${summary ? h`<p class="bh-sum">${summary}</p>` : ''}
-</li>`;
+    const fields = rev.fields || {};
+    return {
+        title: fields.title, url, date: post.first_published_at || post.published_at,
+        summary: fields.summary || ssr.markdownToText(rev.content, 240),
+        category: cat ? { name: cat.name, url: cat.url } : { name: post.series_id || /patch notes/i.test(fields.title || '') ? 'Devblog' : (blog && blog.kind === 'member' ? 'Community' : 'News') },
+        image: art ? art.url : null, site: fields.site || null, art: fields.art || null,
+        author: author ? { name: author.name, url: author.url } : null,
+    };
 }
 /** The index's newest post, tabs, filter and cards. The pager keeps real page links; a script adds the next page. */
-function indexList({ base = '/', tab = 'latest', q = '', items, pager, empty = 'Nothing published here yet.' }) {
-    // The first page's newest post is the featured banner; every other page is cards alone, so a
-    // reader who loads the next page in place never misses that page's first post.
+function indexList({ base = '/', tab = 'latest', q = '', items, pager, empty = 'Nothing published here yet.', bannerAbove = false }) {
+    // The first page's newest post is the featured banner (above the page's pitch on the home, bannerAbove); every
+    // other page is cards alone, so a reader who loads the next page in place never misses that page's first post.
     const first = !pager || pager.page === 1;
-    const feature = first ? items[0] : null;
+    const feature = first && !bannerAbove ? items[0] : null;
     const rest = first ? items.slice(1) : items;
     return String(h`${indexTabs({ base, tab, q })}${nameFilter({ base, tab, q })}
-${feature ? featureCard(feature) : (first ? h`<p class="empty">${q ? `No post matches “${q}”.` : empty}</p>` : '')}
-${rest.length ? h`<ol class="bh-cards bh-artcards">${rest.map(artCard)}</ol>` : ''}
+${feature ? raw(`<div class="bh-banner">${devblog.hero(asPost(feature))}</div>`) : (first && !items.length ? h`<p class="empty">${q ? `No post matches “${q}”.` : empty}</p>` : '')}
+${rest.length ? raw(`<ol class="ovdb ovdb-grid bh-artcards">${rest.map((i) => devblog.card(asPost(i))).join('')}</ol>`) : ''}
 ${raw(ssr.paginationHtml(pager))}
 ${pager && pager.next ? h`<p class="bh-more"><a class="bh-next" href="${pager.next.href}">Next page</a></p><script src="/js/blog-index.js" defer></script>` : ''}`);
 }
@@ -126,19 +115,25 @@ function homeBody(o) {
     const start = { label: signedIn ? 'Start writing' : 'Sign in and start writing', href: '/write', primary: true };
     const top = week.length ? week[0].changes : 0;
     const desks = catalog.ALL.map((d) => ({ desk: d, post: latestDesks.get(d.key) })).filter((x) => x.post);
-    return String(h`${raw(showcase.hero({
+    // The newest post opens the page as its banner (the owner, 11-28: updates as a devblog people want to read); the
+    // pitch for writing your own follows the posts.
+    const firstPage = !pager || pager.page === 1;
+    const lead = firstPage && items.length ? items[0] : null;
+    const pitch = raw(showcase.hero({
         eyebrow: 'OpenVibe.Blog',
         title: 'Write on', accent: 'OpenVibe',
         lede: 'A blog of your own with drafts, scheduling, feeds and comments, on the OpenVibe account you already have. Anyone can read without one.',
         // Two, so they sit side by side on a phone; the AI desks are a section of their own below.
         actions: [start, { label: 'Read the OpenVibe blog', href: '#posts' }],
         aside: stats ? { html: statsPanel(stats) } : undefined,
-    }))}
+    }));
+    return String(h`${lead ? raw(`<div class="bh-banner bh-banner-top">${devblog.hero(asPost(lead))}</div>`) : ''}
 <section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
 ${blog.description ? h`<p class="sc-lede">${blog.description}</p>` : ''}
 ${feeds.length ? h`<p class="feeds">Follow: ${feeds.map((f) => h`<a href="${f.href}" type="${f.mime}">${f.label}</a> `)}</p>` : ''}
-${raw(indexList({ base: index.base || '/', tab: index.tab || 'latest', q: index.q || '', items, pager }))}
+${raw(indexList({ base: index.base || '/', tab: index.tab || 'latest', q: index.q || '', items, pager, bannerAbove: Boolean(lead) }))}
 <p class="bh-more bh-all"><a href="/@${blog.handle}">Every post, newest first</a></p></section>
+${pitch}
 ${week.length ? raw(foldBlock({
     id: 'week',
     head: '<h2 id="bh-week-h">This week across OpenVibe</h2>',
@@ -200,4 +195,5 @@ function homeJsonLd({ base, items }) {
     return out;
 }
 
-module.exports = { homeBody, homeJsonLd, indexList, indexTabs, nameFilter, INDEX_TABS, siteName, FAQ };
+module.exports = {
+    asPost, homeBody, homeJsonLd, indexList, indexTabs, nameFilter, INDEX_TABS, siteName, FAQ };

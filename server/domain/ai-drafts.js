@@ -94,6 +94,9 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
             citations,
             authorship: { workflow: r.workflow, stubProvider: r.synthetic },
             message: `AI draft (blog.draft_post, run ${r.runId}) requested by ${viewer.subject}`,
+            // The devblog look, as the asker chose it (a bot's journal: layout 'devblog', its art and hue, its name on
+            // each part); posts.create checks them.
+            ...Object.fromEntries(['layout', 'art', 'site', 'sections'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
         }, { traceparent });
     }
 
