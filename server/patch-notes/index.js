@@ -166,9 +166,9 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             const meta = (best.after.metadata || {});
             const date = String(meta.captured_at || new Date().toISOString()).slice(0, 10);
             const whatChanged = (story.title || 'the page changed');
-            const whatWasWrong = 'the page looked different before this release';
-            const caption = shotsMod.captionFor({ before: best.before, after: best.after, viewport: meta.viewport, date, whatWasWrong, whatChanged });
-            const alt = shotsMod.altFor({ mode: best.mode, whatWasWrong, whatChanged });
+            // Nothing says what was wrong: the caption names what changed, where and when, never a filler "before".
+            const caption = shotsMod.captionFor({ before: best.mode === 'both' ? best.before : null, after: best.after, viewport: meta.viewport, date, whatChanged });
+            const alt = shotsMod.altFor({ mode: best.mode, whatWasWrong: best.mode === 'both' ? 'the page before this release' : null, whatChanged, viewport: meta.viewport });
             if (best.mode === 'both' && best.before) {
                 attached.push(await posts.attach(viewer, post, { mediaId: best.before.id, role: 'inline', alt, caption, position: 0 }));
                 attached.push(await posts.attach(viewer, post, { mediaId: best.after.id, role: 'inline', alt, caption, position: 1 }));
