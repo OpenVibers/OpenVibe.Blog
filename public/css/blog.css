@@ -262,3 +262,14 @@ html, body { overflow-x: clip; }
 .bh-tabs a:hover { color: var(--text-primary); border-color: transparent; background: color-mix(in srgb, var(--bg-secondary, #121826) 60%, #000); }
 .bh-tabs a[aria-current="page"] { background: hsl(8 78% 46%); color: #fff; }
 .bh-filter input { border-radius: 3px; }
+
+/* The API guide (/docs/api, 11-29): code that scrolls inside its own box on a phone, never off the page; a readable
+   field table. The page loads blog.css only, not the post blocks. */
+.api-guide { max-width: 72ch; margin: 0 auto; min-width: 0; }
+.api-guide pre { overflow-x: auto; background: var(--bg-tertiary, #172238); border: 1px solid var(--border, rgba(255, 255, 255, .08)); padding: 12px 14px; border-radius: 10px; font-size: .86rem; line-height: 1.5; }
+.api-guide :not(pre) > code { background: var(--bg-tertiary, #172238); padding: 1px 6px; border-radius: 6px; font-size: .9em; overflow-wrap: anywhere; }
+.api-guide table { width: 100%; border-collapse: collapse; display: block; overflow-x: auto; font-size: .92rem; }
+.api-guide th, .api-guide td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border, rgba(255, 255, 255, .08)); }
+.api-guide th { color: var(--text-secondary, #9aa6bd); font-weight: 650; }
+.api-guide td:first-child { white-space: nowrap; }
+.api-guide h2 { margin-top: 2em; }
