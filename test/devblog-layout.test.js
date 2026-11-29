@@ -42,6 +42,7 @@ const rev = (fields) => ({ number: 1, fields: { title: 'One sign-in now opens Ac
     const item = (n, extra = {}) => ({ post: { id: `pst_${n}`, published_at: 1764288000000 - n * 86400000 }, rev: { content: 'x', fields: { title: `Post number ${n}`, summary: `Summary ${n}` } },
         url: `/@openvibe/post-${n}`, author: null, categories: [], art: null, ...extra });
     const body = home.homeBody({ blog: { title: 'The OpenVibe blog', handle: 'openvibe', description: '' }, items: [item(1, { art: { url: '/media/med_9' } }), item(2), item(3)], pager: null, feeds: [], stats: null });
+    assert.ok(body.includes('href="/docs/api"') && body.includes('href="/write/keys"'), 'the home says how a bot posts (11-29, Maticus)');
     const banner = body.indexOf('class="bh-banner bh-banner-top"'), pitch = body.indexOf('Write on');
     assert.ok(banner >= 0 && banner < body.indexOf('id="posts"') && body.indexOf('id="posts"') < pitch, 'the newest post opens the page; the pitch follows the posts');
     assert.ok(body.includes("--ovdb-bg:url('/media/med_9')"), 'its picture behind its art');
