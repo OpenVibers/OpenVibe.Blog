@@ -210,7 +210,7 @@ function createApi(ctx) {
         // 11-29: a site with no devblog of its own gets the newest published update that carries its changes (the
         // network's "What's new" card reads the first post here; it was null on every site).
         const service = req.query.service && /^[a-z][a-z0-9-]{1,39}$/.test(String(req.query.service)) ? String(req.query.service) : null;
-        if (!items.length && offset === 0 && service && ctx.changelog && ctx.changelog.newestDevblog) {
+        if (!items.length && offset === 0 && ctx.changelog && ctx.changelog.newestDevblog) {
             const lead = await ctx.changelog.newestDevblog(service).catch(() => null);
             if (lead) return { total: 1, posts: [{ id: null, title: lead.title, summary: lead.teaser, figure: lead.hero_image_url ? { url: lead.hero_image_url } : null, url: lead.url, blog: 'openvibe', date: lead.date, art: lead.art || null, site: lead.site || null }], next: null };
         }
