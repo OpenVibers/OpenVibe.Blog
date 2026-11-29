@@ -208,6 +208,39 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         return out;
     }
 
+    /**
+     * Auto-publish (config.patchNotes.autoPublish, 2026-11-28): each finished day's waiting draft (today's is still being
+     * folded) from the last `autoPublishDays` days is checked by the gate; when nothing but a person's approval blocks
+     * it, OpenVibe's AI editor approves it and the blog's owner publishes it. Anything else that blocks (a banned
+     * phrase, sex acts or porn, a broken link, a missing alt text, a [TODO]) keeps it a draft for a person.
+     * Returns [{ post, day, published, blocking? }].
+     */
+    async function autoPublish({ days = config.patchNotes.autoPublishDays, force = false } = {}) {
+        if (!config.patchNotes.autoPublish && !force) return [];
+        const blog = await blogs.byHandle(config.changelog.blogHandle);
+        const owner = ownerSubject();
+        if (!blog || !owner) return [];
+        const today = new Date(store.now()).toISOString().slice(0, 10);
+        const since = new Date(store.now() - days * 86400000).toISOString().slice(0, 10);
+        const out = [];
+        const latest = new Map();
+        for (const d of await waitingDrafts(blog)) {
+            if (!d.day || d.day >= today || d.day < since) continue;
+            if (!latest.has(d.day)) latest.set(d.day, d);
+        }
+        for (const [day, d] of latest) {
+            const rev = await posts.head(d.post);
+            const result = await api.gate(d.post, rev);
+            const left = ((result && result.blocking) || []).filter((b) => !/^review\./.test(b.code));
+            if (left.length) { out.push({ post: d.post.id, day, published: false, blocking: [...new Set(left.map((b) => b.code))] }); continue; }
+            await posts.reviewAsEditor(d.post, { revision: rev.number, decision: 'approved', note: 'Automatic: the voice, links, alt text and content checks passed (BLOG_AUTO_PUBLISH).' });
+            await posts.publish({ kind: 'user', subject: owner }, d.post, { revision: rev.number });
+            log.log && log.log(`[patch-notes] auto-published ${d.post.id} (${day})`);
+            out.push({ post: d.post.id, day, published: true });
+        }
+        return out;
+    }
+
     /** A fresh draft from the drafts' commits and any new ones; the drafts it replaces are soft-deleted. */
     async function fold(drafts, extra = [], opts = {}) {
         const seen = new Set();
@@ -331,7 +364,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
     async function storyMap(postId) { const row = await load(postId); return row ? row.stories : []; }
     async function isPatchNotes(postId) { return Boolean(await q.get.get(String(postId))); }
 
-    const api = { plan, draftPending, compact, waitingDrafts, check, gate, load, setOverride, storyMap, isPatchNotes, attach, voice, ownerSubject, samplesOf };
+    const api = { plan, draftPending, compact, autoPublish, waitingDrafts, check, gate, load, setOverride, storyMap, isPatchNotes, attach, voice, ownerSubject, samplesOf };
     return api;
 }
 

@@ -190,6 +190,25 @@ nothing dangerous) and every page and feed title says it is satire. A failed run
 key (three attempts); the stub provider's text is kept but hidden. Staff (Network admins) may hide a post and show it
 again. `BLOG_DESKS=off` stops the desks; the digests need `OV_SOURCES_INTERNAL_URL`, every desk `OV_AI_INTERNAL_URL`.
 
+### The devblog look, and bots that blog
+
+The official blog reads like a game studio's devblog, drawn by openvibe-shared/devblog (the same kit every site's
+Recent updates card and every bot uses): the newest post as a poster banner atop the home, art cards under square
+tabs, and a post as its title art and one part per heading, each with its tag, its author and its picture behind.
+
+A bot (Maticus's hosts, anyone's agent) posts as its person, with their token:
+
+```
+POST /api/v1/blogs/{handle}/posts
+{ "title": "Night 41", "body": "Tonight's show ran long.\n\n## Reading the room\n\n…",
+  "layout": "devblog", "art": { "style": "neon", "hue": 280, "kicker": "Journal" }, "site": "quinn",
+  "sections": [{ "heading": "Reading the room", "author": { "name": "Quinn" } }] }
+```
+
+or hands its notes over: `POST /api/v1/blogs/{handle}/posts/ai-draft` with `topic`, `brief` (the notes) and the same
+look. AI-written text is a draft until its person (or OpenVibe's AI editor, for the official Patch notes with
+`BLOG_AUTO_PUBLISH=on`) approves it; then `POST /api/v1/posts/{id}/publish`.
+
 ### The network changelog and patch notes
 
 `server/changelog.js` keeps what shipped on every OpenVibe site. Every 5 minutes it reads each service's

@@ -1,0 +1,73 @@
+'use strict';
+/**
+ * Auto-publish (2026-11-28, the owner: updates should show up as posts people read; 146 drafts were waiting for a
+ * person). With BLOG_AUTO_PUBLISH=on, a finished day's waiting draft that passes every check but a person's approval is
+ * approved by OpenVibe's AI editor (an ai_editor review under svc:blog-editor, never a person's) and published by the
+ * blog's owner. Off, nothing changes. A draft something else blocks (a banned phrase here) stays a draft. Today's draft
+ * waits: it is still being folded.
+ */
+const assert = require('assert');
+const { boot, check, done } = require('./helpers/boot');
+
+const entry = (service, sha, subject, day) => ({
+    service, repo: `OpenVibers/OpenVibe.${service}`, sha, subject, message_body: subject,
+    committed_at: `${day}T02:00:00.000Z`, deployed_at: `${day}T02:00:00.000Z`, release: 'r1', major: 0, id: null,
+});
+
+(async () => {
+    const t = await boot();
+    const db = t.ctx.store.db;
+    const cfg = t.ctx.config.patchNotes;
+    const insert = async (list) => {
+        for (const e of list) {
+            await db.prepare(`INSERT INTO changelog_entries (service, repo, sha, subject, author, committed_at, deployed_at, release, release_lines, major, post_id, message_body)
+                VALUES (?, ?, ?, ?, 'OpenVibers', ?, ?, 'r1', 5, 0, NULL, ?)`).run(e.service, e.repo, e.sha, e.subject, e.committed_at, e.deployed_at, e.subject);
+        }
+    };
+    const day = (ago) => new Date(t.ctx.store.now() - ago * 86400000).toISOString().slice(0, 10);
+    let clean = null;
+
+    await check('off: a finished day\'s draft waits for a person', async () => {
+        await insert([entry('design', 'd'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#24)', day(1)), entry('codes', 'c'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#157)', day(1))]);
+        clean = await t.ctx.patchNotes.draftPending({ entries: await t.ctx.changelog.pendingEntries(), pullRequests: [], useAi: false, reason: 'test' });
+        assert.ok(clean.created, JSON.stringify(clean));
+        cfg.autoPublish = false;
+        assert.deepStrictEqual(await t.ctx.patchNotes.autoPublish(), []);
+        assert.strictEqual((await t.ctx.posts.get(clean.post.id)).state, 'draft');
+    });
+
+    await check('on: OpenVibe\'s AI editor approves it and the owner publishes it', async () => {
+        cfg.autoPublish = true;
+        const out = await t.ctx.patchNotes.autoPublish({ days: 3 });
+        const mine = out.find((x) => x.post === clean.post.id);
+        assert.ok(mine && mine.published, JSON.stringify(out));
+        const post = await t.ctx.posts.get(clean.post.id);
+        assert.strictEqual(post.state, 'published');
+        const review = await db.prepare('SELECT reviewer, reviewer_kind, decision FROM blog_post_reviews WHERE entity_id = ? ORDER BY 1').get(post.id);
+        assert.deepStrictEqual([review.reviewer, review.reviewer_kind, review.decision], ['svc:blog-editor', 'ai_editor', 'approved'], 'labelled as the AI editor, never a person');
+        assert.deepStrictEqual(await t.ctx.patchNotes.autoPublish({ days: 3 }), [], 'published once');
+    });
+
+    await check('a draft something else blocks stays a draft; today\'s waits', async () => {
+        await insert([entry('play', 'e'.repeat(40), 'Uploads: delve into the tapestry of file pickers (#87)', day(2)), entry('help', 'f'.repeat(40), 'Touch targets on phones (#135)', day(0))]);
+        const rows = await t.ctx.changelog.pendingEntries();
+        const old = await t.ctx.patchNotes.draftPending({ entries: rows.filter((r) => r.sha === 'e'.repeat(40)), pullRequests: [], useAi: false, reason: 'test', noFold: true });
+        const now = await t.ctx.patchNotes.draftPending({ entries: rows.filter((r) => r.sha === 'f'.repeat(40)), pullRequests: [], useAi: false, reason: 'test', noFold: true });
+        // AI prose can trip a check the deterministic writer never does: a banned phrase in the story.
+        const real = t.ctx.patchNotes.gate;
+        t.ctx.patchNotes.gate = async (post, rev) => {
+            const r = await real(post, rev);
+            return post.id === old.post.id ? { ...r, blocking: [...r.blocking, { code: 'slop.banned', phrase: 'delve' }] } : r;
+        };
+        const out = await t.ctx.patchNotes.autoPublish({ days: 3 });
+        t.ctx.patchNotes.gate = real;
+        assert.ok(!out.some((x) => x.post === now.post.id), 'today\'s draft is not touched');
+        assert.strictEqual((await t.ctx.posts.get(now.post.id)).state, 'draft');
+        const blocked = out.find((x) => x.post === old.post.id);
+        assert.ok(blocked && blocked.published === false, JSON.stringify(out));
+        assert.ok(blocked.blocking.length && blocked.blocking.every((c) => !/^review\./.test(c)), `blocked by a check, not by the approval: ${blocked.blocking}`);
+        assert.strictEqual((await t.ctx.posts.get(old.post.id)).state, 'draft');
+    });
+
+    await done(t);
+})();

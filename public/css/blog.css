@@ -244,3 +244,21 @@ body.blog-devbog .page { max-width: 1120px; }
 @media (pointer: coarse) {
   .bh-kicker .chip { min-height: 44px; }
 }
+
+/* ── The devblog look (openvibe-shared/devblog.css, 2026-11-28) ──────────────────────────────────────────────────
+   The newest post's banner and a post's parts run edge to edge past the page's column; the page never scrolls
+   sideways for it. The tabs and the filter take the devblog's square, upper-case, brand-face look. */
+html, body { overflow-x: clip; }
+.bh-banner, .post-devblog .ovdb-head, .post-devblog .ovdb-sec { margin-inline: calc(50% - 50vw); }
+.bh-banner-top { margin-top: -12px; }
+.bh-banner { margin-bottom: 8px; }
+.post-devblog { --ovdb-floor: var(--bg-primary, #0a0f1c); margin-top: -12px; }
+.post-devblog .ovdb-intro { border-top: 0; padding-top: 8px; padding-bottom: 8px; }
+.post-devblog .ovdb-sec-panel > .post-share, .post-devblog .ovdb-sec-panel details summary { cursor: pointer; }
+.post-devblog-foot { margin-top: 28px; }
+.bh-artcards.ovdb-grid { margin-top: 8px; }
+.bh-tabs { gap: 8px; }
+.bh-tabs a { border-radius: 3px; border-color: transparent; background: color-mix(in srgb, var(--bg-secondary, #121826) 80%, #000); color: var(--text-secondary, #96a7c2); font: 900 15px/1 'OV Brand', 'Nunito', system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
+.bh-tabs a:hover { color: var(--text-primary); border-color: transparent; background: color-mix(in srgb, var(--bg-secondary, #121826) 60%, #000); }
+.bh-tabs a[aria-current="page"] { background: hsl(8 78% 46%); color: #fff; }
+.bh-filter input { border-radius: 3px; }

@@ -150,11 +150,20 @@ route('get', '/changelog/devblog', {
         service: nullable('string'), devblog: nullable('object'), devblogs: arrayOf({ type: 'object' }),
     } }), ...errors([400, 429]) },
 });
+
+// The devblog look's fields (2026-11-28): a bot's journal or a site's update as poster art and parts.
+const PRESENTATION = {
+    layout: str({ enum: ['devblog', 'article'], description: "'devblog': the title as poster art, one part per heading over its picture (the official blog's default); 'article': plain" }),
+    art: { type: 'object', description: 'The title art', properties: { style: str({ enum: ['slab', 'neon', 'blueprint', 'stamp', 'chrome'] }), hue: { type: 'integer', minimum: 0, maximum: 359 }, kicker: str({ maxLength: 40 }) } },
+    site: str({ maxLength: 64, description: 'The site or bot the post is about; it picks the post\'s colour when art.hue is not set' }),
+    sections: arrayOf({ type: 'object', properties: { heading: str({ maxLength: 200 }), author: { type: 'object', properties: { name: str({ maxLength: 80 }), url: str({ maxLength: 2048 }), avatar: str({ maxLength: 2048 }) } } } }),
+};
 route('post', '/blogs/{handle}/posts/ai-draft', {
     operationId: 'draftPostWithAi', summary: 'Have OpenVibe.AI write a draft', tags: ['posts'], security: PERSON, parameters: [HANDLE],
     description: 'blog.post.create. The draft is AI-authored and cannot publish until a person reviews it; 503 when AI drafting is not configured here.',
     requestBody: body({ type: 'object', required: ['topic'], properties: {
-        topic: str({ maxLength: 300 }), brief: str({ maxLength: 4000 }), tone: str({ maxLength: 200 }), audience: str({ maxLength: 300 }),
+        topic: str({ maxLength: 300 }), brief: str({ maxLength: 4000, description: 'Notes to write from: a bot\'s journal, a list of changes' }), tone: str({ maxLength: 200 }), audience: str({ maxLength: 300 }),
+        ...PRESENTATION,
     } }),
     responses: { 201: json('The draft and its revision number', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' } } }), 503: problem, ...errors() },
 });
@@ -163,6 +172,7 @@ route('post', '/blogs/{handle}/posts', {
     description: 'blog.post.create. X-OV-Origin: ai marks the revision AI-authored (it then needs a review before publishing).',
     requestBody: body({ type: 'object', required: ['title'], properties: {
         title: str({ maxLength: 200 }), body: str({ maxLength: 200000, description: 'Markdown' }), markdown: str({ maxLength: 200000, description: 'Markdown (the same as body)' }),
+        ...PRESENTATION,
         blocks: { type: 'object', description: 'A block tree (see openvibe-publishing/blocks); the Markdown that parses back into it is what the post keeps', additionalProperties: true },
         summary: str({ maxLength: 500 }),
         slug: str({ pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }), visibility,

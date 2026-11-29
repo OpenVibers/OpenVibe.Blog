@@ -13,6 +13,8 @@ const blockRender = require('./blocks');
 const { asset } = require('./layout');
 const kit = require('openvibe-shared/kit');
 const ovServe = require('openvibe-shared/serve');
+// The devblog look (openvibe-shared/devblog, 4.348.0): a post as its title art and its parts over their pictures.
+const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw, escapeHtml: esc } = ssr;
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
@@ -226,6 +228,9 @@ function postPage(o) {
     // summary only shows when the hero has no prose of its own.
     const heroHtml = rendered.heroHtml || null;
     const heroTitle = rendered.heroHeading || null;
+    if (isDevblogPost(o)) {
+        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
+    }
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
@@ -259,6 +264,61 @@ ${categories.length ? h`<p class="categories">Filed under ${categories.map((c) =
 ${raw(comments ? commentsSection(comments, o) : '')}
 </div>
 </div>`);
+}
+
+/**
+ * The devblog layout (2026-11-28, the owner: "beautiful and extravagant", like a game studio's devblog): the official
+ * blog's posts and any post whose fields say layout: 'devblog' (a bot's or a member's, chosen in the editor or over the
+ * API). The title as poster art over the post's picture, then one part per h2 — its heading a tag, its author, its first
+ * picture blurred behind a dark panel — and the post's furniture (tags, sharing, sources, comments) below.
+ */
+function isDevblogPost(o) {
+    const layout = o.rev && o.rev.fields && o.rev.fields.layout;
+    if (layout === 'article') return false;
+    return layout === 'devblog' || (o.blog && o.blog.kind === 'official');
+}
+function devblogCategory(o) {
+    const c = (o.categories || [])[0];
+    if (c) return { name: c.name, url: c.url };
+    if (o.series) return { name: 'Devblog', url: o.series.url || null };
+    return { name: o.blog && o.blog.kind === 'official' ? 'News' : 'Community' };
+}
+function devblogPostPage(o, parts) {
+    const { blog, blogUrl, post, rev, author, tags, categories, series, citations, disclosure, decisionNote, comments, canEdit, urlFor } = o;
+    const { body, heroArt, cover, gallery, share, badge, updated, teaser } = parts;
+    const sections = devblog.splitSections(body.html);
+    const intro = sections.length && !sections[0].heading ? sections.shift() : null;
+    // The banner's picture: the hero art, a cover, a picture in the body, else the first screenshot attached inline.
+    const firstPicture = (sections.find((s) => s.image) || {}).image || (intro && intro.image) || null;
+    const inline = (o.attachments || []).find((a) => a.role === 'inline' && a.mediaId);
+    const image = heroArt ? urlFor(heroArt) : (cover.length && cover[0].mediaId ? urlFor(cover[0].mediaId) : (firstPicture || (inline ? urlFor(inline.mediaId) : null)));
+    const fields = rev.fields || {};
+    const writer = author ? { name: author.name, url: author.url, avatar: author.avatar || null } : null;
+    const card = { title: fields.title, summary: teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art: fields.art || null };
+    const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
+    return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
+${raw(devblog.postHead(card))}
+${intro && intro.html ? raw(`<section class="ovdb ovdb-sec ovdb-intro" style="--ovdb-h:${card.art && card.art.hue != null ? Number(card.art.hue) : devblog.hueFor(card.site || card.title)}"><div class="ovdb-sec-in"><div class="ovdb-sec-panel">${intro.html}</div></div></section>`) : ''}
+${raw(sections.map((s) => devblog.section({ heading: s.heading, id: s.id, html: s.html, image: s.image || image, author: sectionAuthor(s) }, card)).join(''))}
+<div class="post-devblog-foot">
+${badge ? h`<p class="chips"><span class="badge">${badge}</span></p>` : ''}
+${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author">${author.name}</a> · ` : ''}${post.published_at ? time(post.first_published_at || post.published_at) : ''}${updated ? h` · Updated ${time(Date.parse(rev.createdAt))}` : ''}</p>
+${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
+${series ? raw(seriesLine(series)) : ''}
+${share ? raw(String(share)) : ''}
+${disclosure ? h`<p class="disclosure" role="note"><strong>${disclosure.short}.</strong> ${disclosure.long}</p>` : ''}
+${raw(gallery.length ? `<div class="gallery">${gallery.map((a) => figureHtml(a, { urlFor })).join('')}</div>` : '')}
+${citations.length ? h`<section class="sources"><h2>Sources</h2><ol>${citations.map((c) => h`<li>${c.url ? h`<a href="${c.url}" rel="noopener">${c.title || c.url}</a>` : (c.title || c.sourceItemId)}</li>`)}</ol></section>` : ''}
+${series ? raw(seriesFoot(series)) : ''}
+<footer class="post-footer">
+<p class="meta">Revision ${rev.number}${decisionNote ? h` · ${decisionNote}` : ''} · <a href="${o.jsonUrl}">JSON</a> · <a href="${blogUrl}">More from ${blog.title}</a>${canEdit ? h` · <a href="/write/posts/${post.id}">Edit</a>` : ''}</p>
+</footer>
+${raw(comments ? commentsSection(comments, o) : '')}
+</div>
+</article>`);
 }
 
 /** A members-only post for a reader without access: title, the author's summary, a join link — never the text. */

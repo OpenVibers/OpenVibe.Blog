@@ -401,6 +401,9 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
             if (patchNotes && patchNotes.compact) {
                 try { await patchNotes.compact(); } catch (err) { log.warn && log.warn(`[changelog] fold skipped: ${err.message}`); }
             }
+            if (patchNotes && patchNotes.autoPublish) {
+                try { await patchNotes.autoPublish(); } catch (err) { log.warn && log.warn(`[changelog] auto-publish skipped: ${err.code || err.message}`); }
+            }
             if (devblog) await devblog.tick();
             const list = await q.pending.all();
             const d = await due(list);

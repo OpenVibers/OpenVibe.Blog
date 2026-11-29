@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **The devblog look** (the owner, 11-28: updates "beautiful and extravagant", shared across sites and bots). The home
+  opens with the newest post as a poster banner (its title drawn as art, the date, the summary, Read more), then square
+  tabs and art cards; the pitch for writing your own follows the posts. The official blog's posts render as a devblog:
+  the title as poster art over the post's picture, the intro in a panel, one part per heading with its tag, its author
+  and its picture (a screenshot) blurred behind a dark panel. All of it is openvibe-shared/devblog (4.348.0), the kit
+  every site and bot shares; `devblog.css` is on every page. `layout: 'article'` keeps a post plain.
+  `server/render/home.js`, `server/render/pages.js`, `server/render/layout.js`, `public/css/blog.css`;
+  `test/devblog-layout.test.js`.
+- **A bot's journal, or anyone's post, in that look**: `POST /api/v1/blogs/{handle}/posts`, `PATCH /api/v1/posts/{id}`
+  and `POST /api/v1/blogs/{handle}/posts/ai-draft` take `layout` ('devblog' | 'article'), `art` ({ style: slab | neon
+  | blueprint | stamp | chrome, hue, kicker }), `site` (the site or bot it is about: its colour) and `sections`
+  ([{ heading, author { name, url, avatar } }]); a wrong value is a 422. A bot with its person's token posts its
+  journal, or hands its notes to "Draft with AI" in one call. `server/domain/posts.js`, `server/domain/ai-drafts.js`,
+  `server/http/openapi.js`; `test/devblog-api.test.js`.
+- **Auto-publish** (`BLOG_AUTO_PUBLISH=on`, `BLOG_AUTO_PUBLISH_DAYS`, default 3): a finished day's Patch notes draft
+  that passes every check but a person's approval is approved by OpenVibe's AI editor (an `ai_editor` review under
+  `svc:blog-editor`, labelled "Checked by OpenVibe's AI editor", never a person's) and published by the blog's owner.
+  A banned phrase, sex acts or porn, a broken link, a missing alt text or a [TODO] still keeps it a draft; today's
+  draft waits for its fold. 146 drafts had piled up waiting for a person. `server/patch-notes/index.js`,
+  `server/patch-notes/review.js`, `server/domain/posts.js` (`reviewAsEditor`, not on HTTP), `server/changelog.js`;
+  `test/patch-notes-auto-publish.test.js`.
+
 - The editor's picture search and "Make an image" now call OpenVibe.AI's one shared image task (`image.picture`):
   find keeps the licence, author and source page and stores the picture in Media for the blog; make returns a Media
   reference and the caption credit "Made with AI (<model>)". The browser no longer asks Openverse or Commons, and their

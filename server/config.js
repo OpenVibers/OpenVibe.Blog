@@ -72,6 +72,11 @@ function load(env = process.env) {
             maxStories: Math.max(2, Math.min(8, int(env.BLOG_PATCH_NOTES_STORIES, 6))),
             samples: Math.max(0, Math.min(4, int(env.BLOG_PATCH_NOTES_SAMPLES, 2))),
             ai: env.CHANGELOG_AI_DRAFT !== 'off',
+            // 2026-11-28 (the owner: updates should show up as posts people read): a finished day's draft that passes
+            // every check but a person's approval is approved by OpenVibe's AI editor (labelled as such, never as a
+            // person) and published. Off unless BLOG_AUTO_PUBLISH=on; a person can still edit or unpublish it.
+            autoPublish: env.BLOG_AUTO_PUBLISH === 'on',
+            autoPublishDays: Math.max(1, Math.min(60, int(env.BLOG_AUTO_PUBLISH_DAYS, 3))),
         },
         // OpenVibe.AI for "Draft with AI" (server/domain/ai-drafts.js); empty = the button is not offered.
         devblog: { enabled: env.BLOG_DEVBLOG_ENABLED === 'on', sites: JSON.parse(env.BLOG_DEVBLOG_SITES || '{}') },

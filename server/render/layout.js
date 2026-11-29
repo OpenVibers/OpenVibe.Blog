@@ -106,7 +106,8 @@ function renderPage(o) {
         navLinks: [{ label: 'Blog', href: '/' }, { label: 'AI desks', href: '/desks' }, { label: 'Write', href: '/write' }],
         home: '/',
         css: asset('css/blog.css'),
-        styles: o.styles,
+        // The devblog look (openvibe-shared/devblog.css) on every page: the home's banner and cards, a post's parts.
+        styles: ['devblog.css', ...(o.styles || []).filter((s) => s !== 'devblog.css')],
         release: RELEASE,
         account,
         body: o.body,
