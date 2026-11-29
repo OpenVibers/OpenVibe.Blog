@@ -318,7 +318,8 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         };
         const sections = (p.map.stories || []).slice(0, 20).map((s) => ({ heading: s.title, author: creditOf(s) })).filter((s) => s.heading && s.author);
         const { post, revision } = await posts.create(viewer, blog, {
-            title: p.doc.title, summary: p.doc.dek, body: p.doc.body, tags: p.doc.tags, series: 'Patch notes',
+            // Devblog (11-29): the network's update posts are its devblog, in the Devblog tab and the /devblogs list.
+            title: p.doc.title, summary: p.doc.dek, body: p.doc.body, tags: p.doc.tags, series: 'Patch notes', categories: ['Devblog'],
             ...(sections.length ? { sections } : {}),
             authorship: p.authorship, citations, message: `Patch notes draft from ${list.length} commits (${reason})`,
         }, { traceparent });

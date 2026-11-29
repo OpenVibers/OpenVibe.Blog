@@ -53,6 +53,12 @@ const entry = (service, sha, subject, day) => ({
         const lead = await t.ctx.changelog.newestDevblog('design');
         assert.ok(lead && lead.title === (await t.ctx.posts.head(post)).fields.title && /^https?:\/\//.test(lead.url), JSON.stringify(lead));
         assert.strictEqual(await t.ctx.changelog.newestDevblog('wiki'), null, 'a site it does not cover has none');
+        // The list the network's "What's new" card reads answers the same lead for a site with no devblog of its own.
+        const list = await t.get('/api/v1/devblogs?service=design&limit=1');
+        assert.strictEqual(list.status, 200, list.text);
+        assert.strictEqual(list.json().posts[0] && list.json().posts[0].title, lead.title, JSON.stringify(list.json()));
+        assert.deepStrictEqual((await t.get('/api/v1/devblogs?service=wiki&limit=1')).json().posts, [], 'none for a site it does not cover');
+        assert.ok((await t.ctx.posts.head(post)) && true);
     });
 
     await check('a publish that failed after the AI editor approved is tried again, approved once', async () => {
