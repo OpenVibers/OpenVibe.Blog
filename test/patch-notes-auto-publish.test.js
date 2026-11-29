@@ -103,6 +103,14 @@ const entry = (service, sha, subject, day) => ({
         assert.strictEqual((await t.ctx.posts.get(old.post.id)).state, 'draft');
     });
 
+    await check('the writer\'s brief lists the recent titles so a new one does not repeat them (11-29)', async () => {
+        const { briefFor } = require('../server/patch-notes/draft');
+        const map = { stories: [], chores: [] };
+        const brief = briefFor({ map, voice: { text: '' }, blog: { handle: 'openvibe' }, recent: ['Sign-in lands and the design system opens up', 'A home that fits your phone'] });
+        assert.match(brief, /Recent titles: "Sign-in lands and the design system opens up"; "A home that fits your phone"\./);
+        assert.doesNotMatch(briefFor({ map, voice: { text: '' }, blog: { handle: 'openvibe' } }), /Recent titles/, 'none without recent posts');
+    });
+
     await check('the backlog (11-29): an old day\'s waiting draft is published at its day, quietly', async () => {
         cfg.autoPublish = true;
         await insert([entry('wiki', 'f'.repeat(40), 'Wiki pages keep their headings (#88)', day(12))]);
