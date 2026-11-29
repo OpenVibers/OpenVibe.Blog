@@ -88,4 +88,28 @@ function intentOf(entry) {
     return { intent: 'other', kind: FIX.test(subject) ? 'fix' : 'feature' };
 }
 
-module.exports = { normaliseSubject, intentOf, siteLabel, INTENTS, WORKSTREAM_TRAILER, PLAYER_TRAILER, USER_FACING, INTERNAL };
+/**
+ * A headline in the house's sentence case (11-29: the AI wrote six of 22 titles in Title Case, "The Exchange Home Shows
+ * a Measured Number"). Only a title that is mostly capitalised changes; a word stays capitalised when the commits
+ * capitalise it mid-sentence (a name: Exchange, Antigravity, OpenVibe), or when it is an acronym or has a capital inside.
+ */
+function sentenceCase(title, entries = []) {
+    const s = String(title || '').trim();
+    const words = s.split(/\s+/);
+    const later = words.slice(1).filter((w) => /^[A-Za-z]/.test(w) && w.replace(/[^A-Za-z]/g, '').length > 3);
+    if (later.length < 2 || later.filter((w) => /^[A-Z]/.test(w)).length / later.length < 0.6) return s;
+    const names = new Set();
+    for (const e of entries) {
+        const parts = String(e.subject || '').split(/\s+/);
+        parts.forEach((w, i) => { if (i > 0 && /^[A-Z]/.test(w) && !/[:.!?]$/.test(parts[i - 1] || '')) names.add(w.replace(/[^A-Za-z0-9.'-]/g, '')); });
+    }
+    return words.map((w, i) => {
+        if (i === 0) return w;
+        const bare = w.replace(/[^A-Za-z0-9.'-]/g, '');
+        if (names.has(bare) || /^[A-Z0-9]{2,}$/.test(bare) || /[a-z][A-Z]/.test(bare) || /^OpenVibe/.test(bare)) return w;
+        // Each part of a hyphenated word ("Owner-Scoped") unless the part is a name or an acronym.
+        return w.split('-').map((part) => (names.has(part) || /^[A-Z0-9]{2,}$/.test(part) ? part : part.charAt(0).toLowerCase() + part.slice(1))).join('-');
+    }).join(' ');
+}
+
+module.exports = { normaliseSubject, intentOf, siteLabel, sentenceCase, INTENTS, WORKSTREAM_TRAILER, PLAYER_TRAILER, USER_FACING, INTERNAL };

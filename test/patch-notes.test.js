@@ -79,6 +79,16 @@ const entry = (service, sha, subject, body = null) => ({
         assert.ok(/for EVERY story below, in the order given/.test(brief) && /true to the changes/.test(brief));
     });
 
+    await check('a Title Case headline becomes sentence case; names the commits capitalise stay', async () => {
+        const { sentenceCase } = require('../server/patch-notes/text');
+        const entries = [entry('exchange', 'e'.repeat(40), 'Home: the Exchange number is measured, not claimed (#376)'), entry('codes', 'f'.repeat(40), "Runner 0.17.0: Antigravity CLI, Google's agent (#591)")];
+        assert.strictEqual(sentenceCase('The Exchange Home Shows a Measured Number', entries), 'The Exchange home shows a measured number');
+        assert.strictEqual(sentenceCase('Antigravity Arrives as a Harness on Your Own Account', entries), 'Antigravity arrives as a harness on your own account');
+        assert.strictEqual(sentenceCase('Agents Get Owner-Scoped Sheets and MCP File Grants', []), 'Agents get owner-scoped sheets and MCP file grants', 'acronyms stay');
+        assert.strictEqual(sentenceCase('Robot lines put the owner\'s followers first', []), 'Robot lines put the owner\'s followers first', 'sentence case is left alone');
+        assert.strictEqual(sentenceCase('Chat reaches the share sheet on OpenVibe.Video', []), 'Chat reaches the share sheet on OpenVibe.Video', 'mostly lower case: untouched');
+    });
+
     await check('the brief keeps the voice card on a long day: stories take only the room left', async () => {
         const many = Array.from({ length: 80 }, (_, i) => entry(`site${i % 20}`, String(i).padStart(40, '0'), `Feature ${i}: a new page with its own gallery for members number${i} widget${i % 7}`));
         const brief = briefFor({ map: build(many, { maxStories: 8 }), voice: seedCard(), blog: { handle: 'openvibe' } });
