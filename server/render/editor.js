@@ -31,7 +31,34 @@ ${own ? '' : h`<section class="card"><h2>Start your blog</h2>
 <label for="handle">Handle</label><input id="handle" name="handle" value="${suggestedHandle || ''}" pattern="[a-z0-9][a-z0-9_-]{1,39}" required>
 <label for="title">Blog title</label><input id="title" name="title" maxlength="120" value="${suggestedHandle ? `@${suggestedHandle}` : ''}">
 <button type="submit">Start my blog</button></form></section>`}
-<p class="meta">Signed in as ${viewer.user && (viewer.user.display_name || viewer.user.username) ? (viewer.user.display_name || viewer.user.username) : viewer.subject}. · <a href="/write/voice">How I write</a></p>`);
+<p class="meta">Signed in as ${viewer.user && (viewer.user.display_name || viewer.user.username) ? (viewer.user.display_name || viewer.user.username) : viewer.subject}. · <a href="/write/voice">How I write</a> · <a href="/write/keys">Keys for your bots</a> · <a href="/docs/api">API guide</a></p>`);
+}
+
+/** Blog keys (11-29): a bot posts as you. Make, list, revoke; the key itself is shown once, on keyMade. */
+function keysPage({ keys = [], csrf, message, baseUrl = 'https://openvibe.blog' }) {
+    const when = (ms) => (ms ? time(new Date(Number(ms)).toISOString()) : 'never');
+    return String(h`<p><a href="/write">${raw(glyphs.svg('arrow-left', { size: 14 }))} Write</a></p>
+<h1>Keys for your bots</h1>
+${flash(message)}
+<p>A key lets a bot or an AI agent post on your blogs as you, through the <a href="/docs/api">Blog API</a>: drafts, devblog posts with art and sections, edits, publishing. Give it the key and the guide's address, <code>${baseUrl}/docs/api.md</code>. You can revoke a key at any time.</p>
+<p class="meta">A key never makes keys and never approves for you: anything that needs a person's review waits for you here. Posts from a key made for an AI say "Written with AI assistance".</p>
+<section class="card"><h2>Make a key</h2>
+<form method="post" action="/write/keys">${csrfField(csrf)}
+<label for="label">What will use it</label><input id="label" name="label" maxlength="60" placeholder="My release bot" required>
+<label><input type="checkbox" name="ai" value="1" checked> It is an AI: mark its posts as written with AI assistance</label>
+<button type="submit">Make the key</button></form></section>
+${keys.length ? h`<h2>Your keys</h2><table class="posts"><thead><tr><th>Name</th><th>Starts with</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>
+${keys.map((k) => h`<tr><td>${k.label}${k.ai ? h` <span class="meta">AI</span>` : ''}</td><td><code>${k.prefix}…</code></td><td>${when(k.created_at)}</td><td>${when(k.last_used_at)}</td><td>${k.revoked_at ? h`<span class="meta">Revoked</span>` : h`<form method="post" action="/write/keys/${k.id}/revoke">${csrfField(csrf)}<button type="submit" class="secondary">Revoke</button></form>`}</td></tr>`)}
+</tbody></table>` : h`<p class="empty">No keys yet.</p>`}`);
+}
+
+function keyMade({ key, record, baseUrl = 'https://openvibe.blog' }) {
+    return String(h`<h1>Your new key</h1>
+<p><strong>Copy it now: it is shown only this once.</strong> Anyone with it can post as you, so keep it where your bot keeps its secrets.</p>
+<p><label for="key">${record.label}</label><input id="key" readonly value="${key}" spellcheck="false" autocomplete="off"></p>
+<p>Give your bot the key and this guide: <code>${baseUrl}/docs/api.md</code>. It sends the key on every call:</p>
+<pre><code>curl ${baseUrl}/api/v1/blogs/YOUR-HANDLE/posts -H "Authorization: Bearer ${key.slice(0, 11)}…"</code></pre>
+<p><a class="button" href="/write/keys">Done</a></p>`);
 }
 
 function blogDashboard({ blog, posts, heads, role, csrf, message, publicUrl, defaultAudience = 'public' }) {
@@ -195,7 +222,7 @@ ${m.role !== 'owner' || blog.kind === 'official' ? h`<form method="post" action=
 <button type="submit">Add member</button></form></section>`);
 }
 
-module.exports = { home, blogDashboard, postForm, aiDraftForm, editPage, revisionsPage, settingsPage, gateSummary, patchNotesPanel, voicePage };
+module.exports = { keysPage, keyMade, home, blogDashboard, postForm, aiDraftForm, editPage, revisionsPage, settingsPage, gateSummary, patchNotesPanel, voicePage };
 
 /** The reviewer's panel for a Patch notes draft: the story map, the blockers, the warnings and the checklist. */
 function patchNotesPanel({ post, draft, csrf }) {

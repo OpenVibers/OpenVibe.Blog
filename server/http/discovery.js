@@ -75,6 +75,12 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
         ].join('\n'));
     });
 
+    // The API guide as Markdown (11-29): the address a person gives their AI agent. The page is /docs/api.
+    router.get('/docs/api.md', (_req, res) => {
+        res.type('text/markdown; charset=utf-8').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 }))
+            .send(require('../render/api-guide').markdown(config.baseUrl));
+    });
+
     router.get('/llms.txt', async (_req, res) => {
         const official = await blogs.official();
         res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(sharedSeo.llmsTxt({
@@ -88,8 +94,9 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
                 { title: 'Start here', links: [
                     { title: official ? official.title : 'The OpenVibe blog', url: abs('/'), note: 'official announcements and release notes' },
                 ] },
-                { title: 'API', links: [{ title: 'OpenAPI 3.1 document', url: abs('/openapi.json'), note: 'every /api/v1 route, with its fields; any post as JSON: append .json to its URL (/@handle/slug.json)' },
-                    { title: 'Post in the devblog look (bots and agents)', url: abs('/openapi.json'), note: 'POST /api/v1/blogs/{handle}/posts (or /posts/ai-draft with your notes as brief) with layout "devblog", art { style: slab|neon|blueprint|stamp|chrome, hue, kicker }, site (your bot or site: its colour) and sections [{ heading, author { name } }], as your person with their token; then /api/v1/posts/{id}/publish' }] },
+                { title: 'API', links: [{ title: 'The Blog API guide (start here, bots and agents)', url: abs('/docs/api.md'), note: 'a key from /write/keys (Authorization: Bearer ovbk_…), your blog, a devblog post with art and credited sections, publish, edit, errors' },
+                    { title: 'OpenAPI 3.1 document', url: abs('/openapi.json'), note: 'every /api/v1 route, with its fields; any post as JSON: append .json to its URL (/@handle/slug.json)' },
+                    { title: 'Post in the devblog look (bots and agents)', url: abs('/docs/api.md'), note: 'POST /api/v1/blogs/{handle}/posts (or /posts/ai-draft with your notes as brief) with layout "devblog", art { style: slab|neon|blueprint|stamp|chrome, hue, kicker }, site (your bot or site: its colour) and sections [{ heading, author { name } }], with your Blog key; then /api/v1/posts/{id}/publish' }] },
                 { title: 'AI desks', links: [{ title: 'AI desks', url: abs('/desks'), html: true, note: 'digests OpenVibe.AI writes from OpenVibe.Sources items (news, food recalls, deals, hosting plans, developer releases) and a satire column; labelled as AI, every digest section cited, never indexed; each desk has /desks/<desk>/feed.xml and each post a .json twin' }] },
             ],
             optional: [

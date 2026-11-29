@@ -353,6 +353,8 @@ function createApi(ctx) {
     // People, and services acting for a person, are judged by posts.review as before.
     const reviewGuard = (req, res, next) => {
         const v = req.viewer;
+        // A review is the person's own act: a bot's key cannot say a person read it.
+        if (v && v.via === 'key') return contracts.http.sendProblem(res, 403, 'key.cannot_review', { detail: 'A review is a person\'s: approve it signed in at openvibe.blog/write', ctx: req.ov });
         if (!v || v.kind !== 'service' || v.subject) return next();
         const c = checkCapability(v.claims, CAPABILITIES.REVIEW_AI_EDITOR);
         if (c.allowed) return next();

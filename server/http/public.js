@@ -249,6 +249,19 @@ function createPublicRoutes(ctx) {
         }, { cacheable: true });
     }));
 
+    // The API guide (11-29): what a person gives their bot. The same Markdown is /docs/api.md (http/discovery.js).
+    router.get(['/docs/api', '/docs'], wrap(async (req, res) => {
+        if (req.path === '/docs') return res.redirect(301, '/docs/api');
+        res.set('Link', `<${config.baseUrl}/docs/api.md>; rel="alternate"; type="text/markdown"`);
+        return send(req, res, 200, {
+            title: 'The Blog API: let your bot write on your blog',
+            description: 'Make a key, then post, publish and edit on your OpenVibe blog from any bot or AI agent: devblog updates with title art, credited sections and pictures.',
+            decision: pageDecision('/docs/api'),
+            canonical: seo.canonicalUrl(config.baseUrl, '/docs/api'),
+            body: `<article class="post-body api-guide"><h1>The Blog API</h1>${require('../render/api-guide').html(config.baseUrl)}</article>`,
+        }, { cacheable: true });
+    }));
+
     // What shipped on OpenVibe.Blog: the shared update log (openvibe-shared shipped.js, fed by the
     // network changelog this service keeps), like every OpenVibe site's /updates.
     router.get('/updates', wrap(async (req, res) => send(req, res, 200, {

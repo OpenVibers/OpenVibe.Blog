@@ -15,6 +15,10 @@
  *       Developer-app (app:…) and module (mod:…) tokens act only for the person in their
  *       on_behalf_of claim: X-OV-Subject naming anyone else is 403, and sandbox tokens are 401.
  *
+ *   { kind: 'user', subject, staff: false, via: 'key', key: { id, label, ai }, user }
+ *       A Blog key (Authorization: Bearer ovbk_…, 11-29): a person's bot, acting as that person over /api/v1 only.
+ *       Pages ignore it. It never counts as staff, never makes keys and never gives a person's review.
+ *
  * Identity never comes from a request body or query. A request presenting a service token is judged
  * on that token alone: a bad one is refused (problem+json), never downgraded to anonymous.
  */
@@ -33,7 +37,14 @@ class ViewerError extends Error {
 
 const ANONYMOUS = Object.freeze({ kind: 'anonymous', subject: null, staff: false, origin: 'user' });
 
-function createViewerResolver({ auth, config, people }) {
+function createViewerResolver({ auth, config, people, keys = null }) {
+    async function fromKey(raw) {
+        const k = keys ? await keys.resolve(raw) : null;
+        if (!k) throw new ViewerError(401, 'key.invalid', 'This Blog key is unknown or was revoked: make a new one at openvibe.blog/write/keys');
+        const user = { subject_id: k.subject, username: k.username || undefined, display_name: k.display_name || undefined };
+        return { kind: 'user', subject: k.subject, staff: false, editorial: false, origin: 'user', via: 'key', key: { id: k.id, label: k.label, ai: k.ai }, user, token: null };
+    }
+
     async function fromServiceToken(req, token) {
         // openvibe-sdk/auth verifyServiceToken supplies the key (the shared JWKS client) and every rule is
         // Blog's own pinned contracts serviceAuth.verifyServiceToken, passed in as `contracts`.
@@ -82,6 +93,7 @@ function createViewerResolver({ auth, config, people }) {
         const header = String(req.headers.authorization || '');
         if (header.startsWith('Bearer ')) {
             const token = header.slice(7).trim();
+            if (token.startsWith('ovbk_')) return opts.services === false ? ANONYMOUS : await fromKey(token);
             const payload = decodeJwtPayload(token);
             if (payload && typeof payload.sub === 'string' && PRINCIPAL_SUB.test(payload.sub)) {
                 if (opts.services === false) return ANONYMOUS;
