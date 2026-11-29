@@ -58,6 +58,20 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         return out;
     }
 
+    /** The titles of the latest published posts (11-29: six November updates in a row were "Sign-in lands …"; the writer
+     *  copied the samples' titles). The brief asks for a title that shares none of their words' framing. */
+    async function recentTitles(blog, n = 10) {
+        if (!posts.listPublished) return [];
+        const { posts: rows } = await posts.listPublished({ blogId: blog.id, limit: n, order: 'recent' }).catch(() => ({ posts: [] }));
+        const out = [];
+        for (const p of rows || []) {
+            const rev = p.published_revision ? await posts.revision(p, p.published_revision).catch(() => null) : null;
+            const title = rev && rev.fields && String(rev.fields.title || '').trim();
+            if (title) out.push(title);
+        }
+        return out;
+    }
+
     const entryView = (e) => ({ service: e.service, repo: e.repo, sha: e.sha, subject: e.subject, url: e.url || `https://github.com/${e.repo}/commit/${e.sha}`, deployed_at: e.deployed_at });
 
     /** The prompt's numbered sources: the commits (with their bodies) and the voice samples. */
@@ -96,7 +110,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         if (useAi && aiDrafts && aiDrafts.enabled && aiDrafts.rawDraft) {
             try {
                 ai = await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, {
-                    topic: det.title, brief: briefFor({ map, voice: card, blog }), tone: 'specific, dry, plain, first person plural',
+                    topic: det.title, brief: briefFor({ map, voice: card, blog, recent: await recentTitles(blog) }), tone: 'specific, dry, plain, first person plural',
                     audience: 'OpenVibe members and contributors, many on a phone', sources: sourcesFor(list, samples),
                 }, { traceparent });
                 if (ai && ai.output && String(ai.output.body_markdown || '').trim()) {

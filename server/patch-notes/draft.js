@@ -254,7 +254,7 @@ function compose({ map, voice, pulls = [] }) {
 }
 
 /** The brief the AI gets: the template, the voice card and the story map (4,000 chars is the workflow's limit). */
-function briefFor({ map, voice, blog }) {
+function briefFor({ map, voice, blog, recent = [] }) {
     const storyLines = map.stories.map((s, i) => {
         const facts = [...new Set(s.entries.flatMap((e) => factsOf(e, 1)))].slice(0, 2).join(' ');
         return `${i + 1}. ${s.title} (${s.kind}); ${s.sites.length} sites: ${sitesSentence(s.entries)}.${facts ? ` Evidence: ${facts.slice(0, 220)}` : ''}`;
@@ -264,6 +264,7 @@ function briefFor({ map, voice, blog }) {
         '',
         'Template, exactly:',
         '- title: 5–9 words, the promise of this round. No counts, no versions, no "Patch notes:" prefix.',
+        ...(recent.length ? [`- The title is new: it names what is NEW this round and shares no lead word or framing with the recent titles below (never "X lands", "X opens up", "One sign-in …" again when a recent title used it). Recent titles: ${recent.slice(0, 10).map((t) => `"${String(t).slice(0, 90)}"`).join('; ')}.`] : []),
         '- dek: one sentence, 20–35 words, the top two changes and who they are for.',
         '- body: a two-sentence intro; "## The short version" with 3 bullets, each a player outcome that stands alone; then one "## <what changed>" per workstream below, 2–6 sections, each saying what changed, why, and how to see it. No repository names, no commit subjects, no PR numbers, no "workstream", "pin", "fleet audit" or "shipped" as a noun in the story.',
         '- Do not write "Under the hood", "What\'s next", "Thanks" or "The full list": they are added after your text. Do not sign off.',
