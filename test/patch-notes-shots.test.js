@@ -113,6 +113,12 @@ const run = async () => {
     });
 
     await run();
+    // 11-29: captions written before plain words read in plain words when a page draws them.
+    const { plainCaption } = require('../server/patch-notes/shots');
+    assert.strictEqual(plainCaption('Before: the page looked different before this release. After: One sign-in, three sites. 1440px, 2026-11-28.'), 'One sign-in, three sites. On a desktop, 28 Nov 2026.');
+    assert.strictEqual(plainCaption('Before: the home ran wider than the phone. After: it fits. 390px, 2026-11-06.'), 'Before: the home ran wider than the phone. After: it fits. On a phone, 6 Nov 2026.');
+    assert.strictEqual(plainCaption('A caption a person wrote.'), 'A caption a person wrote.');
+    assert.strictEqual(plainCaption(null), null);
     console.log('patch notes shots: the pair, the 0.5 % threshold, the caption and the alt text');
     process.exit(0);
 })().catch((err) => { console.error(err); process.exit(1); });

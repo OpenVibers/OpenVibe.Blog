@@ -9,6 +9,7 @@
  */
 const ssr = require('openvibe-publishing/ssr');
 const { figureHtml } = require('openvibe-publishing/media');
+const { plainCaption } = require('../patch-notes/shots');
 const blockRender = require('./blocks');
 const { asset } = require('./layout');
 const kit = require('openvibe-shared/kit');
@@ -206,6 +207,8 @@ function mergeSections(blockSections, markdownSections) {
 
 /** One post. */
 function postPage(o) {
+    // Captions the pipeline wrote before 11-29 ("… 1440px, 2026-11-28.") read in plain words.
+    if (Array.isArray(o.attachments)) o = { ...o, attachments: o.attachments.map((a) => (a && a.caption ? { ...a, caption: plainCaption(a.caption) } : a)) };
     const { blog, blogUrl, post, rev, author, tags, categories, series, attachments, citations, disclosure, decisionNote, comments, canEdit, urlFor, shareUrl } = o;
     const rel = blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener';
     const cover = attachments.filter((a) => a.role === 'cover');

@@ -144,6 +144,20 @@ function captionFor({ before, after, viewport = 'phone', date = '', whatWasWrong
     return `${changed}${place ? `: ${place}${before ? ' before and after the release' : ' after the release'}` : ''}, ${on}${when ? `, ${when}` : ''}.`;
 }
 
+/** A caption written before 11-29 in plain words, as a page draws it: "Before: the page looked different before this
+ *  release. After: One sign-in, three sites. 1440px, 2026-11-28." -> "One sign-in, three sites. On a desktop,
+ *  28 Nov 2026." A known "before" keeps its words; only the width and the date become words. Anything else as it is. */
+function plainCaption(caption) {
+    const c = String(caption == null ? '' : caption);
+    const m = /^(?:Before: (.+?)\. )?After: (.+?)\. (\d{3,4})px, (\d{4}-\d{2}-\d{2})\.$/.exec(c);
+    if (!m) return caption;
+    const on = Number(m[3]) >= 700 ? 'On a desktop' : 'On a phone';
+    const when = dayOf(m[4]);
+    const tail = `${on}${when ? `, ${when}` : ''}.`;
+    const filler = !m[1] || /^the page looked different before this release$/i.test(m[1]);
+    return filler ? `${m[2]}. ${tail}` : `Before: ${m[1]}. After: ${m[2]}. ${tail}`;
+}
+
 /** The alt text of §3.3: "Two phone screens. Left: …. Right: …." */
 function altFor({ mode, whatWasWrong = null, whatChanged = null, viewport = 'phone' }) {
     const wrong = whatWasWrong || 'the page before this release';
@@ -153,4 +167,4 @@ function altFor({ mode, whatWasWrong = null, whatChanged = null, viewport = 'pho
     return `A ${what} screen: ${changed}.`;
 }
 
-module.exports = { DIFF_THRESHOLD, decodePng, diffRatio, groupKey, pickPair, decide, captionFor, altFor };
+module.exports = { DIFF_THRESHOLD, decodePng, diffRatio, groupKey, pickPair, decide, captionFor, plainCaption, altFor };
