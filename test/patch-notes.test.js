@@ -381,6 +381,15 @@ const entry = (service, sha, subject, body = null) => ({
         assert.notStrictEqual(post.slug, 'sign-in-lands-on-every-site');
         const old = await t.get('/@openvibe/sign-in-lands-on-every-site');
         assert.ok([301, 308].includes(old.status), `the old address redirects (${old.status})`);
+        // A rewrite the gate holds keeps the old address with the old live words.
+        await t.ctx.posts.update(pipeline, await t.ctx.posts.get(d.post.id), { slug: 'an-old-address' });
+        const slugBefore = (await t.ctx.posts.get(d.post.id)).slug;
+        assert.strictEqual(slugBefore, 'an-old-address');
+        const realGate = t.ctx.patchNotes.gate;
+        t.ctx.patchNotes.gate = async () => ({ blocking: [{ code: 'slop.phrase' }] });
+        const held = await t.ctx.patchNotes.rewrite(d.post.id, { useAi: false }).finally(() => { t.ctx.patchNotes.gate = realGate; });
+        assert.ok(held.rewritten && !held.published, JSON.stringify(held));
+        assert.strictEqual((await t.ctx.posts.get(d.post.id)).slug, slugBefore, 'a held rewrite does not move the address');
         const all = await t.ctx.patchNotes.rewriteRecent({ days: 3650, useAi: false });
         assert.ok(all.some((r) => r.post === d.post.id && r.rewritten), 'rewriteRecent goes through the published ones');
     });
