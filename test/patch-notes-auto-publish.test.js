@@ -63,6 +63,10 @@ const entry = (service, sha, subject, day) => ({
         assert.strictEqual(list.status, 200, list.text);
         assert.strictEqual(list.json().posts[0] && list.json().posts[0].title, lead.title, JSON.stringify(list.json()));
         assert.deepStrictEqual((await t.get('/api/v1/devblogs?service=wiki&limit=1')).json().posts, [], 'none for a site it does not cover');
+        // The Devblog tab lists the update posts (11-29: it said "Nothing published here yet" under a page of Devblog cards).
+        const blogHome = (await t.ctx.blogs.byHandle(t.ctx.config.changelog.blogHandle));
+        const listed = await t.ctx.posts.listPublished({ blogId: blogHome.id, categorySlug: 'devblog' });
+        assert.ok(listed.posts.some((p) => p.id === post.id), 'the update is in Devblog');
         // Network-wide (11-29): no site named, the newest published update leads (Network's own card and /updates).
         const all = await t.get('/api/v1/devblogs?limit=1');
         assert.strictEqual(all.json().posts[0] && all.json().posts[0].title, lead.title, JSON.stringify(all.json()));

@@ -112,8 +112,11 @@ function createPublicRoutes(ctx) {
         const term = tab.slug ? await store.taxonomy.bySlug(blogs.categoryVocabulary(blog), tab.slug) : null;
         // A tab names a category. Until that category has a post there is nothing to list: falling back to
         // the unfiltered index would show every post under a tab that promises one kind.
-        const tabEmpty = !network && Boolean(tab.slug && !term);
-        const filters = network ? { blogId: null, categorySlug: tab.slug || 'devblog', service } : { blogId: blog.id, ...(term ? { termIds: [term.id] } : {}) };
+        // Devblog lists the update posts too (posts.listPublished), so it is never empty for want of the category.
+        const devblogTab = tab.slug === 'devblog';
+        const tabEmpty = !network && !devblogTab && Boolean(tab.slug && !term);
+        const filters = network ? { blogId: null, categorySlug: tab.slug || 'devblog', service }
+            : devblogTab ? { blogId: blog.id, categorySlug: 'devblog' } : { blogId: blog.id, ...(term ? { termIds: [term.id] } : {}) };
         let rows;
         let total;
         if (tabEmpty) {
