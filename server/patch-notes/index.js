@@ -15,6 +15,7 @@ const shotsMod = require('./shots');
 const { compose, briefFor, mergeAi } = require('./draft');
 const review = require('./review');
 const { createVoiceCards } = require('./voice');
+const { sectionsOf } = require('./credits');
 
 const clean = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 const asJson = (v) => (v && typeof v === 'object' ? JSON.stringify(v) : v);
@@ -209,14 +210,6 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
     const citationsOf = (p) => (p.usedAi && p.ai ? (p.ai.citations || []).filter((c) => c && (c.url || c.title)).map((c) => ({
         url: c.url || null, title: c.title || null, retrievedAt: c.retrieved_at || null, quote: c.snippet ? { text: String(c.snippet).slice(0, 1000) } : null,
     })) : undefined);
-    // Each part credited to the site it is about (11-29, the devblog look: a part's author chip), not the account
-    // that owns the blog on every part: "OpenVibe.Design", "Design and Codes", "Actor, AI and 2 more".
-    const creditOf = (s) => {
-        const names = [...new Set((s.entries || []).map((e) => require('./text').siteLabel(e)).filter(Boolean).map((n) => n.charAt(0).toUpperCase() + n.slice(1)))];
-        if (!names.length) return null;
-        const name = names.length === 1 ? `OpenVibe.${names[0]}` : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
-        return { name: name.slice(0, 80) };
-    };
     const dayOf = (list) => {
         const t = (list || []).reduce((m, e) => Math.max(m, Date.parse(e.deployed_at) || Number(e.deployed_at) || 0), 0);
         return t ? new Date(t).toISOString().slice(0, 10) : null;
@@ -306,7 +299,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const p = await plan({ entries, blog, pullRequests: [], useAi, traceparent });
         if (!p) return { post: post.id, rewritten: false, reason: 'nothing to write' };
         const viewer = { kind: 'service', service: 'svc:patch-notes', origin: p.usedAi ? 'ai' : 'patch-notes', subject: p.owner };
-        const sections = (p.map.stories || []).slice(0, 20).map((s) => ({ heading: s.title, author: creditOf(s) })).filter((s) => s.heading && s.author);
+        const sections = sectionsOf(p.doc.body, p.map.stories);
         const wasPublished = post.state === 'published';
         const publishedAt = post.published_at ? Number(post.published_at) || Date.parse(post.published_at) : null;
         // The address moves only with the words: a draft moves at once, a published post only once its rewrite is live
@@ -402,7 +395,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             ? { kind: 'service', service: 'svc:patch-notes', origin: 'ai', subject: p.owner }
             : { kind: 'service', service: 'svc:patch-notes', origin: 'patch-notes', subject: p.owner };
         const citations = citationsOf(p);
-        const sections = (p.map.stories || []).slice(0, 20).map((s) => ({ heading: s.title, author: creditOf(s) })).filter((s) => s.heading && s.author);
+        const sections = sectionsOf(p.doc.body, p.map.stories);
         const { post, revision } = await posts.create(viewer, blog, {
             // Devblog (11-29): the network's update posts are its devblog, in the Devblog tab and the /devblogs list.
             title: p.doc.title, summary: p.doc.dek, body: p.doc.body, tags: p.doc.tags, series: 'Patch notes', categories: ['Devblog'],
