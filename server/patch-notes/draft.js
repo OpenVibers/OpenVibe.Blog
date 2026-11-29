@@ -204,6 +204,8 @@ function briefFor({ map, voice, blog, recent = [] }) {
         '- Call something new only when a commit adds it (its words say adds, new, first, its own, or it names a page, a harness or a site that did not exist). Otherwise it is an improvement or a fix to something people already use: say what is different today.',
         '- Each section heading names its change in plain words a member would recognise, close to the commits\' own subjects. Never a heading the changes do not support.',
         '- The title and every bullet must be true to the changes: check each word against them (a 12px minimum makes small text larger, not smaller; a fix is not a launch).',
+        '- These rules are for you, not the reader: never write about them (no "not new", "not a new arrival", "this is an improvement"). Just say what changed.',
+        '- Vary how sections open: never start two paragraphs the same way (no "The reason is" twice).',
         '',
         'Template, exactly:',
         '- title: 5–9 words, the promise of this round. No counts, no versions, no "Patch notes:" prefix.',
