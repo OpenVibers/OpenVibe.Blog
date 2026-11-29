@@ -113,6 +113,20 @@ const run = async () => {
     });
 
     await run();
+    // 11-29: a story's pictures: the most-changed page leads; another page only when it really changed; one per page.
+    {
+        const { pickStoryShots } = require('../server/patch-notes/shots');
+        const c = (key, ratio, mode) => ({ key, ratio, mode, after: { id: key }, before: mode === 'both' ? { id: `b:${key}` } : null });
+        const picks = pickStoryShots([
+            c('live|/|phone', 0.002, 'after'), c('live|/|desktop', 0.001, 'after'),
+            c('live|/content|phone', 0.31, 'both'), c('live|/content|desktop', 0.12, 'both'),
+            c('live|/moments|phone', 0.04, 'both'), c('bot|/|phone', 0, 'none'),
+        ], 2);
+        assert.deepStrictEqual(picks.map((p) => p.key), ['live|/content|phone', 'live|/moments|phone'], 'two changed pages, the more changed viewport of each');
+        assert.deepStrictEqual(pickStoryShots([c('live|/|phone', 0.002, 'after'), c('live|/x|phone', 0.003, 'after')], 2).map((p) => p.key), ['live|/x|phone'], 'unchanged pages: one picture, as before');
+        assert.deepStrictEqual(pickStoryShots([c('live|/|phone', 1, 'after'), c('live|/x|phone', 0.2, 'both')], 2).map((p) => p.key), ['live|/|phone', 'live|/x|phone'], 'a page with no before leads; a changed page joins');
+        assert.deepStrictEqual(pickStoryShots([], 2), [], 'nothing to show');
+    }
     // 11-29: captions written before plain words read in plain words when a page draws them.
     const { plainCaption } = require('../server/patch-notes/shots');
     assert.strictEqual(plainCaption('Before: the page looked different before this release. After: One sign-in, three sites. 1440px, 2026-11-28.'), 'One sign-in, three sites. On a desktop, 28 Nov 2026.');
