@@ -31,6 +31,9 @@ const entry = (service, sha, subject, day) => ({
         await insert([entry('design', 'd'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#24)', day(1)), entry('codes', 'c'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#157)', day(1))]);
         clean = await t.ctx.patchNotes.draftPending({ entries: await t.ctx.changelog.pendingEntries(), pullRequests: [], useAi: false, reason: 'test' });
         assert.ok(clean.created, JSON.stringify(clean));
+        // Each part is credited to its sites (the devblog look's author chip), not the blog's owner.
+        const head = await t.ctx.posts.head(await t.ctx.posts.get(clean.post.id));
+        assert.ok(Array.isArray(head.fields.sections) && head.fields.sections.some((s) => /Design and Codes|Codes and Design/.test(s.author.name)), JSON.stringify(head.fields.sections));
         cfg.autoPublish = false;
         assert.deepStrictEqual(await t.ctx.patchNotes.autoPublish(), []);
         assert.strictEqual((await t.ctx.posts.get(clean.post.id)).state, 'draft');

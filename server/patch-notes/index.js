@@ -308,8 +308,18 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const citations = p.usedAi && p.ai ? (p.ai.citations || []).filter((c) => c && (c.url || c.title)).map((c) => ({
             url: c.url || null, title: c.title || null, retrievedAt: c.retrieved_at || null, quote: c.snippet ? { text: String(c.snippet).slice(0, 1000) } : null,
         })) : undefined;
+        // Each part credited to the site it is about (11-29, the devblog look: a part's author chip), not the account
+        // that owns the blog on every part: "OpenVibe.Design", "Design and Codes", "Actor, AI and 2 more".
+        const creditOf = (s) => {
+            const names = [...new Set((s.entries || []).map((e) => require('./text').siteLabel(e)).filter(Boolean).map((n) => n.charAt(0).toUpperCase() + n.slice(1)))];
+            if (!names.length) return null;
+            const name = names.length === 1 ? `OpenVibe.${names[0]}` : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+            return { name: name.slice(0, 80) };
+        };
+        const sections = (p.map.stories || []).slice(0, 20).map((s) => ({ heading: s.title, author: creditOf(s) })).filter((s) => s.heading && s.author);
         const { post, revision } = await posts.create(viewer, blog, {
             title: p.doc.title, summary: p.doc.dek, body: p.doc.body, tags: p.doc.tags, series: 'Patch notes',
+            ...(sections.length ? { sections } : {}),
             authorship: p.authorship, citations, message: `Patch notes draft from ${list.length} commits (${reason})`,
         }, { traceparent });
         await q.put.run({
