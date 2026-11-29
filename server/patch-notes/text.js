@@ -3,10 +3,12 @@
  * Patch notes v2, step 3: a commit subject becomes a workstream (devblog §3.2).
  *
  * normaliseSubject strips the site prefix the repository already tells us ("Play:", "MediaHub:", "Help:"), the PR
- * number and "(was vX)". intentOf maps the words people actually use onto one of the workstreams the network
- * knows (sign-in, touch, phone-home, orbit, comfort, MCP, outbox, docs, chore) — "sso", "sign-in" and "login" are
- * the same story. classify says what kind of change it is: feature, fix, chore (a lockfile, a package version, docs)
- * or internal (no user-visible surface). An explicit commit trailer wins over the words:
+ * number and "(was vX)". intentOf says what kind of change a commit is: feature, fix, chore (a lockfile, a package
+ * version, docs) or internal (no user-visible surface: tests, logs, CI). Which commits make one story is decided by
+ * the batch itself (stories.js: the same subject on several sites, or a distinctive word they share), never by a
+ * fixed list of topics: v2 matched any commit that said "auth" to the October sign-in rollout, so every day led with
+ * "One sign-in, N sites" about something that had existed for weeks (the owner, 11-29: "shows like old news"). The
+ * October workstreams (INTENTS) still apply when a commit names one in a trailer:
  *
  *   Workstream: sign-in
  *   Player-facing: yes
@@ -60,7 +62,11 @@ const INTENTS = [
 const DOCS = /\bin the docs\b|^docs?\b|documentation|readme/i;
 // A change with no workstream is only "also shipped" when it names something a reader uses. An engine
 // port or a generation setting is internal; it stays in the full list, not in the prose.
-const USER_FACING = /\b(home|page|site switcher|switcher|launcher|catalog|search|menu|button|layout|phone|mobile|account|profile|settings|reader|visitor|upload|editor|dashboard|console|notifications?|prices?|cart|checkout)\b/i;
+const USER_FACING = /\b(home|pages?|site switcher|switcher|launcher|catalog|search(?:es)?|menu|buttons?|layout|phones?|mobile|tablets?|account|profile|settings|reader|visitors?|upload|editor|dashboard|console|notifications?|prices?|cart|checkout|harness(?:es)?|agents?|chat|streams?|streaming|video|player|feed|posts?|answers?|sign[- ]?in|log[- ]?in|sheet|tabs?|pictures?|photos?|glyphs?|icons?|times?|zone|your|you|people|members?|viewers?|watch|replays?|clips?|voice|models?|runner|setup|wallet|coins|markets?|games?|robots?|cameras?|maps?|text|words|links?|cards?|gallery|install|remix|experts?|room|rooms|calls?|dms?|messages?|blog|devblog|shots?|screenshots?)\b/i;
+// No reader sees these, whatever else the subject names.
+const INTERNAL = /\b(tests?|ci|refactor|logs?|logged|log line|metrics?|flak(?:e|y)|lint|budgets?|fixtures?|fakes?|stubs?|internal|migrations?|schema|telemetry|probes?|health ?checks?|undeclared names|loopback|back-?off|retries|cron|queue|worker pool|ported|port of)\b/i;
+// A change that repairs something people already had, not something new.
+const FIX = /\b(fix(?:es|ed)?|no longer|stops?|again|instead of|not the whole|keeps?|stays?|survives?|reads? (?:right|again)|cut off|broken|bug|refuses?|wrong)\b/i;
 const CHORE = /^openvibe-(?:shared|sdk|contracts|publishing)\s+v?\d|^(?:pin|bump)\b|\blockfiles?\b|package\.json|dependenc|^tidy the docs\b|^update the docs\b/i;
 
 function intentOf(entry) {
@@ -74,11 +80,12 @@ function intentOf(entry) {
     }
     const subject = normaliseSubject(entry);
     if (DOCS.test(subject)) return { intent: 'docs', kind: 'chore' };
-    for (const [key, re, kind] of INTENTS) if (re.test(subject)) return { intent: key, kind };
     if (CHORE.test(subject)) return { intent: 'chore', kind: 'chore' };
-    // A large diff is not a feature (devblog §3.2 step 6): only the subject decides whether a change with no
-    // workstream has a surface a reader can see.
-    return { intent: 'other', kind: USER_FACING.test(subject) ? 'feature' : 'internal' };
+    // A large diff is not a feature (devblog §3.2 step 6): only the subject decides whether a change has a surface
+    // a reader can see. Tests, logs and CI never do, whatever else the subject names.
+    if (INTERNAL.test(subject)) return { intent: 'other', kind: 'internal' };
+    if (!USER_FACING.test(subject)) return { intent: 'other', kind: 'internal' };
+    return { intent: 'other', kind: FIX.test(subject) ? 'fix' : 'feature' };
 }
 
-module.exports = { normaliseSubject, intentOf, siteLabel, INTENTS, WORKSTREAM_TRAILER, PLAYER_TRAILER };
+module.exports = { normaliseSubject, intentOf, siteLabel, INTENTS, WORKSTREAM_TRAILER, PLAYER_TRAILER, USER_FACING, INTERNAL };

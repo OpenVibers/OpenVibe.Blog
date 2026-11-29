@@ -21,15 +21,55 @@ const entry = (service, sha, subject, body = null) => ({
 
 (async () => {
     // ── the story map, on the real feed ─────────────────────
-    await check('the real 29–30 October batch becomes the four stories the spec names', async () => {
+    await check('the real 29–30 October batch: each rollout is one story, headlined by its own change', async () => {
         const map = build(fixture.entries);
-        const titles = map.stories.slice(0, 4).map((s) => s.title);
-        assert.deepStrictEqual(titles, ['44px, or it doesn\'t count', 'One sign-in, twenty-three sites', 'Homes that scroll sideways', 'The orbit stays put']);
         const byTitle = Object.fromEntries(map.stories.map((s) => [s.title, s]));
-        assert.strictEqual(byTitle['44px, or it doesn\'t count'].sites.length, 34);
-        assert.strictEqual(byTitle['One sign-in, twenty-three sites'].sites.length, 23);
-        assert.ok(byTitle['The orbit stays put'].entries.length === 2);
+        assert.ok(byTitle['Touch targets on phones'] && byTitle['Touch targets on phones'].sites.length >= 30, Object.keys(byTitle).join(' | '));
+        assert.ok(byTitle['One sign-in module'] && byTitle['One sign-in module'].sites.length >= 10, 'the sign-in module rollout');
         assert.ok(map.stories.every((s) => s.kind === 'fix' || s.kind === 'feature'));
+        assert.ok(map.stories.every((s) => !/\(|fleet audit/.test(s.title)), 'no parentheses or audit names in a headline');
+    });
+
+    // The owner, 11-29: "shows like old news … these features have been a part of the site for a long time". v2 sent
+    // any commit that said "sign-in" or "MCP" into October's stories, with October's headlines, every day.
+    await check('a day that only touches sign-in or MCP is not headlined as the October rollout', async () => {
+        const day = [
+            entry('actor', '1'.repeat(40), 'openvibe.expert: the Experts gallery on its own domain, with its own sign-in (#673)'),
+            entry('network', '2'.repeat(40), "OAuth: openvibe.expert's first-party client (#1180)"),
+            entry('ai', '3'.repeat(40), 'Auth: a refused token says why in the log, never the token (#696)'),
+            entry('tools', '4'.repeat(40), 'Agent twins: /make has one; the MCP server is linked as the endpoint it is (#436)'),
+            entry('actor', '5'.repeat(40), "Harnesses: Antigravity, Google's agent on your own account (#681)"),
+            entry('codes', '6'.repeat(40), "Runner 0.17.0: Antigravity CLI, Google's agent on your own account (#591)"),
+        ];
+        const map = build(day);
+        const titles = map.stories.map((s) => s.title);
+        assert.ok(!titles.some((x) => /One sign-in, |design system, now as tools/i.test(x)), titles.join(' | '));
+        assert.ok(titles.some((x) => /Antigravity/.test(x)), 'the new harness is a story');
+        assert.ok(map.internal.some((e) => /refused token/.test(e.subject)), 'a log line is internal');
+        const doc = compose({ map, voice: { card: seedCard() }, pulls: [] });
+        assert.ok(!/Every site used to carry its own copy of the sign-in code|42 product home pages/.test(doc.body), 'no canned October prose');
+        const brief = briefFor({ map, voice: seedCard(), blog: { handle: 'openvibe' } });
+        assert.ok(/never present one of them as new/.test(brief), 'the brief says an existing feature is not news');
+        assert.ok(brief.includes("Antigravity, Google's agent on your own account"), 'each story carries its own changes');
+        assert.ok(brief.includes('Voice card:'), 'the voice card always fits');
+    });
+
+    await check('a headline that re-announces an October rollout blocks unless this round says it', async () => {
+        const entries = [entry('actor', '7'.repeat(40), 'openvibe.expert: the Experts gallery on its own domain, with its own sign-in (#673)')];
+        const old = await evaluate({ title: 'One sign-in across three sites, and the design system as tools', dek: 'A plain dek about the page and what it does for you, for members on a phone today.', body: '## The design system, now as tools\n\nText.', entries, authorship: { mode: 'human' } });
+        assert.ok(old.blocking.filter((b) => b.code === 'story.old_news').length === 2, JSON.stringify(old.blocking));
+        assert.ok(old.checklist.find((c) => c.code === 'news').ok === false);
+        const fresh = await evaluate({ title: 'Experts get their own address, openvibe.expert', dek: 'A plain dek about the page and what it does for you, for members on a phone today.', body: '## The Experts gallery on its own domain\n\nText.\n\n## Quantum widgets everywhere\n\nText.', entries, authorship: { mode: 'human' } });
+        assert.ok(!fresh.blocking.some((b) => b.code === 'story.old_news'));
+        assert.ok(fresh.warnings.some((w) => w.code === 'story.unsupported' && /Quantum widgets/.test(w.detail)), 'a heading no commit supports is flagged');
+        const rollout = await evaluate({ title: 'One sign-in module on ten more sites', dek: 'A plain dek about the page and what it does for you, for members on a phone today.', body: 'Text.', entries: [entry('design', '8'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#24)')], authorship: { mode: 'human' } });
+        assert.ok(!rollout.blocking.some((b) => b.code === 'story.old_news'), 'the day the rollout really happens, it is news');
+    });
+
+    await check('the brief keeps the voice card on a long day: stories take only the room left', async () => {
+        const many = Array.from({ length: 80 }, (_, i) => entry(`site${i % 20}`, String(i).padStart(40, '0'), `Feature ${i}: a new page with its own gallery for members number${i} widget${i % 7}`));
+        const brief = briefFor({ map: build(many, { maxStories: 8 }), voice: seedCard(), blog: { handle: 'openvibe' } });
+        assert.ok(brief.length <= 4000 && brief.includes(OFFICIAL_TEXT.slice(0, 60)), `length ${brief.length}`);
     });
 
     await check('a one-off change is user-facing only when it names something a reader uses', async () => {
@@ -50,7 +90,7 @@ const entry = (service, sha, subject, body = null) => ({
     await check('a one-off change is an Also shipped line, never a section shared with unrelated changes', async () => {
         const map = build([
             { ...entry('network', '9'.repeat(40), 'The site switcher follows the account') },
-            { ...entry('codes', '8'.repeat(40), 'engine: the agent engine, ported from the portal') },
+            { ...entry('codes', '8'.repeat(40), 'Settings: the agent engine picker lists every engine') },
         ]);
         assert.strictEqual(map.stories.length, 0);
         assert.strictEqual(map.also.length, 2);
@@ -186,7 +226,7 @@ const entry = (service, sha, subject, body = null) => ({
         assert.strictEqual(post.state, 'draft');
         const head = await t.ctx.posts.head(post);
         assert.strictEqual(head.meta.authorship.mode, 'imported');
-        assert.match(head.fields.title, /^Sign-in/);
+        assert.match(head.fields.title, /sign-in module|touch targets/i, 'the title names this batch\'s own changes');
         assert.ok(head.content.includes('## The short version'));
         assert.ok(head.content.includes('## The full list'));
         const feed = await t.ctx.changelog.entries({ limit: 50 });
@@ -297,6 +337,39 @@ const entry = (service, sha, subject, body = null) => ({
         assert.strictEqual(oct31.length, 1, 'one draft for the day');
         assert.strictEqual(oct31[0].entries.length, 3, 'with all three commits');
         assert.deepStrictEqual(await t.ctx.patchNotes.compact(), [], 'nothing left to fold');
+    });
+
+    // v3 (11-29): the posts v2 wrote announced October's rollouts as each day's news; rewrite() redoes the pipeline's
+    // own posts from their commits, keeps their day, and never touches one a person edited.
+    await check('rewrite: a person\'s post is left alone; a published pipeline post is rewritten, keeps its day and redirects', async () => {
+        const edited = await t.ctx.patchNotes.rewrite(draft.post.id, { useAi: false });
+        assert.strictEqual(edited.rewritten, false);
+        assert.match(edited.reason, /person edited/);
+        const blog = await t.ctx.blogs.byHandle(t.ctx.config.changelog.blogHandle);
+        const d = (await t.ctx.patchNotes.waitingDrafts(blog)).find((x) => x.day === '2026-10-31');
+        assert.ok(d, 'the 10-31 pipeline draft');
+        t.clock.set(Date.parse('2026-11-05T12:00:00Z'));   // 10-31 is a finished day
+        const ran = await t.ctx.patchNotes.autoPublish({ force: true, days: 60 });
+        assert.ok(ran.some((r) => r.post === d.post.id && r.published), JSON.stringify(ran));
+        let post = await t.ctx.posts.get(d.post.id);
+        const publishedAt = post.published_at;
+        // As v2 left it: an October headline on the pipeline's own revision.
+        const pipeline = { kind: 'service', service: 'svc:patch-notes', origin: 'patch-notes', subject: t.official.subject };
+        let head = await t.ctx.posts.head(post);
+        await t.ctx.posts.update(pipeline, post, { title: 'Sign-in lands on every site', slug: 'sign-in-lands-on-every-site', expectedRevision: head.number });
+        const out = await t.ctx.patchNotes.rewrite(d.post.id, { useAi: false });
+        assert.ok(out.rewritten && out.published, JSON.stringify(out));
+        post = await t.ctx.posts.get(d.post.id);
+        head = await t.ctx.posts.head(post);
+        assert.strictEqual(post.state, 'published');
+        assert.strictEqual(Number(post.published_revision), head.number, 'the rewrite is the live revision');
+        assert.ok(!/sign-in lands/i.test(head.fields.title), head.fields.title);
+        assert.ok(Number(post.published_at) <= Number(publishedAt), 'it keeps its day');
+        assert.notStrictEqual(post.slug, 'sign-in-lands-on-every-site');
+        const old = await t.get('/@openvibe/sign-in-lands-on-every-site');
+        assert.ok([301, 308].includes(old.status), `the old address redirects (${old.status})`);
+        const all = await t.ctx.patchNotes.rewriteRecent({ days: 3650, useAi: false });
+        assert.ok(all.some((r) => r.post === d.post.id && r.rewritten), 'rewriteRecent goes through the published ones');
     });
 
     await t.close();

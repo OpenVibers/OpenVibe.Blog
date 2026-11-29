@@ -206,6 +206,17 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
     // whose day already has one nobody has touched is folded into it. The fold writes a fresh draft from all of the
     // day's commits and soft-deletes the old one (posts.remove); rewriting the old one in place would record the
     // pipeline's second pass as a person's edit. A draft someone edited or reviewed is never folded.
+    const citationsOf = (p) => (p.usedAi && p.ai ? (p.ai.citations || []).filter((c) => c && (c.url || c.title)).map((c) => ({
+        url: c.url || null, title: c.title || null, retrievedAt: c.retrieved_at || null, quote: c.snippet ? { text: String(c.snippet).slice(0, 1000) } : null,
+    })) : undefined);
+    // Each part credited to the site it is about (11-29, the devblog look: a part's author chip), not the account
+    // that owns the blog on every part: "OpenVibe.Design", "Design and Codes", "Actor, AI and 2 more".
+    const creditOf = (s) => {
+        const names = [...new Set((s.entries || []).map((e) => require('./text').siteLabel(e)).filter(Boolean).map((n) => n.charAt(0).toUpperCase() + n.slice(1)))];
+        if (!names.length) return null;
+        const name = names.length === 1 ? `OpenVibe.${names[0]}` : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+        return { name: name.slice(0, 80) };
+    };
     const dayOf = (list) => {
         const t = (list || []).reduce((m, e) => Math.max(m, Date.parse(e.deployed_at) || Number(e.deployed_at) || 0), 0);
         return t ? new Date(t).toISOString().slice(0, 10) : null;
@@ -273,6 +284,68 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         return out;
     }
 
+    /**
+     * Rewrite one of the pipeline's own posts from the commits it was made of (v3, 11-29: v2's posts announced October's
+     * rollouts as each day's news). A post a person edited is left alone. A published post gets a new revision that
+     * passes the same gate as auto-publish (the AI editor approves; anything else blocking leaves the old revision
+     * live), keeps its day, and moves to a slug from its new title with a redirect from the old one.
+     * → { post, rewritten, published?, title?, blocking?, reason? }
+     */
+    async function rewrite(postId, { useAi = true, traceparent = null } = {}) {
+        const blog = await blogs.byHandle(config.changelog.blogHandle);
+        let post = await posts.get(postId);
+        if (!blog || !post || post.state === 'deleted') return { post: postId, rewritten: false, reason: 'no such post' };
+        if (!await q.get.get(post.id)) return { post: post.id, rewritten: false, reason: 'not a Patch notes post' };
+        const head = await posts.head(post);
+        if (!head || !pipelineAuthor(head)) return { post: post.id, rewritten: false, reason: 'a person edited it' };
+        let entries = changelog && changelog.entriesOf ? await changelog.entriesOf(post.id) : [];
+        if (!entries.length) return { post: post.id, rewritten: false, reason: 'no commits on record' };
+        if (changelog.enrich) {
+            try { entries = await changelog.enrich(entries); } catch (err) { log.warn && log.warn(`[patch-notes] enrichment skipped: ${err.message}`); }
+        }
+        const p = await plan({ entries, blog, pullRequests: [], useAi, traceparent });
+        if (!p) return { post: post.id, rewritten: false, reason: 'nothing to write' };
+        const viewer = { kind: 'service', service: 'svc:patch-notes', origin: p.usedAi ? 'ai' : 'patch-notes', subject: p.owner };
+        const sections = (p.map.stories || []).slice(0, 20).map((s) => ({ heading: s.title, author: creditOf(s) })).filter((s) => s.heading && s.author);
+        const wasPublished = post.state === 'published';
+        const publishedAt = post.published_at ? Number(post.published_at) || Date.parse(post.published_at) : null;
+        const out = await posts.update(viewer, post, {
+            title: p.doc.title, summary: p.doc.dek, body: p.doc.body, tags: p.doc.tags, ...(sections.length ? { sections } : {}),
+            authorship: p.authorship, citations: citationsOf(p), slug: p.doc.title, expectedRevision: head.number,
+            message: `Rewritten from its ${entries.length} commits (patch notes v3: this round's own changes)`,
+        }, { traceparent });
+        post = out.post;
+        await q.put.run({
+            post_id: post.id, blog_id: blog.id, stories: asJson(p.map.stories.map((s) => ({ key: s.key, title: s.title, kind: s.kind, sites: s.sites, commits: s.entries.map((e) => e.sha) }))),
+            entries: asJson(entries.map(entryView)), checks: asJson(p.checks), voice_card: asJson(p.card.card), override: null, now: store.now(),
+        });
+        if (!wasPublished) return { post: post.id, rewritten: true, published: false, title: p.doc.title };
+        const rev = await posts.head(post);
+        const result = await api.gate(post, rev);
+        const left = ((result && result.blocking) || []).filter((b) => !/^review\./.test(b.code));
+        if (left.length) return { post: post.id, rewritten: true, published: false, title: p.doc.title, blocking: [...new Set(left.map((b) => b.code))] };
+        if (!await q.editorApproved.get(post.id, rev.number)) {
+            await posts.reviewAsEditor(post, { revision: rev.number, decision: 'approved', note: 'Automatic: rewritten from its commits; the voice, news, links, alt text and content checks passed.' });
+        }
+        await posts.publish({ kind: 'user', subject: p.owner }, post, { revision: rev.number, ...(publishedAt ? { at: Math.min(store.now(), publishedAt) } : {}) });
+        log.log && log.log(`[patch-notes] rewrote ${post.id}: ${p.doc.title}`);
+        return { post: post.id, rewritten: true, published: true, title: p.doc.title };
+    }
+
+    /** The pipeline's published posts of the last `days` days, oldest first: what rewriteRecent goes through. */
+    async function rewriteRecent({ days = 14, useAi = true } = {}) {
+        const blog = await blogs.byHandle(config.changelog.blogHandle);
+        if (!blog) return [];
+        const since = store.now() - days * 86400000;
+        const rows = await db.prepare(`SELECT d.post_id FROM blog_patch_note_drafts d JOIN blog_posts p ON p.id = d.post_id
+            WHERE d.blog_id = ? AND p.state = 'published' AND p.published_at >= ? ORDER BY p.published_at ASC`).all(blog.id, since);
+        const out = [];
+        for (const r of rows) {
+            try { out.push(await rewrite(r.post_id, { useAi })); } catch (err) { out.push({ post: r.post_id, rewritten: false, error: err.code || err.message }); }
+        }
+        return out;
+    }
+
     /** A fresh draft from the drafts' commits and any new ones; the drafts it replaces are soft-deleted. */
     async function fold(drafts, extra = [], opts = {}) {
         const seen = new Set();
@@ -325,17 +398,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const viewer = p.usedAi
             ? { kind: 'service', service: 'svc:patch-notes', origin: 'ai', subject: p.owner }
             : { kind: 'service', service: 'svc:patch-notes', origin: 'patch-notes', subject: p.owner };
-        const citations = p.usedAi && p.ai ? (p.ai.citations || []).filter((c) => c && (c.url || c.title)).map((c) => ({
-            url: c.url || null, title: c.title || null, retrievedAt: c.retrieved_at || null, quote: c.snippet ? { text: String(c.snippet).slice(0, 1000) } : null,
-        })) : undefined;
-        // Each part credited to the site it is about (11-29, the devblog look: a part's author chip), not the account
-        // that owns the blog on every part: "OpenVibe.Design", "Design and Codes", "Actor, AI and 2 more".
-        const creditOf = (s) => {
-            const names = [...new Set((s.entries || []).map((e) => require('./text').siteLabel(e)).filter(Boolean).map((n) => n.charAt(0).toUpperCase() + n.slice(1)))];
-            if (!names.length) return null;
-            const name = names.length === 1 ? `OpenVibe.${names[0]}` : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
-            return { name: name.slice(0, 80) };
-        };
+        const citations = citationsOf(p);
         const sections = (p.map.stories || []).slice(0, 20).map((s) => ({ heading: s.title, author: creditOf(s) })).filter((s) => s.heading && s.author);
         const { post, revision } = await posts.create(viewer, blog, {
             // Devblog (11-29): the network's update posts are its devblog, in the Devblog tab and the /devblogs list.
@@ -407,7 +470,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
     async function storyMap(postId) { const row = await load(postId); return row ? row.stories : []; }
     async function isPatchNotes(postId) { return Boolean(await q.get.get(String(postId))); }
 
-    const api = { plan, draftPending, compact, autoPublish, waitingDrafts, check, gate, load, setOverride, storyMap, isPatchNotes, attach, voice, ownerSubject, samplesOf };
+    const api = { plan, draftPending, compact, autoPublish, rewrite, rewriteRecent, waitingDrafts, check, gate, load, setOverride, storyMap, isPatchNotes, attach, voice, ownerSubject, samplesOf };
     return api;
 }
 

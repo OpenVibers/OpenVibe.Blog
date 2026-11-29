@@ -9,70 +9,40 @@
  * goes to blog.draft_post as numbered sources plus the voice card and the two newest published posts, and the
  * answer replaces the story prose; the tail (list, next, sign-off) stays deterministic. Either way the result is
  * a DRAFT: this module never publishes.
+ *
+ * v3 (11-29, the owner: "shows like old news … these features have been part of the site for a long time"): no canned
+ * October prose. v2 wrote the same paragraphs about the sign-in rollout and the 42-home tap audit for any day whose
+ * commits said "auth" or "touch", and the AI rewrote them as that day's news. Every section now comes from the day's
+ * commits, and the AI brief lists each story's actual changes with the rule that an existing feature is never news.
  */
 const { siteLabel, normaliseSubject } = require('./text');
-const { sitesSentence, words } = require('./stories');
+const { sitesSentence } = require('./stories');
 
-const AUDIT = { homes: 42, targets: 2386, under: 2348, sitesUnder: 40, shared: 1628, source: 'research-2026-10-29/tap-targets.md' };
-
-const SIGNAL = {
-    'sign-in': 'Sign-in lands',
-    touch: 'taps grow',
-    'phone-home': 'homes fit a phone',
-    orbit: 'the orbit stays put',
-    comfort: 'comfort follows you',
-    mcp: 'the design system opens up',
-};
-// The order a post leads with: the account flow first, then the phone work. Rank still picks the top stories.
-const LEAD = { 'sign-in': 0, touch: 1, 'phone-home': 2, orbit: 3, comfort: 4, mcp: 5 };
-const forPost = (stories) => [...stories].sort((a, b) => (LEAD[baseKey(a.key)] == null ? 9 : LEAD[baseKey(a.key)]) - (LEAD[baseKey(b.key)] == null ? 9 : LEAD[baseKey(b.key)]));
 const cap = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
-
 const lowerFirst = (s) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 const sentence = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-const baseKey = (key) => String(key || '').split('#')[0];
+const forPost = (stories) => [...stories];
 
+/** The deterministic title: the top story, or the top two when both are short. */
 function titleFor(stories) {
-    const signals = forPost(stories).slice(0, 3).map((s) => SIGNAL[baseKey(s.key)]).filter(Boolean);
-    if (signals.length >= 3) return cap(`${signals[0]}, ${signals[1]}, and ${signals[2]}`);
-    if (signals.length === 2) return cap(`${signals[0]} and ${signals[1]}`);
-    if (signals.length === 1) return cap(signals[0]);
-    return stories[0] ? stories[0].title : 'What changed this round';
+    const [a, b] = forPost(stories).map((s) => String(s.title || '').replace(/[.…]+$/, '').split(':').pop().trim());
+    if (a && b && `${a} and ${lowerFirst(b)}`.split(/\s+/).length <= 9) return cap(`${a}, and ${lowerFirst(b)}`);
+    return cap(a || 'What changed this round');
 }
 
 function dekFor(stories) {
-    const top = forPost(stories).slice(0, 2);
-    const parts = top.map((s) => {
-        const sites = s.sites.length;
-        switch (baseKey(s.key)) {
-        case 'sign-in': return `${words(sites)} more ${sites === 1 ? 'site signs' : 'sites sign'} in through one module`;
-        case 'touch': return `${words(sites)} more keep their targets at 44px on a phone for a thumb`;
-        case 'phone-home': return `${words(sites)} home ${sites === 1 ? 'page no longer runs' : 'pages no longer run'} wider than the screen`;
-        case 'orbit': return 'the orbit stays where it is';
-        default: return lowerFirst(s.title);
-        }
-    });
-    const text = parts.length === 2 ? `${parts[0]}, and ${parts[1]}` : parts[0] || 'The changes this round, with the numbers and the links.';
-    return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+    const top = forPost(stories).slice(0, 2).map((s) => lowerFirst(String(s.title || '').replace(/[.…]+$/, '')));
+    const text = top.length === 2 ? `${top[0]}; and ${top[1]}` : top[0] || 'The changes this round, with the numbers and the links';
+    return `${cap(text)}.`;
 }
 
 function introFor(stories) {
-    const names = forPost(stories).slice(0, 3).map((s) => (baseKey(s.key) === 'sign-in' ? 'sign-in' : baseKey(s.key) === 'phone-home' ? 'phone screens' : baseKey(s.key) === 'touch' ? 'thumbs' : lowerFirst(s.title)));
-    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-    return `This round is ${list}. The short version, then the details.`;
+    const n = stories.length;
+    return `${cap(n === 1 ? 'one change' : `${n} changes`)} worth a look this round. The short version, then the details.`;
 }
 
 function shortVersionFor(stories) {
-    return forPost(stories).slice(0, 3).map((s) => {
-        const sites = s.sites.length;
-        switch (baseKey(s.key)) {
-        case 'sign-in': return `Sign-in is one module on ${words(sites)} more ${sites === 1 ? 'site' : 'sites'}. A lost flow retries once by itself; if it still cannot, you get a Try again page.`;
-        case 'touch': return `${words(sites).replace(/^./, (c) => c.toUpperCase())} more sites keep their targets at 44px on a phone: chips, FAQ rows, and the small links.`;
-        case 'phone-home': return `${words(sites).replace(/^./, (c) => c.toUpperCase())} home ${sites === 1 ? 'page no longer runs' : 'pages no longer run'} wider than the phone screen.`;
-        case 'orbit': return 'The orbit stays in place, and its labels stay clear of each other.';
-        default: return `${s.title.replace(/\.$/, '')}.`;
-        }
-    });
+    return forPost(stories).slice(0, 3).map((s) => `${String(s.title).replace(/[.…]+$/, '')}.`);
 }
 
 function movedAndPinned(entries) {
@@ -86,55 +56,22 @@ function factsOf(entry, max = 2) {
     const lines = String(entry.body || entry.message_body || '')
         .split('\n')
         .map((l) => l.trim())
-        .filter((l) => l && !/^[-*]\s/.test(l) && !/^(what this buys|the site's own copy|move the site's own copy)/i.test(l) && l.length > 40);
+        .filter((l) => l && !/^[-*]\s/.test(l) && !/^(what this buys|the site's own copy|move the site's own copy)/i.test(l) && l.length > 40)
+        // A squash merge's body starts with the subject again: that is the list's line, not a fact.
+        .filter((l) => !/\(#\d+\)\s*$/.test(l) && !l.toLowerCase().startsWith(normaliseSubject(entry).toLowerCase().slice(0, 30)));
     return lines.slice(0, max).map(sentence);
 }
 
-function sectionFor(story, ctx) {
-    const key = baseKey(story.key);
+function sectionFor(story) {
     const sites = sitesSentence(story.entries);
-    const n = story.sites.length;
-    if (key === 'sign-in') {
-        const { moved, pinned } = movedAndPinned(story.entries);
-        const how = [];
-        if (moved) how.push(`${words(moved)} moved their copy onto the module`);
-        if (pinned) how.push(`${words(pinned)} moved the module in without touching their code`);
-        return [
-            `Every site used to carry its own copy of the sign-in code. That meant one place to fix for each site when a flow expired, a secret was wrong, or a cookie changed. ${cap(how.join('; '))}: ${sites}.`,
-            'A lost or expired flow, or a code the Network no longer accepts, starts the sign-in once more by itself. If it still cannot, you get a page with a Try again button instead of a dead end. A client the Network refuses is logged as a configuration error, and the site\'s health check answers 503, so a bad setup fails at deploy, not at your first visit.',
-            'The old site cookie is read as the session, so moving the code did not sign anyone out.',
-            `To see it, sign out and back in on any of these: ${sites}.`,
-        ];
-    }
-    if (key === 'touch') {
-        return [
-            `The audit measures ${AUDIT.homes} product home pages at 390px: ${AUDIT.targets.toLocaleString('en-US')} targets, ${AUDIT.under.toLocaleString('en-US')} of them under 44px on ${AUDIT.sitesUnder} of the ${AUDIT.homes}. This round is the per-site groups on ${words(n)} more: ${sites}.`,
-            'The text can stay small. The target cannot. On a phone, a chip, a FAQ row or a small link now takes a 44px touch when the word is narrower than that.',
-            `The shared navbar and footer are the next pass; they accounted for ${AUDIT.shared.toLocaleString('en-US')} of the audit's targets.`,
-            `To see it, open one of these on a phone and tap the smallest link: ${sites}.`,
-        ];
-    }
-    if (key === 'phone-home') {
-        return [
-            `At 390px, ${words(n)} home ${n === 1 ? 'page was' : 'pages were'} wider than the screen. The right edge was cut off, or the page zoomed out to fit it. ${sites} now stay inside the width.`,
-            'Each one fixed the page\'s width rule; the cards keep their size.',
-            `To see it, open the home page at 390px and drag sideways: the page itself does not move.`,
-        ];
-    }
-    if (key === 'orbit') {
-        const facts = [...new Set(story.entries.flatMap((e) => factsOf(e)))].slice(0, 4);
-        return [
-            'The touch-target pass added `position: relative` to `.orb-node` on touch screens. The orbit places each node with `position: absolute`, so the link went inline, lost its 34px size, and every icon filled the orbit. On a phone the page was 857px wide.',
-            'The fix keeps the absolute placement; the `::after` hit area already works. On phones the orbit grows to 340px, the inner ring is 27.5% of the card width, the outer ring is 46.5% with 26px icons, and the core mark is 52px. Labels no longer cross the core or the outer sites at 270px. Under 360px, the core drops its "one account" line.',
-            ...(facts.length ? [facts.join(' ')] : []),
-            'To see it, open the Network home on a phone: the rings turn, and the page does not grow.',
-        ];
-    }
+    const n = story.entries.length;
+    // Commit subjects stay in the full list (they carry jargon the story must not): the section says what the commit
+    // bodies say, and where to see it.
     const facts = [...new Set(story.entries.flatMap((e) => factsOf(e, 1)))].slice(0, 3);
     return [
-        `${story.title} landed on ${sites}.`,
-        ...(facts.length ? facts : ['The change is live on those sites now.']),
-        `To see it, open ${sites}.`,
+        facts.length ? facts.join(' ') : `${n === 1 ? 'One change' : `${cap(String(n))} changes`} on ${sites}; each is in the full list below.`,
+        '',
+        story.sites.length <= 3 ? `To see it, open ${sites}.` : `On ${story.sites.length} sites: ${sites}.`,
     ];
 }
 
@@ -152,7 +89,7 @@ function underTheHood(chores) {
         }
     }
     const parts = [...versions.entries()].map(([v, n]) => `${v} on ${n} ${n === 1 ? 'site' : 'sites'}`);
-    if (docs) parts.push(`the sign-in SDK's docs on ${docs} ${docs === 1 ? 'site' : 'sites'}`);
+    if (docs) parts.push(`docs on ${docs} ${docs === 1 ? 'site' : 'sites'}`);
     const what = parts.length ? parts.join(', ') : `${chores.length} housekeeping ${chores.length === 1 ? 'commit' : 'commits'}`;
     return `## Under the hood\n\nThe batch also carried ${what}. Lockfiles, version strings and docs only: no new user-facing change, so they get this paragraph instead of a heading each.\n`;
 }
@@ -160,8 +97,6 @@ function underTheHood(chores) {
 function labelForPull(p) {
     const m = String(p.title || '').match(/^([A-Za-z][A-Za-z .-]{1,24}):\s+(.+)$/);
     if (m) return { label: m[1].trim(), text: m[2].trim() };
-    if (/sign.?in|sso/i.test(p.title)) return { label: 'Sign-in', text: String(p.title) };
-    if (/phone|touch|drag|finger/i.test(p.title)) return { label: 'Phones', text: String(p.title) };
     return { label: 'Next', text: String(p.title) };
 }
 
@@ -255,12 +190,19 @@ function compose({ map, voice, pulls = [] }) {
 
 /** The brief the AI gets: the template, the voice card and the story map (4,000 chars is the workflow's limit). */
 function briefFor({ map, voice, blog, recent = [] }) {
+    // Each story with its own changes: the AI writes from what the commits say changed, not from a cluster's name.
     const storyLines = map.stories.map((s, i) => {
         const facts = [...new Set(s.entries.flatMap((e) => factsOf(e, 1)))].slice(0, 2).join(' ');
-        return `${i + 1}. ${s.title} (${s.kind}); ${s.sites.length} sites: ${sitesSentence(s.entries)}.${facts ? ` Evidence: ${facts.slice(0, 220)}` : ''}`;
+        const changes = [...new Set(s.entries.map((e) => normaliseSubject(e).replace(/\s+/g, ' ')))].slice(0, 4).map((c) => `"${c.slice(0, 110)}"`).join('; ');
+        return `${i + 1}. ${s.title} (${s.kind}; ${s.sites.length} ${s.sites.length === 1 ? 'site' : 'sites'}: ${sitesSentence(s.entries)}). Changes: ${changes}.${facts ? ` Evidence: ${facts.slice(0, 160)}` : ''}`;
     });
     const text = [
         `Draft the Patch notes post for @${blog.handle}, in the voice card below. The numbered sources are the commits (source_type git.commit) and two recent posts in this voice (blog.post.sample). Use only them. Put anything you cannot support in gaps; invent nothing.`,
+        '',
+        'What is news (the most important rule):',
+        '- Write only what these commits change, as a change: "openvibe.expert now has its own sign-in", "deep search answers 92 of 200, up from 87". Every OpenVibe site, signing in once across them, the design system, chat, streams, Tools, Codes and the agents have existed for months: never present one of them as new, launched, opened up or arriving.',
+        '- Call something new only when a commit adds it (its words say adds, new, first, its own, or it names a page, a harness or a site that did not exist). Otherwise it is an improvement or a fix to something people already use: say what is different today.',
+        '- Each section heading names its change in plain words a member would recognise, close to the commits\' own subjects. Never a heading the changes do not support.',
         '',
         'Template, exactly:',
         '- title: 5–9 words, the promise of this round. No counts, no versions, no "Patch notes:" prefix.',
@@ -270,13 +212,24 @@ function briefFor({ map, voice, blog, recent = [] }) {
         '- Do not write "Under the hood", "What\'s next", "Thanks" or "The full list": they are added after your text. Do not sign off.',
         '- No adjectives about the work. A number, a before/after, or what the reader can do now. One dry joke at most, never in the first paragraph.',
         '',
-        'Workstreams this round:',
-        ...storyLines,
+        'Stories this round (each with its own changes):',
+        '%STORIES%',
         ...(map.chores.length ? [`Housekeeping (not a section; one line is enough if you mention it): ${sitesSentence(map.chores) || `${map.chores.length} commits`}.`] : []),
         '',
         voice.text ? `Voice card:\n${voice.text}` : '',
     ].join('\n');
-    return text.slice(0, 4000);
+    // The workflow takes 4,000 characters: the rules and the voice card always fit, and the stories take what is left
+    // (whole lines, most important first), so a long day never cuts the voice card off.
+    const room = 4000 - (text.length - '%STORIES%'.length);
+    const kept = [];
+    let used = 0;
+    for (const line of storyLines) {
+        const l = line.length > 700 ? `${line.slice(0, 697)}…` : line;
+        if (used + l.length + 1 > room) break;
+        kept.push(l);
+        used += l.length + 1;
+    }
+    return text.replace('%STORIES%', kept.join('\n')).slice(0, 4000);
 }
 
 /** Merge the AI's story prose with the deterministic tail; the full list is never the model's job. */
@@ -298,4 +251,4 @@ function mergeAi(aiBody, det, voice) {
     return `${body}\n\n${tail}`.replace(/\n{3,}/g, '\n\n').trim();
 }
 
-module.exports = { compose, briefFor, mergeAi, titleFor, dekFor, sectionFor, alsoShipped, nextItems, AUDIT };
+module.exports = { compose, briefFor, mergeAi, titleFor, dekFor, sectionFor, alsoShipped, nextItems };

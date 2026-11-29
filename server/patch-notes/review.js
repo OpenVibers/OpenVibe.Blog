@@ -18,6 +18,11 @@ const H2 = /^##\s+(.+)$/gm;
 const LINK = /\[([^\]]*)\]\(([^)\s]+)\)/g;
 const TODO = /\[(TODO|FIXME|TBD)[^\]]*\]/i;
 const countWords = (s) => String(s || '').trim().split(/\s+/).filter(Boolean).length;
+// What v2 re-announced every day (the owner, 11-29: "shows like old news"): October's rollouts, as if they were new.
+const OLD_NEWS = /\b(one sign-in|sign-in lands|sign in once|design system,? (?:now )?as tools|design system opens up|design system becomes|homes? (?:that )?fit a phone|44 ?px,? or it)\b/i;
+const FIXED_SECTIONS = /^(the short version|also shipped|under the hood|what's next|thanks|the full list)$/i;
+const HEAD_STOP = new Set('the and with from that this your their into over when what more less only every each now new gets make makes made your own just than then them they have been also lands opens open sites site page pages home'.split(' '));
+const wordsOf = (s) => (String(s || '').toLowerCase().match(/[a-z][a-z0-9-]{3,}/g) || []).filter((w) => !HEAD_STOP.has(w));
 const storyPart = (body) => String(body || '').split(/<details/i)[0];
 
 function headingsOf(body) {
@@ -110,6 +115,27 @@ async function evaluate(draft) {
     const leaked = entries.filter((e) => e.subject && e.subject.length >= 18 && story.toLowerCase().includes(String(e.subject).toLowerCase()));
     for (const e of leaked) warnings.push({ code: 'story.commit_subject', message: 'A commit subject appears in the story; it belongs in the full list.', detail: e.subject });
     if (/^##\s+(lockfiles?|version pins?|dependencies)\b/im.test(story)) warnings.push({ code: 'heading.chore', message: 'A chore is a heading. Chores go under "Under the hood".' });
+
+    // ── news, not old news ──
+    // A title or heading that re-announces an October rollout blocks unless this batch's own commits say it; any
+    // other heading whose words no commit uses is a warning (an editor checks that it is about this round).
+    if (entries.length) {
+        const said = entries.map((e) => `${e.subject || ''} ${e.body || e.message_body || ''}`).join('\n');
+        const vocab = new Set(wordsOf(said));
+        for (const [where, text] of [['title', title], ['dek', dek], ...headingsOf(story).map((h) => ['heading', h])]) {
+            if (where === 'heading' && FIXED_SECTIONS.test(text)) continue;
+            const m = String(text).match(OLD_NEWS);
+            if (m && !new RegExp(m[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(said)) {
+                add(blocking, 'story.old_news', `"${text}" announces "${m[0]}" as this round's news, but no commit in this round says it: it has been live for weeks. Name what changed today.`, { where, detail: text });
+                continue;
+            }
+            const w = wordsOf(text);
+            if (where === 'heading' && w.length >= 2 && !w.some((x) => vocab.has(x))) {
+                warnings.push({ code: 'story.unsupported', where, message: `No commit in this round uses the words of "${text}". Check the section is about this round's changes.`, detail: text });
+            }
+        }
+    }
+    checklist.push({ code: 'news', label: 'Every headline is this round\'s change, not a feature people already had', ok: !blocking.some((b) => b.code === 'story.old_news'), detail: blocking.filter((b) => b.code === 'story.old_news').length ? `${blocking.filter((b) => b.code === 'story.old_news').length} old-news headline(s)` : 'clean' });
 
     // ── what's next ──
     if (/^##\s+What's next\s*$/im.test(body)) {
