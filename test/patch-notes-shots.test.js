@@ -101,7 +101,13 @@ const run = async () => {
 
     test('the caption and the alt text follow the formula of §3.3', async () => {
         const caption = captionFor({ viewport: 'phone', date: '2026-11-06', whatWasWrong: 'the page ran wider than the phone', whatChanged: 'it fits now' });
-        assert.strictEqual(caption, 'Before: the page ran wider than the phone. After: it fits now. 390px, 2026-11-06.');
+        assert.strictEqual(caption, 'Before: the page ran wider than the phone. After: it fits now. On a phone, 6 Nov 2026.');
+        // 11-29: nothing known about what was wrong: what changed, where and when, in plain words.
+        assert.strictEqual(captionFor({ after: { metadata: { service: 'directory', path: '/' } }, viewport: 'desktop', date: '2026-11-21', whatChanged: 'One sign-in, two sites' }),
+            "One sign-in, two sites: Directory's home after the release, on a desktop, 21 Nov 2026.");
+        assert.strictEqual(captionFor({ before: {}, after: { metadata: { service: 'media-hub', path: '/watch/42' } }, viewport: 'phone', date: '2026-11-21', whatChanged: 'Rows on a phone' }),
+            "Rows on a phone: Media Hub's watch page before and after the release, on a phone, 21 Nov 2026.");
+        assert.strictEqual(altFor({ mode: 'after', whatChanged: 'One sign-in', viewport: 'desktop' }), 'A desktop screen: One sign-in.', 'a desktop shot is not "a phone screen"');
         assert.strictEqual(altFor({ mode: 'both', whatWasWrong: 'it was too wide', whatChanged: 'it fits now' }), 'Two phone screens. Left: it was too wide. Right: it fits now.');
         assert.ok(altFor({ mode: 'after', whatChanged: 'it fits now' }).length > 0, 'the single shot has alt text too');
     });

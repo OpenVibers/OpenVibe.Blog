@@ -119,20 +119,38 @@ function decide(before, after, ratio) {
 }
 
 /** The caption of §3.3: "Before: …. After: …. 390px, <date>." */
+// 2026-11-29: captions in plain words. What changed, on which site and page, on a phone or a desktop, and when:
+// "One sign-in, two sites: Directory's home after the release, on a desktop, 21 Nov 2026." With what was wrong known:
+// "Before: the home ran wider than the phone. After: it fits. On a phone, 6 Nov 2026." No filler when it is not known.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function dayOf(date) {
+    const d = new Date(`${String(date || '').slice(0, 10)}T12:00:00Z`);
+    return Number.isFinite(+d) ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` : '';
+}
+const SITE = (service) => String(service || '').replace(/(^|[-_])([a-z])/g, (m, sep, c) => (sep ? ' ' : '') + c.toUpperCase());
+function placeOf(shot) {
+    const m = (shot && shot.metadata) || {};
+    const site = m.service ? SITE(m.service) : '';
+    const p = String(m.path || '/');
+    const page = p === '/' ? 'home' : `${p.replace(/^\/+|\/+$/g, '').split('/')[0].replace(/[-_]+/g, ' ')} page`;
+    return site ? `${site}'s ${page}` : '';
+}
 function captionFor({ before, after, viewport = 'phone', date = '', whatWasWrong = null, whatChanged = null }) {
-    const wrong = whatWasWrong || 'the page looked different';
-    const changed = whatChanged || 'the page changed';
-    const width = viewport === 'desktop' ? '1440px' : '390px';
-    const when = date || new Date().toISOString().slice(0, 10);
-    return `Before: ${wrong}. After: ${changed}. ${width}, ${when}.`;
+    const changed = whatChanged || 'What changed';
+    const on = viewport === 'desktop' ? 'on a desktop' : 'on a phone';
+    const when = dayOf(date || new Date().toISOString());
+    const place = placeOf(after);
+    if (whatWasWrong) return `Before: ${whatWasWrong}. After: ${changed}. ${on.charAt(0).toUpperCase()}${on.slice(1)}${when ? `, ${when}` : ''}.`;
+    return `${changed}${place ? `: ${place}${before ? ' before and after the release' : ' after the release'}` : ''}, ${on}${when ? `, ${when}` : ''}.`;
 }
 
 /** The alt text of §3.3: "Two phone screens. Left: …. Right: …." */
-function altFor({ mode, whatWasWrong = null, whatChanged = null }) {
+function altFor({ mode, whatWasWrong = null, whatChanged = null, viewport = 'phone' }) {
     const wrong = whatWasWrong || 'the page before this release';
     const changed = whatChanged || 'the page after this release';
-    if (mode === 'both') return `Two phone screens. Left: ${wrong}. Right: ${changed}.`;
-    return `A phone screen: ${changed}.`;
+    const what = viewport === 'desktop' ? 'desktop' : 'phone';
+    if (mode === 'both') return `Two ${what} screens. Left: ${wrong}. Right: ${changed}.`;
+    return `A ${what} screen: ${changed}.`;
 }
 
 module.exports = { DIFF_THRESHOLD, decodePng, diffRatio, groupKey, pickPair, decide, captionFor, altFor };
