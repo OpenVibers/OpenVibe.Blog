@@ -101,6 +101,21 @@ const entry = (service, sha, subject, body = null) => ({
         assert.ok(!scan({ title: doc.title, dek: doc.dek, body: doc.body }).blocking.length, 'the plain post passes the phrase check');
     });
 
+    await check('every heading the post has is credited to the story it is about, even two headings of one story', async () => {
+        const { sectionsOf } = require('../server/patch-notes/credits');
+        const map = build([
+            entry('network', '1'.repeat(40), 'Feed: every page is a stretch of time, newest first (#1190)'),
+            entry('network', '2'.repeat(40), 'Feed: a run of deals or jobs stays inside its page (#1191)'),
+            entry('bot', '3'.repeat(40), "Robot lines: a fast lane for the owner's followers (#540)"),
+            entry('network', '4'.repeat(40), 'Grants: OpenVibe.Bot reads follows for robot lines (#1192)'),
+        ]);
+        const body = "Intro.\n\n## The short version\n\n- a\n\n## Robot lines put followers first\n\nx\n\n## Feed pages are stretches of time\n\ny\n\n## A run of deals stays on its page\n\nz\n\n## Also shipped\n\n- w";
+        const s = sectionsOf(body, map.stories.length ? map.stories : []);
+        assert.deepStrictEqual(s.map((x) => x.heading), ['Robot lines put followers first', 'Feed pages are stretches of time', 'A run of deals stays on its page'], 'the fixed sections are not credited');
+        assert.ok(s.every((x) => x.author && x.author.name), 'every heading has a credit');
+        assert.strictEqual(s[2].author.name, s[1].author.name, 'the second heading of the Feed story is the Feed story\'s, not the owner\'s');
+    });
+
     await check('the brief keeps the voice card on a long day: stories take only the room left', async () => {
         const many = Array.from({ length: 80 }, (_, i) => entry(`site${i % 20}`, String(i).padStart(40, '0'), `Feature ${i}: a new page with its own gallery for members number${i} widget${i % 7}`));
         const brief = briefFor({ map: build(many, { maxStories: 8 }), voice: seedCard(), blog: { handle: 'openvibe' } });
