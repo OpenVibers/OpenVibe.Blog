@@ -56,4 +56,15 @@ const rev = (fields) => ({ number: 1, fields: { title: 'One sign-in now opens Ac
     const page = layout.renderPage({ config: { baseUrl: 'https://openvibe.blog' }, path: '/', decision, title: 'OpenVibe.Blog', body: '<p>x</p>' });
     assert.match(page, /<link rel="stylesheet" href="\/shared\/devblog\.css[^"]*"/, 'devblog.css on every page');
 }
+{
+    // A story's screenshot, attached unplaced (the Patch notes writer), moves to the part its alt text names.
+    const shot = 'med_01M8J8KRZZEZFYHP1Q4C0JKFFJ';
+    const body = 'Intro.\n\n## One sign-in, three sites\n\nShared now.\n\n## Home on a desktop\n\nThe whole row.\n\n## The full list\n\nCommits.\n';
+    const html = pages.postPage({ ...base, attachments: [{ mediaId: shot, role: 'inline', alt: 'Home on a desktop: the home after the release', caption: 'After', position: 0 }],
+        rev: { number: 1, fields: { title: 'Three rounds' }, content: body, createdAt: new Date(1764288000000).toISOString() }, series: null });
+    const part = (id) => html.slice(html.indexOf(`id="${id}"`), html.indexOf('</section>', html.indexOf(`id="${id}"`)));
+    assert.ok(part('home-on-a-desktop').includes(`data-media-id="${shot}"`), 'the shot sits in the part it shows');
+    assert.ok(!part('the-full-list').includes(`data-media-id="${shot}"`), 'not at the end');
+    assert.ok(part('home-on-a-desktop').includes(`--ovdb-bg:url('/media/${shot}')`), 'and is that part\'s picture behind');
+}
 console.log('devblog-layout: poster art, an intro panel, parts per h2 with their pictures, a banner atop the home, art cards');

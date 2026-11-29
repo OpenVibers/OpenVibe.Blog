@@ -283,10 +283,32 @@ function devblogCategory(o) {
     if (o.series) return { name: 'Devblog', url: o.series.url || null };
     return { name: o.blog && o.blog.kind === 'official' ? 'News' : 'Community' };
 }
+/**
+ * Screenshots to the part they show (2026-11-29). The Patch notes writer attaches each story's shots inline without
+ * placing them in the text, and the renderer draws only what the text places, so no reader ever saw them. Each one's
+ * alt text names its story, and each part's heading is a story's title: a shot goes to the end of the part it names
+ * (and is that part's picture behind); one that names none goes to the first part without a picture.
+ */
+const plainOf = (s) => String(s || '').toLowerCase().replace(/&amp;/g, '&').replace(/&#39;|&quot;/g, '').replace(/[^a-z0-9&]+/g, ' ').trim();
+function placeShots(sections, attachments, urlFor) {
+    const placed = new Set();
+    for (const s of sections) for (const m of String(s.html).matchAll(/data-media-id="(med_[^"]+)"/g)) placed.add(m[1]);
+    const loose = (attachments || []).filter((a) => a && a.role === 'inline' && a.mediaId && !placed.has(a.mediaId) && !(a.broken || a.state === 'broken'));
+    const headed = sections.filter((s) => s.heading);
+    for (const a of loose) {
+        const said = plainOf(`${a.alt || ''} ${a.caption || ''}`);
+        const home = headed.find((s) => plainOf(s.heading).length >= 4 && said.includes(plainOf(s.heading))) || headed.find((s) => !s.image && !/full list/i.test(s.heading));
+        if (!home) continue;
+        home.html = `${home.html}\n${figureHtml(a, { urlFor })}`;
+        if (!home.image) home.image = urlFor(a.mediaId);
+        placed.add(a.mediaId);
+    }
+    return sections;
+}
 function devblogPostPage(o, parts) {
     const { blog, blogUrl, post, rev, author, tags, categories, series, citations, disclosure, decisionNote, comments, canEdit, urlFor } = o;
     const { body, heroArt, cover, gallery, share, badge, updated, teaser } = parts;
-    const sections = devblog.splitSections(body.html);
+    const sections = placeShots(devblog.splitSections(body.html), o.attachments, urlFor);
     const intro = sections.length && !sections[0].heading ? sections.shift() : null;
     // The banner's picture: the hero art, a cover, a picture in the body, else the first screenshot attached inline.
     const firstPicture = (sections.find((s) => s.image) || {}).image || (intro && intro.image) || null;
