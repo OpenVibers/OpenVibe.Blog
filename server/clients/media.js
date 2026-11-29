@@ -67,18 +67,32 @@ function createMedia({ config, fetchImpl = globalThis.fetch }) {
             return own;
         },
 
-        /** The shots Host captured (plan L9): the index of the host tenant, newest first. */
-        async listShots({ app = null, kind = 'screenshot', limit = 100 } = {}) {
+        /** The shots Host captured (plan L9): the index of the host tenant, newest first, up to `limit` of them over
+         *  Media's pages (200 at most each). 11-29: it read the newest 100 only, and a round of Host's shots is 126
+         *  (63 sites' homes on a phone and a desktop): most sites had no shot at all and none had an older one to
+         *  compare, so a day's update post found one picture for four parts. 1,000 is about two days of rounds. */
+        async listShots({ app = null, kind = 'screenshot', limit = 1000 } = {}) {
             if (!tokens) throw new Error('Media verification is not configured');
             const tenant = app || shotsApp();
-            const res = await fetchImpl(`${config.media.internalUrl}/api/v2/${encodeURIComponent(tenant)}/objects?kind=${encodeURIComponent(kind)}&limit=${limit}`, {
-                headers: { Accept: 'application/json', ...(await tokens.authHeaders()) },
-                signal: AbortSignal.timeout(8000),
-            });
-            if (res.status === 401 && tokens.invalidate) tokens.invalidate();
-            if (!res.ok) throw new Error(`Media answered ${res.status}`);
-            const data = await res.json().catch(() => null);
-            return (data && data.objects) || [];
+            const out = [];
+            let cursor = null;
+            do {
+                const page = Math.min(200, limit - out.length);
+                const res = await fetchImpl(`${config.media.internalUrl}/api/v2/${encodeURIComponent(tenant)}/objects?kind=${encodeURIComponent(kind)}&limit=${page}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, {
+                    headers: { Accept: 'application/json', ...(await tokens.authHeaders()) },
+                    signal: AbortSignal.timeout(8000),
+                });
+                if (res.status === 401 && tokens.invalidate) tokens.invalidate();
+                if (!res.ok) {
+                    if (out.length) break;   // the pages already read still serve
+                    throw new Error(`Media answered ${res.status}`);
+                }
+                const data = await res.json().catch(() => null);
+                const objects = (data && Array.isArray(data.objects)) ? data.objects : [];
+                out.push(...objects);
+                cursor = data && objects.length ? data.next_cursor : null;
+            } while (cursor && out.length < limit);
+            return out;
         },
 
         /** The bytes of one shot. */
