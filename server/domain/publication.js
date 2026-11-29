@@ -156,7 +156,10 @@ function createPublication({ store, config, outbox, indexnow }) {
             body: gated ? '' : ssr.markdownToText(rev.content),
             facets: { blog: blog.handle, tags, categories, ...(series ? { series: series.slug } : {}) },
             authorship: rec,
-            citations: await store.citations.forRevision(post.id, rev.number),
+            // The Search document takes at most 50 provenance references (openvibe-publishing): the first 48 sources,
+            // room left for the AI run's own. A Patch notes post cites every commit (60-100), and a publish threw
+            // (11-29: "at most 50 provenance references"); the post's page still lists every source.
+            citations: (await store.citations.forRevision(post.id, rev.number)).slice(0, 48),
             decision,
             publishedAt: post.first_published_at,
             updatedAt: rev.createdAt,
