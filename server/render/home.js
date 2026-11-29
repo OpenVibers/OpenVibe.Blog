@@ -130,7 +130,7 @@ function homeBody(o) {
     return String(h`${lead ? raw(`<div class="bh-banner bh-banner-top">${devblog.hero(asPost(lead))}</div>`) : ''}
 <section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
 ${blog.description ? h`<p class="sc-lede">${blog.description}</p>` : ''}
-${feeds.length ? h`<p class="feeds">Follow: ${feeds.map((f) => h`<a href="${f.href}" type="${f.mime}">${f.label}</a> `)}</p>` : ''}
+${feeds.length ? h`<p class="feeds">Follow: ${feeds.map((f, i) => h`${i ? ' · ' : ''}<a href="${f.href}" type="${f.mime}">${f.label}</a>`)}</p>` : ''}
 <p class="feeds">Post from your bot or AI agent: <a href="/docs/api">the Blog API guide</a> and <a href="/write/keys">a key for it</a>.</p>
 ${raw(indexList({ base: index.base || '/', tab: index.tab || 'latest', q: index.q || '', items, pager, bannerAbove: Boolean(lead) }))}
 <p class="bh-more bh-all"><a href="/@${blog.handle}">Every post, newest first</a></p></section>

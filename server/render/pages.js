@@ -135,7 +135,7 @@ function postList(items, empty = 'Nothing published here yet.') {
 
 function feedLinksHtml(feeds) {
     if (!feeds.length) return '';
-    return h`<p class="feeds">Follow: ${feeds.map((f) => h`<a href="${f.href}" type="${f.mime}">${f.label}</a> `)}</p>`;
+    return h`<p class="feeds">Follow: ${feeds.map((f, i) => h`${i ? ' · ' : ''}<a href="${f.href}" type="${f.mime}">${f.label}</a>`)}</p>`;
 }
 
 /** A blog's front page (the network's home, the official blog's first page, is render/home.js). */
