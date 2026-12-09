@@ -20,7 +20,8 @@ const rev = (fields) => ({ number: 1, fields: { title: 'One sign-in now opens Ac
 
 {
     const html = pages.postPage({ ...base, rev: rev({}), series: { title: 'Patch notes', url: '/@openvibe/series/patch-notes', position: 3, total: 9, start: 1 } });
-    assert.match(html, /<h1 class="ovdb-head-art"><svg class="ovdb-art-svg"[^>]*aria-label="One sign-in now opens Actor, AI and Network"/, 'the title as poster art in the h1');
+    // openvibe-shared 4.383.0: the poster art is decorative (aria-hidden) and the h1 says the title once, in words.
+    assert.match(html, /<h1 class="ovdb-head-art"><svg class="ovdb-art-svg"[^>]*aria-hidden="true"[\s\S]*?<span class="ovdb-sr">One sign-in now opens Actor, AI and Network<\/span><\/h1>/, 'the title as poster art in the h1');
     assert.ok(html.includes('<span class="ovdb-sr">One sign-in now opens Actor, AI and Network</span>'), 'and as text for readers and search');
     assert.ok(/class="ovdb ovdb-sec ovdb-intro"[\s\S]*Signing in used to mean signing in again/.test(html), 'the intro in a panel');
     const parts = [...html.matchAll(/<section class="ovdb ovdb-sec( has-bg)?" id="([^"]*)"[\s\S]*?<h2 class="ovdb-sec-tag">([^<]+)<\/h2>/g)].map((m) => [m[2], m[3], Boolean(m[1])]);
