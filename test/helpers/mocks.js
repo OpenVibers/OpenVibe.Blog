@@ -104,6 +104,7 @@ async function startCommunity({ network }) {
     const calls = [];
     let down = false;
     let seq = 0;
+    let cseq = 0;
     const srv = await listen((req, raw, json) => {
         calls.push({ method: req.method, url: req.url, subject: req.headers['x-ov-subject'] || null, auth: Boolean(req.headers.authorization) });
         if (down) return json(503, { code: 'down' });
@@ -136,9 +137,22 @@ async function startCommunity({ network }) {
             const t = threads.get(Number(m[1]));
             const body = JSON.parse(raw);
             const who = network.directory.get(req.headers['x-ov-subject']);
-            const comment = { id: t.comments.length + 1, origin: 'user', display_name: who ? who.display_name : 'Someone', message: body.message, deleted: false, created_at: new Date().toISOString() };
+            // Like Community: each comment carries its author's subject, and its id is unique across threads.
+            const comment = { id: ++cseq, origin: 'user', author: { subject: req.headers['x-ov-subject'] || null }, display_name: who ? who.display_name : 'Someone', message: body.message, deleted: false, created_at: new Date().toISOString() };
             t.comments.push(comment);
             return json(201, { comment });
+        }
+        // One's own comment, as Community refuses it: the write capability, and the author only (403 otherwise).
+        m = req.url.match(/^\/api\/v1\/comments\/(\d+)$/);
+        if (m && (req.method === 'PATCH' || req.method === 'DELETE')) {
+            const c = auth();
+            if (!c || !(c.cap || []).includes('community.comment.write')) return json(403, { code: 'capability.denied' });
+            const found = [...threads.values()].flatMap((t) => t.comments).find((x) => x.id === Number(m[1]));
+            if (!found || found.deleted) return json(404, { code: 'comment.not_found' });
+            if (!req.headers['x-ov-subject'] || found.author.subject !== req.headers['x-ov-subject']) return json(403, { code: 'comment.forbidden', detail: 'not your comment' });
+            if (req.method === 'DELETE') { found.deleted = true; found.message = null; return json(200, { comment: found }); }
+            found.message = JSON.parse(raw).message;
+            return json(200, { comment: found });
         }
         m = req.url.match(/^\/api\/v1\/comments\/threads\/(\d+)\/section-reactions$/);
         if (m && req.method === 'GET') {

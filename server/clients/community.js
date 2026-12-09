@@ -67,6 +67,19 @@ function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
             return await call('GET', `/api/v1/comments/threads/${encodeURIComponent(threadId)}${qs}`, { ctx });
         },
 
+        /**
+         * Edit or delete one's own comment, as the signed-in member (Community checks it is theirs: PATCH and DELETE
+         * /api/v1/comments/:id with X-OV-Subject). 12-08 walk: a commenter had no way to fix or take back a comment.
+         */
+        async editComment(commentId, subject, { message } = {}, ctx) {
+            if (!writeTokens) { const e = new Error('comments are not configured'); e.status = 503; throw e; }
+            return await call('PATCH', `/api/v1/comments/${encodeURIComponent(commentId)}`, { tokens: writeTokens, subject, body: { message }, ctx });
+        },
+        async deleteComment(commentId, subject, ctx) {
+            if (!writeTokens) { const e = new Error('comments are not configured'); e.status = 503; throw e; }
+            return await call('DELETE', `/api/v1/comments/${encodeURIComponent(commentId)}`, { tokens: writeTokens, subject, ctx });
+        },
+
         /** Comment as the signed-in member. */
         async comment(threadId, subject, { message, parentId } = {}, ctx) {
             if (!writeTokens) { const e = new Error('comments are not configured'); e.status = 503; throw e; }
