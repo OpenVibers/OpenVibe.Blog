@@ -57,4 +57,16 @@ const base = {
     assert.ok(short.includes('≈ 1 min read') && !short.includes('series-line'));
 }
 
+// 12-08 walk: "Comments are hosted by OpenVibe.Community" opened Community's home, not this article's discussion.
+{
+    const rev = { number: 1, fields: { title: 'A post' }, content: 'Hello.', createdAt: new Date(1761000000000).toISOString() };
+    const ok = { state: 'ok', thread: { id: 'cth_0000000001' }, comments: [], nextCursor: null, communityUrl: 'https://openvibe.community' };
+    const linked = pages.postPage({ ...base, rev, comments: { ...ok, threadUrl: 'https://openvibe.community/c/cth_0000000001' } });
+    assert.ok(linked.includes('Comments are hosted by OpenVibe.Community: <a href="https://openvibe.community/c/cth_0000000001">this discussion there</a>.'), 'the link opens this thread');
+    const plain = pages.postPage({ ...base, rev, comments: ok });
+    assert.ok(plain.includes('Comments are hosted by <a href="https://openvibe.community">OpenVibe.Community</a>.'), 'no thread address: Community itself');
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server', 'http', 'public.js'), 'utf8');
+    assert.match(src, /\/\^cth_\[A-Za-z0-9_-\]\{6,64\}\$\/\.test\(String\(threadId\)\) \? `\$\{community\.publicUrl\}\/c\/\$\{encodeURIComponent\(threadId\)\}`/, 'the page builds it from the stored access id');
+}
+
 console.log('reading layout: read time, section ids, the contents list and the series ok');
