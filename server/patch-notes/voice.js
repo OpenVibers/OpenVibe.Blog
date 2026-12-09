@@ -56,8 +56,11 @@ function createVoiceCards({ store }) {
         const row = await q.get.get(key);
         if (row) return { account: row.account, card: typeof row.card === 'string' ? JSON.parse(row.card) : row.card, public: Boolean(row.public), updated_at: Number(row.updated_at) };
         const official = key === 'official' ? null : await q.get.get('official');
-        const card = official ? (typeof official.card === 'string' ? JSON.parse(official.card) : official.card) : seedCard();
-        return { account: key, card, public: false, updated_at: 0 };
+        const base = official ? (typeof official.card === 'string' ? JSON.parse(official.card) : official.card) : seedCard();
+        // A person with no card starts from the official card's way of writing, never its identity: no "OpenVibe
+        // official", no network role, no crew sign-off in their fields (12-09, UI note #289). `starter` says so.
+        const card = key === 'official' ? base : { ...base, name: '', role: '', signoff: '' };
+        return { account: key, card, public: false, updated_at: 0, starter: key !== 'official' };
     }
     const official = () => get('official');
 
@@ -67,7 +70,7 @@ function createVoiceCards({ store }) {
         const current = await get(key);
         const card = { ...current.card, ...normaliseCard(input) };
         if (key === 'official') card.text = clean(input.text, 1200) || OFFICIAL_TEXT;
-        if (!card.signoff) card.signoff = current.card.signoff || '— the OpenVibe crew';
+        if (!card.signoff && key === 'official') card.signoff = current.card.signoff || '— the OpenVibe crew';
         await q.put.run({ account: key, card: JSON.stringify(card), public: input.public === true || input.public === '1' ? 1 : (current.public ? 1 : 0), at: store.now() });
         return await get(key);
     }
