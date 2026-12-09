@@ -257,6 +257,7 @@ function voicePage({ viewer, mine, official, csrf, message }) {
 <h1>How I write</h1>
 ${flash(message)}
 <p class="meta">This card goes into the AI drafting prompt verbatim, with two samples of your writing. It is private unless you publish it on your author page.</p>
+${mine && mine.starter ? h`<p class="notice">You have no card yet: this one starts from OpenVibe's way of writing. Change the words to how you write, add your name, and save.</p>` : ''}
 <form method="post" action="/write/voice">${csrfField(csrf)}
 <label for="voice-text">The card, in your own words</label><textarea id="voice-text" name="text" rows="6" maxlength="1200">${card.text || ''}</textarea>
 ${field('name', 'Name on the card', card.name)}

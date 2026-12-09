@@ -250,6 +250,13 @@ const entry = (service, sha, subject, body = null) => ({
     await check('the official voice card is seeded with the exact text and a person can edit their own', async () => {
         const official = await t.ctx.patchNotes.voice.official();
         assert.strictEqual(official.card.text, OFFICIAL_TEXT);
+        // A person with no card starts from the way OpenVibe writes, never its name, role or sign-off (UI note #289).
+        const starter = await t.ctx.patchNotes.voice.get('usr_01JNOCARDYETAAAAAAAAAAAAAA');
+        assert.strictEqual(starter.starter, true);
+        assert.deepStrictEqual([starter.card.name, starter.card.role, starter.card.signoff], ['', '', '']);
+        assert.strictEqual(starter.card.text, OFFICIAL_TEXT, 'the way of writing to start from');
+        const saved = await t.ctx.patchNotes.voice.set('usr_01JNOCARDYETAAAAAAAAAAAAAA', { text: 'Me, briefly.' });
+        assert.notStrictEqual(saved.card.signoff, '— the OpenVibe crew', 'a person never gets the crew sign-off by default');
         await t.ctx.patchNotes.voice.set(t.official.subject, { text: 'I. First person. I own the bug.', signoff: '— @lead' });
         const mine = await t.ctx.patchNotes.voice.get(t.official.subject);
         assert.strictEqual(mine.card.text, 'I. First person. I own the bug.');
