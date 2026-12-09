@@ -14,6 +14,14 @@ const blockRender = require('./blocks');
 const { asset } = require('./layout');
 const kit = require('openvibe-shared/kit');
 const ovServe = require('openvibe-shared/serve');
+
+/** Save (plan 10.1): a post that is not private goes to the person's Saved on every OpenVibe site (ov-save.js). */
+function saveButton(shareUrl, post, rev) {
+    if (post.visibility === 'private') return '';
+    let site = '';
+    try { site = new URL(shareUrl).hostname.replace(/^www\./, ''); } catch { return ''; }
+    return String(h` <button data-ov-save data-site="${site}" data-kind="post" data-id="${String(post.id)}" data-title="${rev.fields.title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`);
+}
 // The devblog look (openvibe-shared/devblog, 4.348.0): a post as its title art and its parts over their pictures.
 const devblog = require('openvibe-shared/devblog');
 
@@ -228,7 +236,7 @@ function postPage(o) {
     const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true });
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
     const shareImage = heroArt ? urlFor(heroArt) : (cover.length && cover[0].mediaId ? urlFor(cover[0].mediaId) : null);
-    const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}</p>` : '';
+    const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
     const badge = { members: 'Members only', private: 'Private', unlisted: 'Unlisted' }[post.visibility];
     const updated = rev.number > 1 && post.first_published_at && Date.parse(rev.createdAt) > post.first_published_at + 60000;
     // The contents: the sections of the body. A block's section keeps its own id and heading; a Markdown
