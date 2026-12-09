@@ -111,6 +111,30 @@ const idFrom = (location) => (location.match(/\/write\/posts\/(pst_[0-9A-Z]+)/) 
         assert.deepStrictEqual(cols.sort(), ['entity_id', 'ref', 'resolved_at', 'thread_id'], 'only the reference is stored');
     });
 
+    await check('one\'s own comment: Edit and Delete for its author only, as them, refused for anyone else (12-08 walk)', async () => {
+        const mine = await t.get('/@eve/notes-without-script', { as: eve });
+        const id = [...t.community.threads.values()][0].comments[0].id;
+        assert.match(mine.text, new RegExp(`action="/@eve/notes-without-script/comments/${id}/edit"`), 'the author can edit');
+        assert.match(mine.text, new RegExp(`action="/@eve/notes-without-script/comments/${id}/delete"`), 'and delete');
+        assert.doesNotMatch((await t.get('/@eve/notes-without-script')).text, /Edit or delete/, 'a guest sees no controls');
+        const mallory = t.network.addUser('mallory-comments');
+        await t.get('/write', { as: mallory });
+        assert.doesNotMatch((await t.get('/@eve/notes-without-script', { as: mallory })).text, /Edit or delete/, 'nor someone else');
+        let r = await t.get(`/@eve/notes-without-script/comments/${id}/edit`, { as: eve, form: { _csrf: csrf, message: 'First, fixed.' } });
+        assert.strictEqual(r.status, 303, r.text);
+        assert.match((await t.get('/@eve/notes-without-script')).text, /First, fixed\./);
+        const edit = t.community.calls.filter((c) => c.method === 'PATCH').pop();
+        assert.strictEqual(edit.subject, eve.subject, 'edited as the author (X-OV-Subject)');
+        r = await t.get(`/@eve/notes-without-script/comments/${id}/delete`, { as: mallory, form: { _csrf: t.csrf(mallory) } });
+        assert.strictEqual(r.status, 403, 'someone else cannot delete it');
+        assert.match(r.text, /Only the person who wrote a comment can change it/);
+        r = await t.get(`/@eve/notes-without-script/comments/${id}/delete`, { as: eve, form: { _csrf: csrf } });
+        assert.strictEqual(r.status, 303, r.text);
+        assert.match((await t.get('/@eve/notes-without-script')).text, /This comment was deleted\./);
+        r = await t.get(`/@eve/notes-without-script/comments/${id}/delete`, { as: eve, form: { _csrf: 'stale' } });
+        assert.strictEqual(r.status, 403, 'a stale form token is refused');
+    });
+
     await check('Community down: the page still serves and says comments are unavailable', async () => {
         t.community.setDown(true);
         const page = await t.get('/@eve/notes-without-script');

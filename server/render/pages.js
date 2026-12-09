@@ -165,7 +165,18 @@ function collection({ heading, intro, breadcrumbs, items, pager, feeds = [], emp
 ${raw(ssr.paginationHtml(pager))}`);
 }
 
-function commentsSection(c, { postPath, csrf, signedIn, loginUrl }) {
+function commentsSection(c, { postPath, csrf, signedIn, loginUrl, viewerSubject = null }) {
+    // The viewer's own comment gets Edit and Delete (12-08 walk: a commenter could not fix or take one back).
+    const mine = (m) => !m.deleted && viewerSubject && m.author && m.author.subject === viewerSubject;
+    const own = (m) => mine(m) ? h`<details class="comment-own"><summary>Edit or delete</summary>
+<form method="post" action="${postPath}/comments/${m.id}/edit" class="comment-form">
+<input type="hidden" name="_csrf" value="${csrf}">
+<label for="comment-edit-${m.id}">Your comment</label>
+<textarea id="comment-edit-${m.id}" name="message" rows="3" maxlength="5000" required>${m.message}</textarea>
+<button type="submit">Save</button>
+</form>
+<form method="post" action="${postPath}/comments/${m.id}/delete"><input type="hidden" name="_csrf" value="${csrf}"><button type="submit" class="danger">Delete</button></form>
+</details>` : '';
     const head = '<h2>Comments</h2>';
     if (c.state === 'disabled') return `<section id="comments" class="comments">${head}<p class="empty">Comments are off for this post.</p></section>`;
     if (c.state === 'restricted') return `<section id="comments" class="comments">${head}<p class="empty">Comments are available on public posts only.</p></section>`;
@@ -174,6 +185,7 @@ function commentsSection(c, { postPath, csrf, signedIn, loginUrl }) {
     const one = (m) => h`<li class="comment" id="comment-${m.id}">
 <p class="meta"><strong>${m.deleted ? '[deleted]' : (m.display_name || 'Anonymous')}</strong>${m.origin === 'ai' ? h` <span class="badge">AI</span>` : ''} · ${raw(ssr.timeTag(m.created_at, { label: dateLabel(m.created_at) }))}</p>
 ${m.deleted ? h`<p class="empty">This comment was deleted.</p>` : raw(`<p>${esc(m.message).replace(/\n/g, '<br>')}</p>`)}
+${own(m)}
 ${m.replies && m.replies.length ? h`<ol class="replies">${m.replies.map(one)}</ol>` : ''}
 </li>`;
     const list = c.comments.length ? h`<ol class="comment-list">${c.comments.map(one)}</ol>` : h`<p class="empty">No comments yet.</p>`;

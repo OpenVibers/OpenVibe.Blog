@@ -511,6 +511,7 @@ function createPublicRoutes(ctx) {
                 comments, canEdit: await access.canWrite(store, req.viewer, blog, 'edit', post),
                 urlFor: media.urlFor, shareUrl: publication.postUrl(blog, post), breadcrumbs: crumbs, jsonUrl: `${path}.json`,
                 postPath: path, csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
+                viewerSubject: req.viewer.kind === 'user' ? req.viewer.subject || null : null,
                 loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
                 bodyOptions: {
                     urlFor: media.urlFor, rel: blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener',
@@ -652,6 +653,31 @@ function createPublicRoutes(ctx) {
             return messagePage(req, res, err.status === 429 ? 429 : 502, 'Comment not posted', `OpenVibe.Community did not accept the comment: ${err.message}`);
         }
         return res.redirect(303, `${publication.postPath(blog, post)}#comments`);
+    }));
+
+    // One's own comment: fix it or take it back (Community checks it is theirs). 12-08, the config agent's walk.
+    router.post('/@:handle/:slug/comments/:commentId/:action(edit|delete)', limits.budget('blog.comment.create'), express.urlencoded({ extended: false, limit: '32kb' }), wrap(async (req, res) => {
+        const blog = await activeBlog(req);
+        const post = blog && await posts.bySlug(blog, req.params.slug);
+        if (!post || post.state !== 'published' || post.visibility !== 'public') return notFound(req, res);
+        const back = `${publication.postPath(blog, post)}#comments`;
+        if (req.viewer.kind !== 'user' || !req.viewer.subject) return res.redirect(303, `/auth/login?next=${encodeURIComponent(publication.postPath(blog, post))}`);
+        if (!checkCsrf(config, req.viewer, req.body && req.body._csrf)) return messagePage(req, res, 403, 'Form expired', 'Reload the page and try again.');
+        if (!community.enabled) return messagePage(req, res, 409, 'Comments are off', 'This post does not take comments.');
+        const id = String(req.params.commentId || '');
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return notFound(req, res);
+        try {
+            if (req.params.action === 'delete') await community.deleteComment(id, req.viewer.subject, req.ov);
+            else {
+                const message = String((req.body && req.body.message) || '').trim();
+                if (!message) return res.redirect(303, back);
+                await community.editComment(id, req.viewer.subject, { message }, req.ov);
+            }
+        } catch (err) {
+            const status = err.status === 403 || err.status === 404 ? err.status : err.status === 429 ? 429 : 502;
+            return messagePage(req, res, status, req.params.action === 'delete' ? 'Comment not deleted' : 'Comment not changed', status === 403 ? 'Only the person who wrote a comment can change it.' : `OpenVibe.Community did not accept it: ${err.message}`);
+        }
+        return res.redirect(303, back);
     }));
 
     return { router, renderPost, notFound, messagePage, pageDecision, send };
