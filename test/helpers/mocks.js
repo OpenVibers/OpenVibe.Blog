@@ -119,22 +119,22 @@ async function startCommunity({ network }) {
             const { ref } = JSON.parse(raw);
             const key = `${ref.service}:${ref.type}:${ref.id}`;
             if (byRef.has(key)) return json(200, { thread: { id: byRef.get(key), visibility: threads.get(byRef.get(key)).visibility }, created: false });
-            const id = ++seq;
+            const id = `cth_${String(++seq).padStart(10, '0')}`; // Community's access id, as production stores it
             threads.set(id, { ref, visibility: 'public', comments: [], reactions: {} });
             byRef.set(key, id);
             return json(201, { thread: { id, visibility: 'public' }, created: true });
         }
-        let m = req.url.match(/^\/api\/v1\/comments\/threads\/(\d+)(\?.*)?$/);
+        let m = req.url.match(/^\/api\/v1\/comments\/threads\/(cth_[A-Za-z0-9_-]+)(\?.*)?$/);
         if (m && req.method === 'GET') {
-            const t = threads.get(Number(m[1]));
+            const t = threads.get(m[1]);
             if (!t || t.visibility === 'hidden') return json(404, { code: 'thread.not_found' });
-            return json(200, { thread: { id: Number(m[1]), visibility: t.visibility, comment_count: t.comments.length }, comments: t.comments, next_cursor: null });
+            return json(200, { thread: { id: m[1], visibility: t.visibility, comment_count: t.comments.length }, comments: t.comments, next_cursor: null });
         }
-        m = req.url.match(/^\/api\/v1\/comments\/threads\/(\d+)\/comments$/);
+        m = req.url.match(/^\/api\/v1\/comments\/threads\/(cth_[A-Za-z0-9_-]+)\/comments$/);
         if (m && req.method === 'POST') {
             const c = auth();
             if (!c || !(c.cap || []).includes('community.comment.write')) return json(403, { code: 'capability.denied' });
-            const t = threads.get(Number(m[1]));
+            const t = threads.get(m[1]);
             const body = JSON.parse(raw);
             const who = network.directory.get(req.headers['x-ov-subject']);
             // Like Community: each comment carries its author's subject, and its id is unique across threads.
@@ -154,9 +154,9 @@ async function startCommunity({ network }) {
             found.message = JSON.parse(raw).message;
             return json(200, { comment: found });
         }
-        m = req.url.match(/^\/api\/v1\/comments\/threads\/(\d+)\/section-reactions$/);
+        m = req.url.match(/^\/api\/v1\/comments\/threads\/(cth_[A-Za-z0-9_-]+)\/section-reactions$/);
         if (m && req.method === 'GET') {
-            const t = threads.get(Number(m[1]));
+            const t = threads.get(m[1]);
             if (!t || t.visibility === 'hidden') return json(404, { code: 'thread.not_found' });
             const sections = {};
             for (const [key, r] of Object.entries(t.reactions)) {
@@ -164,12 +164,12 @@ async function startCommunity({ network }) {
                 const s = sections[id] || (sections[id] = { up: 0, down: 0, mine: 0 });
                 if (r.value === 1) s.up++; else s.down++;
             }
-            return json(200, { thread_id: Number(m[1]), sections });
+            return json(200, { thread_id: m[1], sections });
         }
         if (m && req.method === 'POST') {
             const c = auth();
             if (!c || !(c.cap || []).includes('community.comment.write')) return json(403, { code: 'capability.denied' });
-            const t = threads.get(Number(m[1]));
+            const t = threads.get(m[1]);
             if (!t) return json(404, { code: 'thread.not_found' });
             const body = JSON.parse(raw);
             const who = network.directory.get(req.headers['x-ov-subject']);
@@ -185,11 +185,11 @@ async function startCommunity({ network }) {
             const out = sections[body.section_id] || { up: 0, down: 0 };
             return json(200, { section_id: body.section_id, value: body.value, upvotes: out.up, downvotes: out.down });
         }
-        m = req.url.match(/^\/api\/v1\/comments\/threads\/(\d+)\/visibility$/);
+        m = req.url.match(/^\/api\/v1\/comments\/threads\/(cth_[A-Za-z0-9_-]+)\/visibility$/);
         if (m && req.method === 'PUT') {
             const c = auth();
             if (!c || !(c.cap || []).includes('community.comment.moderate')) return json(403, { code: 'capability.denied' });
-            threads.get(Number(m[1])).visibility = JSON.parse(raw).visibility;
+            threads.get(m[1]).visibility = JSON.parse(raw).visibility;
             return json(200, { ok: true });
         }
         return json(404, { code: 'route.not_found' });

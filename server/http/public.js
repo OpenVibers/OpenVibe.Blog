@@ -400,7 +400,10 @@ function createPublicRoutes(ctx) {
             const threadId = await community.threadFor(post, rev.fields.title, req.ov);
             if (!threadId) return { state: 'off' };
             const data = await community.readThread(threadId, { after: req.query.comments_after, ctx: req.ov });
-            return { state: 'ok', thread: data.thread, comments: data.comments || [], nextCursor: data.next_cursor, communityUrl: community.publicUrl };
+            // The article's own discussion on Community (12-08 walk: the link opened Community's home, not this thread).
+            // Its public page takes the access id (cth_…), which is what Blog stores; anything else links Community.
+            const threadUrl = /^cth_[A-Za-z0-9_-]{6,64}$/.test(String(threadId)) ? `${community.publicUrl}/c/${encodeURIComponent(threadId)}` : null;
+            return { state: 'ok', thread: data.thread, comments: data.comments || [], nextCursor: data.next_cursor, communityUrl: community.publicUrl, threadUrl };
         } catch (err) {
             console.warn(`[Blog] comments for ${post.id} unavailable: ${err.message}`);
             return { state: 'unavailable' };

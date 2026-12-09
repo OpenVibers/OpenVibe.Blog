@@ -201,7 +201,7 @@ ${m.replies && m.replies.length ? h`<ol class="replies">${m.replies.map(one)}</o
 </form>`
             : h`<p><a href="${loginUrl}">Sign in with OpenVibe</a> to comment.</p>`;
     return String(h`<section id="comments" class="comments">${raw(head)}
-<p class="meta">Comments are hosted by <a href="${c.communityUrl}">OpenVibe.Community</a>.</p>
+<p class="meta">${c.threadUrl ? h`Comments are hosted by OpenVibe.Community: <a href="${c.threadUrl}">this discussion there</a>.` : h`Comments are hosted by <a href="${c.communityUrl}">OpenVibe.Community</a>.`}</p>
 ${list}${more}${form}</section>`);
 }
 
