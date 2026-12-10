@@ -4,7 +4,8 @@
  * bar steps aside for the keyboard while a field has the focus (html.ov-typing sets --ovnav-appbar-h to 0); the tap
  * blurred the title, the bar came back and the sticky save bar jumped 58 px under the finger, so the click landed on
  * the form and nothing was sent. In real Chrome: edit the title, press Save, and the edit is a new revision, on a
- * phone (a tap) and on a computer (a click); and the save bar does not move when the field loses the focus.
+ * phone (a tap) and on a computer (a click); and the save bar does not move when the field loses the focus. On a phone
+ * the save bar is one row (#459), and an empty media block asks for its media instead of calling it missing (#457).
  *
  *   node test/editor-save-tap-chrome.test.js
  */
@@ -59,6 +60,31 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
                 await ctx.close();
             });
         }
+
+        await check('on a phone the save bar is one row, and an empty Picture block asks for a picture (UI notes #459, #457)', async () => {
+            const ctx = await browser.newContext(sizes[0][1]);
+            await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
+            const page = await ctx.newPage();
+            await page.goto(`${t.base}/write/posts/${postId}`, { waitUntil: 'load' });
+            const note = await page.locator('.ed-save-note').boundingBox();
+            const button = await page.locator('.ed-save .ed-primary').boundingBox();
+            assert.ok(Math.abs((note.y + note.height / 2) - (button.y + button.height / 2)) < 4, `the note and the button share one row (note y ${Math.round(note.y)}, button y ${Math.round(button.y)})`);
+            assert.ok(button.height >= 44, 'the button stays a full tap target');
+            assert.strictEqual(await page.evaluate(() => document.documentElement.scrollWidth), 390, 'no sideways scroll');
+            const body = page.locator('textarea[name="body"]');
+            await body.click();
+            await page.keyboard.press('End');
+            await page.keyboard.type('\n/picture');
+            const choice = page.locator('[data-ov-choice]', { hasText: 'Picture' }).first();
+            await choice.waitFor({ timeout: 5000 });
+            await choice.click();
+            const preview = page.locator('[data-ov-preview]');
+            await page.waitForTimeout(700);
+            const words = (await preview.textContent()) || '';
+            assert.match(words, /Find a picture or paste a Media id/, words);
+            assert.doesNotMatch(words, /no longer available/, 'nothing is missing yet: nothing was picked');
+            await ctx.close();
+        });
     } finally {
         await browser.close();
         await t.close();

@@ -165,7 +165,26 @@
             });
             return values;
         };
-        var redraw = function () { previewInto(preview, build(spec, read())); };
+        // A block that shows media waits for it (UI note #457, 12-10: an empty Picture said "This media is no longer
+        // available" before anything was picked): until its media is there, the preview says what to do instead.
+        var NEEDS = { figure: ['src'], pic: ['id'], gallery: ['items'], compare: ['before', 'after'], clip: ['id'], video: ['id'], embed: ['url'] };
+        var WAITING = { figure: 'Find a picture or paste a Media id to see it here.', pic: 'Find a picture or paste a Media id to see it here.',
+            gallery: 'Add Media ids to see the gallery here.', compare: 'Add both pictures to see them side by side here.',
+            clip: 'Paste a clip or video id to see it here.', video: 'Paste a clip or video id to see it here.', embed: 'Paste an address to see its card here.' };
+        var redraw = function () {
+            var values = read();
+            var needs = NEEDS[spec.type] || [];
+            if (needs.some(function (n) { return !String(values[n] || '').trim(); })) {
+                clearTimeout(preview._timer);
+                preview.innerHTML = '';
+                var hint = document.createElement('p');
+                hint.className = 'meta ov-editor-waiting';
+                hint.textContent = WAITING[spec.type] || 'Fill it in to see it here.';
+                preview.appendChild(hint);
+                return;
+            }
+            previewInto(preview, build(spec, values));
+        };
         form.addEventListener('input', redraw);
         form.addEventListener('change', redraw);
         form.addEventListener('keydown', function (e) {
