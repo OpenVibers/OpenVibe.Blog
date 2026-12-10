@@ -32,7 +32,10 @@ const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
 // the inside as Markdown — and leaves every other tag to be escaped. Patch notes keep the full commit
 // list there.
 const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi;
-function renderMarkdownWithDetails(source, opts) {
+function renderMarkdownWithDetails(source, given) {
+    // A post is long-form: a wrapped line is one sentence going on, not a line break (12-10: the dev blog's post broke
+    // every sentence mid-line). Two trailing spaces or a backslash still break a line.
+    const opts = { softBreaks: true, ...given };
     const text = String(source || '');
     let out = '';
     let last = 0;
