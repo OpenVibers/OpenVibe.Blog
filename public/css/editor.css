@@ -85,3 +85,10 @@ html[data-ov-motion="off"] .ed-switch input, html[data-ov-motion="off"] .ed-swit
   .ed-save { flex-wrap: wrap; }
   .ed-save .ed-primary { width: 100%; }
 }
+
+/* The save bar stays where it is while a field has the focus (UI note #460, 12-10: at 390 px a tap on Save changes did
+   nothing). The app bar steps aside for the keyboard (html.ov-typing sets --ovnav-appbar-h to 0); the tap blurred the
+   title, the app bar came back, the bar jumped up 58 px under the finger and the click landed on the form. Same height
+   typing or not, so nothing moves between the finger going down and the click. Only where the app bar shows (760 px,
+   appbar.js): wider, its height is 0 either way. */
+@media (max-width: 760px) { html.ov-has-appbar.ov-typing .ed-save { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); } }
