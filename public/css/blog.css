@@ -242,7 +242,9 @@ body.blog-devbog .page { max-width: 1120px; }
   .bh-artcards { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
-  .bh-kicker .chip { min-height: 44px; }
+  /* Every chip, not only the home kicker's (12-09, UI note #379: an article's Devblog category chip measured 79 x 32 px
+     and its topic chips the same 32 px). */
+  .chip, .bh-kicker .chip { min-height: 44px; }
 }
 
 /* ── The devblog look (openvibe-shared/devblog.css, 2026-11-28) ──────────────────────────────────────────────────
