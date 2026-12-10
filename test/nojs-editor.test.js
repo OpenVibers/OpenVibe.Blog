@@ -65,7 +65,7 @@ const idFrom = (location) => (location.match(/\/write\/posts\/(pst_[0-9A-Z]+)/) 
         assert.ok(postId);
         const edit = await t.get(`/write/posts/${postId}`, { as: eve });
         assert.match(edit.text, /name="expectedRevision" value="1"/);
-        assert.match(edit.text, /Search engines: <strong>noindex, nofollow<\/strong>|Search engines: indexable/);
+        assert.match(edit.text, /Search engines can list it|Hidden from search engines \(/, 'the editor says in plain words what search engines may do (12-10 redesign)');
         r = await t.get(`/write/posts/${postId}`, { as: eve, form: { _csrf: csrf, expectedRevision: '1', title: 'Notes without script', body: `# Heading\n\nPlain *text*, edited. ${LONG}`, tags: 'nojs', series: 'Field notes', seriesPosition: '1', visibility: 'public', allowComments: '1' } });
         assert.strictEqual(r.status, 303, r.text);
         assert.match(decodeURIComponent(r.headers.get('location')), /revision 2/);

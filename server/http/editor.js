@@ -268,7 +268,7 @@ function createEditorRoutes(ctx) {
             needsReview: rec ? authorship.needsReview(rec) && !publication.approvedReview(kinds) : false,
             publicUrl: publication.postPath(blog, post),
             canDelete: await access.canWrite(store, req.viewer, blog, 'delete', post),
-            form: editor.postForm({ blog, post, head, terms, series: await blogs.seriesById(post.series_id), csrf: csrf(req), message: flashOf(req), action: `/write/posts/${post.id}` }),
+            form: editor.postForm({ blog, post, head, terms, series: await blogs.seriesById(post.series_id), csrf: csrf(req), message: flashOf(req), action: `/write/posts/${post.id}`, split: true }),
         });
         page(req, res, `Edit: ${head.fields.title}`, body);
     }));

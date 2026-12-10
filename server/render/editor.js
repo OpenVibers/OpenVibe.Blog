@@ -103,86 +103,142 @@ function aiDraftForm({ blog, csrf }) {
 </form></details>`;
 }
 
-/** New post and edit form (the same fields). */
-function postForm({ blog, post, head, terms, series, csrf, message, action, defaultVisibility = 'public' }) {
+/**
+ * New post and edit form (the same fields). One column for a new post; for an existing post (split: true) the writing
+ * stays in the form and the settings go to the editor's side rail as { main, side }, still saved by the same form
+ * (HTML form="post-form" ties them to it), so the page works without JavaScript.
+ * (12-10, the owner: "this interface is garbage and needs a complete overhaul redesign".)
+ */
+function postForm({ blog, post, head, terms, series, csrf, message, action, defaultVisibility = 'public', split = false }) {
     const f = head ? head.fields : {};
     const vis = post ? post.visibility : defaultVisibility;
-    return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
+    const owned = split ? ' form="post-form"' : '';
+    const own = raw(owned);
+    const main = h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/editor.css')}">
 ${flash(message)}
-<form method="post" action="${action}" class="post-form">${csrfField(csrf)}
+<form method="post" action="${action}" class="post-form" id="post-form">${csrfField(csrf)}
 ${head ? h`<input type="hidden" name="expectedRevision" value="${head.number}">` : ''}
-<label for="title">Title</label><input id="title" name="title" maxlength="200" required value="${f.title || ''}">
-<label for="summary">Summary <span class="meta">(optional, shown in lists and feeds)</span></label><input id="summary" name="summary" maxlength="500" value="${f.summary || ''}">
-<label for="body">Text <span class="meta">(Markdown and blocks; a line <code>[[media:med_…]]</code> places an attached Media object)</span></label>
+<label for="title">Title</label><input id="title" name="title" maxlength="200" required value="${f.title || ''}" class="ed-title-input">
+<label for="summary">Summary <span class="meta">shown in lists, feeds and link previews</span></label><input id="summary" name="summary" maxlength="500" value="${f.summary || ''}">
+<label for="body">Text</label>
 <div class="ov-editor" data-ov-editor data-post="${post ? post.id : ''}" data-csrf="${csrf}" data-preview="/write/preview" data-image="/write/make-image" data-find="/write/find-images">
 <div class="ov-editor-bar">
 <button type="button" class="ov-editor-btn" data-ov-insert aria-expanded="false">Insert a block <kbd>/</kbd></button>
 <button type="button" class="ov-editor-btn" data-ov-outline aria-pressed="false">Outline</button>
-<span class="ov-editor-hint">Type “/” at the start of a line for the block menu; drag the outline to reorder.</span>
+<span class="ov-editor-hint">Markdown. Type “/” at the start of a line for blocks; drag the outline to reorder.</span>
 </div>
 <div class="ov-editor-panel" data-ov-panel hidden></div>
 <div class="ov-editor-outline" data-ov-outline-panel hidden></div>
 <textarea id="body" name="body" rows="22">${head ? head.content : ''}</textarea>
 </div>
 <script src="/js/blog-editor.js" defer></script>
-${post ? h`<label for="slug">URL slug</label><input id="slug" name="slug" value="${post.slug}" pattern="[a-z0-9][a-z0-9-]{0,79}"><p class="meta">Changing it keeps the old address working (301).</p>` : ''}
-<label for="tags">Tags <span class="meta">(comma-separated)</span></label><input id="tags" name="tags" value="${(terms.tags || []).join(', ')}">
-<label for="categories">Categories <span class="meta">(comma-separated; "Parent > Child" nests)</span></label><input id="categories" name="categories" value="${(terms.categories || []).join(', ')}">
-<label for="series">Series <span class="meta">(title; empty for none)</span></label><input id="series" name="series" value="${series ? series.title : ''}">
-<label for="seriesPosition">Part number in the series</label><input id="seriesPosition" name="seriesPosition" type="number" min="1" value="${post && post.series_position ? post.series_position : ''}">
-<label for="visibility">Who can read it</label>
-${select('visibility', [['public', 'Everyone'], ['unlisted', 'Anyone with the link (never listed, fed or indexed)'], ['members', 'Members only (the blog owner’s OpenVibe.VIP members)'], ['private', 'Only me']], vis)}
-<p class="meta">The Share button above opens the same four choices for this one post, and can name specific people (“look at this before I post it”).</p>
-<label for="entitlementKey">Gate label for members-only posts <span class="meta">(informational; OpenVibe.VIP decides who reads)</span></label><input id="entitlementKey" name="entitlementKey" value="${post && post.entitlement_key ? post.entitlement_key : `vip:${blog.handle}`}">
-<p class="meta">Members-only posts are readable by this blog’s members and staff, and by active OpenVibe.VIP members of the blog’s owner. If the owner defines a perk bound to <code>blog gated_post</code>, members need a plan that includes it; a rule the owner sets for the post on openvibe.vip takes precedence. Everyone else sees the title, the summary above as a teaser, and a link to join — never the text. ${blog.kind === 'official' ? 'The official blog has no VIP owner, so here nobody else is admitted.' : ''}</p>
-<label><input type="checkbox" name="allowComments" value="1"${raw(!post || post.allow_comments ? ' checked' : '')}> Comments (public posts only, hosted by OpenVibe.Community)</label>
-<label><input type="checkbox" name="noindex" value="1"${raw(post && post.noindex ? ' checked' : '')}> Ask search engines not to index it</label>
-<input type="hidden" name="allowComments" value="0">
-<label for="message">Revision note <span class="meta">(optional)</span></label><input id="message" name="message" maxlength="200">
-<button type="submit">${post ? 'Save revision' : 'Save draft'}</button>
-</form>`);
+${split ? '' : raw(settingsFields())}
+<div class="ed-save">
+<label for="message" class="ed-save-note"><span class="sr-only">What changed</span><input id="message" name="message" maxlength="200" placeholder="What changed? (optional)"></label>
+<button type="submit" class="ed-primary">${raw(glyphs.svg('save', { size: 16 }))}<span>${post ? 'Save changes' : 'Save draft'}</span></button>
+</div>
+</form>`;
+
+    function settingsFields() {
+        return String(h`<section class="ed-card" aria-labelledby="ed-read-h"><h2 id="ed-read-h">Who can read it</h2>
+<label for="visibility" class="sr-only">Who can read it</label>
+<select id="visibility" name="visibility"${own}>${[['public', 'Everyone'], ['unlisted', 'Anyone with the link'], ['members', 'Members only'], ['private', 'Only me']].map(([v, label]) => (v === vis ? h`<option value="${v}" selected>${label}</option>` : h`<option value="${v}">${label}</option>`))}</select>
+<p class="ed-help">Anyone with the link: never listed, in feeds or in search. Members: the blog owner's OpenVibe.VIP members.</p>
+<label class="ed-switch"><input type="checkbox" role="switch" name="allowComments" value="1"${own}${raw(!post || post.allow_comments ? ' checked' : '')}><span>Comments</span></label>
+<input type="hidden" name="allowComments" value="0"${own}>
+<label class="ed-switch"><input type="checkbox" role="switch" name="noindex" value="1"${own}${raw(post && post.noindex ? ' checked' : '')}><span>Hide from search engines</span></label>
+<details class="ed-more"><summary>Members-only label</summary>
+<label for="entitlementKey" class="sr-only">Members-only label</label><input id="entitlementKey" name="entitlementKey"${own} value="${post && post.entitlement_key ? post.entitlement_key : `vip:${blog.handle}`}">
+<p class="ed-help">Used only when the post is for members: OpenVibe.VIP decides who reads it; everyone else sees the title, the summary and a way to join.</p>
+</details>
+</section>
+<section class="ed-card" aria-labelledby="ed-details-h"><h2 id="ed-details-h">Details</h2>
+${post ? h`<label for="slug">Address</label><div class="ed-slug"><span class="ed-slug-base">/@${blog.handle}/</span><input id="slug" name="slug"${own} value="${post.slug}" pattern="[a-z0-9][a-z0-9-]{0,79}"></div><p class="ed-help">The old address keeps working when you change it.</p>` : ''}
+<label for="tags">Tags</label><input id="tags" name="tags"${own} value="${(terms.tags || []).join(', ')}" placeholder="streaming, release notes">
+<label for="categories">Categories</label><input id="categories" name="categories"${own} value="${(terms.categories || []).join(', ')}" placeholder="Devblog, Live > Playback">
+<div class="ed-pair">
+<div><label for="series">Series</label><input id="series" name="series"${own} value="${series ? series.title : ''}" placeholder="None"></div>
+<div><label for="seriesPosition">Part</label><input id="seriesPosition" name="seriesPosition"${own} type="number" min="1" inputmode="numeric" value="${post && post.series_position ? post.series_position : ''}"></div>
+</div>
+</section>`);
+    }
+    if (!split) return String(main);
+    return { main: String(main), side: settingsFields() };
 }
 
+/** What search engines may do with the post, in plain words. */
 function gateSummary(decision) {
     if (!decision) return '';
-    if (decision.indexable) return h`<p class="meta">Search engines: indexable (${decision.robots}).</p>`;
-    return h`<p class="meta">Search engines: <strong>${decision.robots}</strong> — ${decision.reasons.map((r) => `${r.code}${r.detail ? ` (${r.detail})` : ''}`).join('; ')}.</p>`;
+    if (decision.indexable) return 'Search engines can list it';
+    const words = { noindex_requested: 'you chose to hide it', not_public: 'not public', members_only: 'members only', unlisted: 'link only',
+        ai_generated_unreviewed: 'written with AI and not reviewed by a person yet' };
+    const why = decision.reasons.map((r) => words[r.code] || r.detail || String(r.code || '').replace(/_/g, ' ')).filter(Boolean);
+    return `Hidden from search engines${why.length ? ` (${why.join('; ')})` : ''}`;
 }
 
+const VIS_LABEL = { public: 'Everyone can read it', unlisted: 'Anyone with the link', members: 'Members only', private: 'Only you' };
+
+/** The post's editor: a header with where it stands, the writing on the left, publishing and settings in the rail. */
 function editPage(o) {
     const { blog, post, head, published, decision, jobs, attachments, csrf, disclosure, needsReview, publicUrl, canDelete, patchNotes } = o;
-    return String(h`<p><a href="/write/@${blog.handle}">${raw(glyphs.svg('arrow-left', { size: 14 }))} ${blog.title}</a></p>
-<h1>${head.fields.title}</h1>
-<p class="meta">${STATE_LABEL[post.state] || post.state} · ${post.visibility} · revision ${head.number}${published ? h` · readers see revision ${published.number}` : ''} · <a href="/write/posts/${post.id}/revisions">History</a> · <a href="/write/posts/${post.id}/preview">Preview</a>${post.state === 'published' ? h` · <a href="${publicUrl}">View</a>` : ''}</p>
-<p class="post-share">${raw(kit.share({ title: head.fields.title, url: publicUrl, text: head.fields.summary || '', kind: 'post', id: post.id }))}</p>
+    const parts = typeof o.form === 'string' ? { main: o.form, side: '' } : o.form;
+    const live = post.state === 'published';
+    const behind = live && published && published.number !== head.number;
+    const icon = (name) => raw(glyphs.svg(name, { size: 15 }));
+    const publishCard = h`<section class="ed-card ed-publish" aria-labelledby="ed-pub-h"><h2 id="ed-pub-h">${live ? 'Live' : STATE_LABEL[post.state] || post.state}</h2>
+${live && !behind ? h`<p class="ed-state">Readers see your latest version.</p>` : ''}
+${behind ? h`<p class="ed-state">Readers see revision ${published.number}; your latest is revision ${head.number}.</p>` : ''}
+${!live && post.state !== 'scheduled' ? h`<p class="ed-state">Not public yet.</p>` : ''}
+${!live || behind ? h`<form method="post" action="/write/posts/${post.id}/publish">${csrfField(csrf)}<input type="hidden" name="revision" value="${head.number}"><button type="submit" class="ed-primary ed-wide">${icon('send')}<span>${behind ? 'Publish the latest version' : 'Publish now'}</span></button></form>` : ''}
+${jobs.length ? h`<p class="ed-help">Scheduled: ${jobs.map((j) => h`${j.action} of revision ${j.revision || '-'} at ${j.runAt} UTC `)}</p>
+<form method="post" action="/write/posts/${post.id}/unschedule">${csrfField(csrf)}<button type="submit" class="ed-quiet">Cancel the schedule</button></form>` : ''}
+<details class="ed-more"><summary>${icon('calendar')} Schedule${live && !behind ? ' a republish' : ''}</summary>
+<form method="post" action="/write/posts/${post.id}/schedule" class="ed-schedule">${csrfField(csrf)}<input type="hidden" name="revision" value="${head.number}">
+<label for="at">Publish at (UTC)</label><input id="at" name="at" type="datetime-local" required><button type="submit" class="ed-quiet">Schedule</button></form>
+</details>
+${live || post.state === 'scheduled' ? h`<form method="post" action="/write/posts/${post.id}/unpublish">${csrfField(csrf)}<button type="submit" class="ed-quiet ed-wide">Unpublish</button></form>` : ''}
+</section>`;
+    const mediaCard = h`<section class="ed-card" aria-labelledby="ed-media-h"><h2 id="ed-media-h">Pictures and files</h2>
+${attachments.length ? h`<ul class="ed-media">${attachments.map((a) => h`<li><span class="ed-media-name"><code>${a.mediaId}</code> <span class="ed-help">${a.role}${a.broken ? h` · unavailable (${a.brokenReason})` : ''}${a.alt ? h` · “${a.alt}”` : ''}</span></span>
+<form method="post" action="/write/posts/${post.id}/media/${a.id}/remove">${csrfField(csrf)}<button type="submit" class="ed-quiet ed-small">Remove</button></form></li>`)}</ul>` : h`<p class="ed-help">Nothing attached. Put a picture in the text with “/” and Image, or attach one from OpenVibe Media.</p>`}
+<details class="ed-more"><summary>${icon('image')} Attach from OpenVibe Media</summary>
+<form method="post" action="/write/posts/${post.id}/media">${csrfField(csrf)}
+<label for="mediaId">Media id</label><input id="mediaId" name="mediaId" placeholder="med_…" required pattern="med_[0-9A-HJKMNP-TV-Z]{26}">
+<label for="role">Shown as</label>${select('role', [['inline', 'In the text'], ['cover', 'The cover'], ['gallery', 'A gallery']], 'inline')}
+<label for="alt">Describe it (alt text)</label><input id="alt" name="alt" maxlength="1000">
+<label for="caption">Caption</label><input id="caption" name="caption" maxlength="2000">
+<button type="submit" class="ed-quiet">Attach</button></form>
+</details>
+</section>`;
+    const dangerCard = canDelete ? h`<details class="ed-card ed-danger"><summary>${icon('trash')} Delete this post</summary>
+<form method="post" action="/write/posts/${post.id}/delete">${csrfField(csrf)}<p class="ed-help">Deleting removes the post and its history for good.</p>
+<label class="ed-check"><input type="checkbox" name="confirm" value="1" required><span>I want to delete this post</span></label><button type="submit" class="danger">Delete</button></form>
+</details>` : '';
+    return String(h`<div class="ed-page">
+<header class="ed-head">
+<a class="ed-back" href="/write/@${blog.handle}">${raw(glyphs.svg('arrow-left', { size: 14 }))} ${blog.title}</a>
+<div class="ed-titlebar"><h1 class="ed-heading">${head.fields.title}</h1>
+<nav class="ed-tools" aria-label="This post"><a class="ed-tool" href="${publicUrl}">${icon('eye')}<span>View</span></a><a class="ed-tool" href="/write/posts/${post.id}/preview">${icon('search')}<span>Preview</span></a><a class="ed-tool" href="/write/posts/${post.id}/revisions">${icon('history')}<span>History</span></a>${raw(kit.share({ title: head.fields.title, url: publicUrl, text: head.fields.summary || '', kind: 'post', id: post.id }))}</nav></div>
+<p class="ed-status"><span class="ed-pill is-${post.state}">${STATE_LABEL[post.state] || post.state}</span><span>${VIS_LABEL[post.visibility] || post.visibility}</span><span>Revision ${head.number}${published ? h`, readers see ${published.number}` : ''}</span>${decision ? h`<span>${gateSummary(decision)}</span>` : ''}</p>
+</header>
 ${disclosure ? h`<p class="disclosure" role="note"><strong>${disclosure.short}.</strong> ${disclosure.long}</p>` : ''}
-${raw(gateSummary(decision))}
-${patchNotes ? raw(patchNotesPanel({ post, draft: patchNotes, csrf })) : ''}
-${needsReview ? h`<section class="card"><h2>Review needed</h2><p>Revision ${head.number} is AI-generated. A person must review it before it can be published or indexed.</p>
+${needsReview ? h`<section class="ed-card ed-review"><h2>Review needed</h2><p>Revision ${head.number} was written with AI. A person reviews it before it is published or indexed.</p>
 <form method="post" action="/write/posts/${post.id}/review">${csrfField(csrf)}<input type="hidden" name="revision" value="${head.number}">
 <label for="note">Note</label><input id="note" name="note" maxlength="500">
-<button name="decision" value="approved" type="submit">Approve revision ${head.number}</button> <button name="decision" value="rejected" type="submit">Reject</button></form></section>` : ''}
-<section class="card actions"><h2>Publish</h2>
-<form method="post" action="/write/posts/${post.id}/publish">${csrfField(csrf)}<input type="hidden" name="revision" value="${head.number}"><button type="submit">Publish revision ${head.number} now</button></form>
-<form method="post" action="/write/posts/${post.id}/schedule">${csrfField(csrf)}<input type="hidden" name="revision" value="${head.number}">
-<label for="at">Publish revision ${head.number} at (UTC)</label><input id="at" name="at" type="datetime-local" required><button type="submit">Schedule</button></form>
-${jobs.length ? h`<p class="meta">Scheduled: ${jobs.map((j) => h`${j.action} of revision ${j.revision || '-'} at ${j.runAt} (${j.status}) `)}</p>
-<form method="post" action="/write/posts/${post.id}/unschedule">${csrfField(csrf)}<button type="submit">Cancel schedule</button></form>` : ''}
-${post.state === 'published' || post.state === 'scheduled' ? h`<form method="post" action="/write/posts/${post.id}/unpublish">${csrfField(csrf)}<button type="submit">Unpublish</button></form>` : ''}
-${canDelete ? h`<form method="post" action="/write/posts/${post.id}/delete">${csrfField(csrf)}<label><input type="checkbox" name="confirm" value="1" required> I want to delete this post</label><button type="submit" class="danger">Delete</button></form>` : ''}
-</section>
-<section class="card"><h2>Media</h2>
-${attachments.length ? h`<ul>${attachments.map((a) => h`<li><code>${a.mediaId}</code> · ${a.role}${a.broken ? h` · <strong>unavailable (${a.brokenReason})</strong>` : h` · ${a.state}`}${a.alt ? h` · alt: ${a.alt}` : ''}
-<form method="post" action="/write/posts/${post.id}/media/${a.id}/remove" class="inline">${csrfField(csrf)}<button type="submit">Remove</button></form></li>`)}</ul>` : h`<p class="empty">No media attached.</p>`}
-<form method="post" action="/write/posts/${post.id}/media">${csrfField(csrf)}
-<label for="mediaId">OpenVibe.Media object id</label><input id="mediaId" name="mediaId" placeholder="med_…" required pattern="med_[0-9A-HJKMNP-TV-Z]{26}">
-<label for="role">Role</label>${select('role', [['inline', 'Inline'], ['cover', 'Cover'], ['gallery', 'Gallery']], 'inline')}
-<label for="alt">Alt text</label><input id="alt" name="alt" maxlength="1000">
-<label for="caption">Caption</label><input id="caption" name="caption" maxlength="2000">
-<button type="submit">Attach</button></form></section>
-<h2>Edit</h2>
-${raw(o.form)}`);
+<div class="ed-row"><button name="decision" value="approved" type="submit" class="ed-primary">Approve revision ${head.number}</button><button name="decision" value="rejected" type="submit" class="ed-quiet">Reject</button></div></form></section>` : ''}
+${patchNotes ? raw(patchNotesPanel({ post, draft: patchNotes, csrf })) : ''}
+<div class="ed-grid">
+<div class="ed-main">${raw(parts.main)}</div>
+<aside class="ed-rail" aria-label="Publishing and settings">
+${publishCard}
+${raw(parts.side)}
+${mediaCard}
+${dangerCard}
+</aside>
+</div>
+</div>`);
 }
 
 function revisionsPage({ post, head, revisions, diff, from, to, csrf }) {
