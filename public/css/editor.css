@@ -82,8 +82,11 @@ html[data-ov-motion="off"] .ed-switch input, html[data-ov-motion="off"] .ed-swit
 @media (max-width: 600px) {
   .ed-tools { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .ed-tool, .ed-tools .ovk-btn { justify-content: center; padding: 0 6px; gap: 5px; font-size: .82rem; min-width: 0; }
-  .ed-save { flex-wrap: wrap; }
-  .ed-save .ed-primary { width: 100%; }
+  /* One row on a phone (UI note #459, 12-10: the note above a full-width button made a second bar over the app bar):
+     the note takes what is left, the button keeps its words. */
+  .ed-save { flex-wrap: nowrap; gap: 8px; padding: 8px 0; }
+  .ed-save-note { flex: 1 1 auto; min-width: 0; }
+  .ed-save .ed-primary { flex: none; width: auto; padding-inline: 14px; }
 }
 
 /* The save bar stays where it is while a field has the focus (UI note #460, 12-10: at 390 px a tap on Save changes did
