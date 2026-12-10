@@ -24,7 +24,9 @@ const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
 
 /** The prose of a body, with the folds Blog renders itself. */
-function renderProse(text, opts) {
+function renderProse(text, given) {
+    // Long-form prose: a newline is a space (openvibe-publishing 1.8.0 softBreaks; 12-10).
+    const opts = { softBreaks: true, ...given };
     const source = String(text || '');
     let out = '';
     let last = 0;

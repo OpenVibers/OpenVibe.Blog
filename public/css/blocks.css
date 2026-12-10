@@ -2,6 +2,13 @@
 .post-body img { max-width: 100%; height: auto; border-radius: 8px; }
 .post-body pre { overflow-x: auto; background: var(--bg-tertiary, #172238); padding: 12px; border-radius: 8px; }
 .post-body blockquote { border-left: 3px solid var(--accent, #3b82f6); margin: 0; padding-left: 14px; color: var(--text-secondary); }
+/* Tables (openvibe-publishing 1.8.0, 12-10): scroll sideways inside the post, never the page */
+.post-body .md-table { overflow-x: auto; margin: 1em 0; }
+.post-body .md-table table { border-collapse: collapse; min-width: 100%; font-size: 0.95em; }
+.post-body .md-table th, .post-body .md-table td { padding: 8px 12px; border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.28)); text-align: left; vertical-align: top; }
+.post-body .md-table th { color: var(--text-primary); font-weight: 650; }
+.post-body .md-table .md-center { text-align: center; }
+.post-body .md-table .md-right { text-align: right; }
 /* ── The reading layout (the blog outcomes, research-2026-10-30/market/outcomes/blog.md): a 65-character measure at
    18 px, mobile leading at 1.5, a stated read time, the post's own sections as a contents list (a fold under the title
    on phones, a rail to the left of the text from 1100 px), and the series as one line above and its neighbours below. */
