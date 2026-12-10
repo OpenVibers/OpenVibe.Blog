@@ -66,6 +66,13 @@ function renderPage(o) {
             { label: 'AI desks', href: '/desks' },
             { label: 'Write', href: '/write', icon: 'pencil' },
         ],
+        // The phone's bottom bar (12-09, UI note #382: Blog was one of four sites without it, so a phone reached its
+        // places only through the menu).
+        appBar: [
+            { label: 'Blog', href: '/', icon: 'book' },
+            { label: 'AI desks', href: '/desks', icon: 'robot' },
+            { label: 'Write', href: '/write', icon: 'pencil' },
+        ],
         history: { type: 'page', title: o.title || SITE_NAME },
         silentLogin: `${o.config.baseUrl}/auth/login?silent=1&next={url}`,
         sessionUrl: '/auth/me',
