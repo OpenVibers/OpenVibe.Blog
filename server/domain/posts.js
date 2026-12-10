@@ -29,6 +29,32 @@ const { actorRef, canPublish } = require('./publication');
 const reviewKind = require('./review-kind');
 const { checkCapability, CAPABILITIES } = require('../auth/capabilities');
 
+/**
+ * The Media objects a post's blocks name (a figure's src, a picture's id, a gallery's items, before/after), in order,
+ * at most 50. 12-10, UI note #458: "Find a picture" put a Commons picture in the text but never attached it, so the
+ * saved preview said "This media is no longer available". Saving now attaches what the text names.
+ */
+function mediaIdsIn(content) {
+    let tree;
+    try { tree = typeof content === 'string' ? blocks.parse(content) : content; } catch { return []; }
+    const out = [];
+    const visit = (n) => {
+        if (!n || typeof n !== 'object') return;
+        if (Array.isArray(n)) { n.forEach(visit); return; }
+        if (n.attrs && typeof n.attrs === 'object') {
+            for (const v of Object.values(n.attrs)) {
+                for (const part of String(v == null ? '' : v).split(',')) {
+                    const id = part.trim();
+                    if (id.startsWith('med_') && isMediaId(id) && !out.includes(id)) out.push(id);
+                }
+            }
+        }
+        if (Array.isArray(n.children)) n.children.forEach(visit);
+    };
+    visit(tree);
+    return out.slice(0, 50);
+}
+
 const VISIBILITIES = ['public', 'unlisted', 'members', 'private'];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const KEY_RE = /^[a-z][a-z0-9_.:-]{0,127}$/;
@@ -235,6 +261,16 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         return { series_id: series.id, series_position: pos };
     }
 
+    /** Attach, once, every Media object the post's blocks name that is not attached yet (mediaIdsIn). */
+    async function attachNamedMedia(postId, content) {
+        const named = mediaIdsIn(content);
+        if (!named.length) return;
+        const have = new Set((await store.attachments.list(postId)).map((a) => a.mediaId));
+        for (const mediaId of named) {
+            if (!have.has(mediaId)) await store.attachments.attach({ entityId: postId, mediaId, role: 'inline', alt: null, caption: null, position: 0 });
+        }
+    }
+
     async function attachCitations(post, revision, list) {
         if (!Array.isArray(list) || !list.length) return;
         await store.citations.attachMany(post.id, revision, list.slice(0, 100).map((c) => ({
@@ -356,6 +392,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     meta: { authorship: rec }, author: authorLabel(viewer), message: input.message || 'First draft',
                 });
                 await attachCitations({ id }, revision.number, input.citations);
+                await attachNamedMedia(id, content);
                 // A new post is a draft: Only me until its author shares it (the Share sheet) or publishes it.
                 if (sharing) await sharing.register(viewer, id, 'private');
                 const post = await q.byId.get(id);
@@ -410,6 +447,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     });
                     revision = out.revision;
                     created = out.created;
+                    if (created && (input.body !== undefined || input.markdown !== undefined || input.blocks !== undefined)) await attachNamedMedia(post.id, bodyOf(input));
                     if (created) {
                         // An edit that does not send citations keeps the ones it had (the /write editor does not
                         // resend them); sending a list, even an empty one, replaces them.
