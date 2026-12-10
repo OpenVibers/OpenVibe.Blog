@@ -116,6 +116,7 @@ function postForm({ blog, post, head, terms, series, csrf, message, action, defa
     const own = raw(owned);
     const main = h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/editor.css')}">
 ${flash(message)}
 <form method="post" action="${action}" class="post-form" id="post-form">${csrfField(csrf)}
 ${head ? h`<input type="hidden" name="expectedRevision" value="${head.number}">` : ''}
@@ -171,7 +172,8 @@ ${post ? h`<label for="slug">Address</label><div class="ed-slug"><span class="ed
 function gateSummary(decision) {
     if (!decision) return '';
     if (decision.indexable) return 'Search engines can list it';
-    const words = { noindex_requested: 'you chose to hide it', not_public: 'not public', members_only: 'members only', unlisted: 'link only' };
+    const words = { noindex_requested: 'you chose to hide it', not_public: 'not public', members_only: 'members only', unlisted: 'link only',
+        ai_generated_unreviewed: 'written with AI and not reviewed by a person yet' };
     const why = decision.reasons.map((r) => words[r.code] || r.detail || String(r.code || '').replace(/_/g, ' ')).filter(Boolean);
     return `Hidden from search engines${why.length ? ` (${why.join('; ')})` : ''}`;
 }

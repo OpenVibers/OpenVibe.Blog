@@ -71,7 +71,7 @@ const WORKFLOW = { id: 'blog.draft_post', version: 1, runId: 'run_01J8Z3K4M5N6P7
         const editor = await t.get(`/write/posts/${draft.id}`, { as: fay });
         assert.match(editor.text, /AI-generated/);
         assert.match(editor.text, /Review needed/);
-        assert.match(editor.text, /ai_generated_unreviewed/);
+        assert.match(editor.text, /Hidden from search engines \([^)]*written with AI and not reviewed by a person yet/, 'the reason in plain words (12-10 editor redesign)');
     });
 
     await check('a service cannot review; the member can, then publish; the page discloses it', async () => {
