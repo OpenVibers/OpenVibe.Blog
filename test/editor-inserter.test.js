@@ -53,6 +53,29 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
         assert.match(other.json().html, /ov-media-broken/, 'someone who may not edit the post sees no attachment');
     });
 
+    await check('a picture the text names is attached when the post is saved (UI note #458, 12-10: Find a picture)', async () => {
+        // Find a picture puts :::figure{src=…} in the text and attaches nothing; saving attaches what the text names.
+        const PIC = 'med_01J8ZQ4X3M000000000000000C';
+        const GAL = 'med_01J8ZQ4X3M000000000000000D';
+        t.media.objects.set(PIC, 'ready');
+        t.media.objects.set(GAL, 'ready');
+        const made = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: { title: 'Found a picture', body: `Look.\n\n:::figure{src="${PIC}" alt="Mount Rainier" credit="Commons"}:::\n` } });
+        const pid = made.json().post.id;
+        const page = await t.get(`/write/posts/${pid}/preview`, { as: alice });
+        assert.strictEqual(page.status, 200);
+        assert.match(page.text, new RegExp(`/o/${PIC}`), 'the saved preview shows the picture');
+        assert.doesNotMatch(page.text, /no longer available/);
+        // An edit that adds a gallery attaches its pictures too; the ones already there are not attached twice.
+        const head = (await t.get(`/api/v1/posts/${pid}`, { as: alice })).json();
+        const rev = (head.revision && head.revision.number) || (head.post && head.post.head_revision) || 1;
+        const edited = await t.get(`/api/v1/posts/${pid}`, { as: alice, method: 'PATCH', json: { expected_revision: rev, body: `Look.\n\n:::figure{src="${PIC}" alt="Mount Rainier"}:::\n\n:::gallery{items="${PIC}, ${GAL}"}:::\n` } });
+        assert.ok(edited.status < 300, edited.text);
+        const again = await t.get(`/write/posts/${pid}/preview`, { as: alice });
+        assert.match(again.text, new RegExp(`/o/${GAL}`), 'the gallery picture is attached and shown');
+        assert.match(again.text, new RegExp(`/o/${PIC}`), 'the figure still shows');
+        assert.doesNotMatch(again.text, /no longer available|not attached to the post/);
+    });
+
     await check('a preview without the form token is refused', async () => {
         const r = await t.get('/write/preview', { as: alice, form: { markdown: '## No token' } });
         assert.strictEqual(r.status, 403, r.text);
