@@ -58,11 +58,8 @@ function createCovers({ config = {}, posts, media, fetchImpl = globalThis.fetch,
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(`the art was not drawn (${res.status} ${(d && (d.code || (d.error && d.error.code))) || ''})`.trim());
         const first = d && Array.isArray(d.data) ? d.data[0] : null;
+        // The picture comes back in the answer (b64_json): a URL the provider names is never fetched from here.
         if (first && first.b64_json) return Buffer.from(first.b64_json, 'base64');
-        if (first && first.url && /^https:\/\//.test(first.url)) {
-            const img = await fetchImpl(first.url, { signal: AbortSignal.timeout(30000) });
-            if (img.ok) return Buffer.from(await img.arrayBuffer());
-        }
         throw new Error('the art came back empty');
     }
 
