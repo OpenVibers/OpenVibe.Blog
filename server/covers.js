@@ -36,6 +36,33 @@ function promptFor({ title, dek, site }) {
     ].filter(Boolean).join(' ');
 }
 
+/**
+ * OpenVibe's own background when no image model can draw (12-11: every image provider on OpenVibe.AI is switched off, so
+ * the art answered route.unavailable): a dark field with teal and violet light and a network of glowing nodes, laid out
+ * from the post's id, so each post has its own and the same post always gets the same one.
+ */
+function drawnArt(seed) {
+    let h = 2166136261;
+    for (const ch of String(seed || 'openvibe')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+    const rnd = () => { h ^= h << 13; h >>>= 0; h ^= h >> 17; h ^= h << 5; h >>>= 0; return h / 4294967296; };
+    const glow = (cx, cy, r, color, o) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}" opacity="${o}" filter="url(#blur)"/>`;
+    const glows = [glow(Math.round(200 + rnd() * 500), Math.round(150 + rnd() * 300), 380, '#2dd4bf', 0.55), glow(Math.round(900 + rnd() * 500), Math.round(400 + rnd() * 350), 420, '#8b5cf6', 0.55),
+        glow(Math.round(500 + rnd() * 600), Math.round(700 + rnd() * 150), 300, '#38bdf8', 0.35)];
+    const nodes = Array.from({ length: 22 }, () => [Math.round(80 + rnd() * 1440), Math.round(60 + rnd() * 780)]);
+    const lines = [];
+    nodes.forEach(([x, y], i) => {
+        const near = nodes.map(([a, b], j) => [j, (a - x) ** 2 + (b - y) ** 2]).filter(([j]) => j !== i).sort((a, b) => a[1] - b[1]).slice(0, 2);
+        for (const [j] of near) if (j > i) lines.push(`<line x1="${x}" y1="${y}" x2="${nodes[j][0]}" y2="${nodes[j][1]}" stroke="#99f6e4" stroke-opacity="0.22" stroke-width="2"/>`);
+    });
+    const dots = nodes.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${(3 + rnd() * 4).toFixed(1)}" fill="#ccfbf1" opacity="0.85"/>`);
+    const grid = Array.from({ length: 17 }, (_, i) => `<line x1="${i * 100}" y1="0" x2="${i * 100}" y2="900" stroke="#ffffff" stroke-opacity="0.035"/>`).join('')
+        + Array.from({ length: 10 }, (_, i) => `<line x1="0" y1="${i * 100}" x2="1600" y2="${i * 100}" stroke="#ffffff" stroke-opacity="0.035"/>`).join('');
+    return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#070b16"/><stop offset="1" stop-color="#131b36"/></linearGradient>
+<filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="90"/></filter></defs>
+<rect width="1600" height="900" fill="url(#bg)"/>${glows.join('')}${grid}${lines.join('')}${dots.join('')}</svg>`);
+}
+
 function createCovers({ config = {}, posts, media, fetchImpl = globalThis.fetch, log = console, sharp = null, upload = null, aiToken = null } = {}) {
     const aiUrl = String(config.aiUrl || '').replace(/\/+$/, '');
     const on = config.covers !== false && !!aiUrl && !!(aiToken || (config.oauth && config.oauth.clientSecret)) && !!upload;
@@ -89,15 +116,23 @@ function createCovers({ config = {}, posts, media, fetchImpl = globalThis.fetch,
         if (shot && media && typeof media.download === 'function') {
             try { shotBuf = await media.download(shot.mediaId, { app: shot.app || null }); } catch { shotBuf = null; }
         }
-        const raw = await art(promptFor({ title, dek, site }));
+        // The art: an image model's when OpenVibe.AI can draw; OpenVibe's own background when no model is switched on
+        // (route.unavailable) or the drawing is refused, as long as sharp is here to paint it.
+        let raw, drawn = false;
+        try { raw = await art(promptFor({ title, dek, site })); } catch (err) {
+            if (!sharp) throw err;
+            if (log && log.warn) log.warn(`[covers] ${post.id}: ${err.message}; drawing OpenVibe's own background`);
+            raw = await sharp(drawnArt(post.id)).png().toBuffer();
+            drawn = true;
+        }
         const { buf, composed } = await compose(raw, shotBuf);
         const obj = await upload(buf, { mimeType: sharp ? 'image/webp' : 'image/png', filename: `cover-${post.id}.${sharp ? 'webp' : 'png'}`,
             visibility: 'public', metadata: { kind: 'cover', post: post.id } });
         const mediaId = obj && obj.id;
         if (!mediaId) throw new Error('Media kept no picture');
         await posts.attach(viewer, post, { mediaId, role: 'cover', alt: `Cover art for “${String(title || '').slice(0, 120)}”`, position: 0 });
-        if (log && log.log) log.log(`[covers] ${post.id}: ${mediaId}${composed ? ' (with its screenshot)' : ''}`);
-        return { mediaId, composed };
+        if (log && log.log) log.log(`[covers] ${post.id}: ${mediaId}${composed ? ' (with its screenshot)' : ''}${drawn ? ' (drawn here)' : ''}`);
+        return { mediaId, composed, art: drawn ? 'drawn' : 'ai' };
     }
 
     return { make, enabled: on, promptFor };
@@ -114,4 +149,4 @@ function mediaUploader(config, fetchImpl = globalThis.fetch) {
     return (buf, opts) => objects.upload(buf, { kind: 'file', ...opts });
 }
 
-module.exports = { createCovers, mediaUploader, promptFor, COVER_MAX_USD };
+module.exports = { createCovers, mediaUploader, promptFor, drawnArt, COVER_MAX_USD };

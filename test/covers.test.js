@@ -41,7 +41,7 @@ try { sharp = require('sharp'); } catch { sharp = null; }
     assert.deepStrictEqual(attached, [{ post: 'pst_9', mediaId: 'med_cover', role: 'cover', alt: 'Cover art for “Stage holds more”', position: 0 }]);
     assert.strictEqual(uploads[0].opts.visibility, 'public');
     if (sharp) {
-        assert.deepStrictEqual(r, { mediaId: 'med_cover', composed: true }, 'the screenshot is framed on the art');
+        assert.deepStrictEqual(r, { mediaId: 'med_cover', composed: true, art: 'ai' }, 'the screenshot is framed on the art');
         const meta = await sharp(uploads[0].buf).metadata();
         assert.deepStrictEqual([meta.format, meta.width, meta.height], ['webp', 1600, 900], 'a 16:9 picture');
         // The middle is the light screenshot, the corner the dark art.
@@ -49,8 +49,21 @@ try { sharp = require('sharp'); } catch { sharp = null; }
         const px = (x, y) => data[(y * info.width + x) * info.channels];
         assert.ok(px(800, 470) > 200 && px(20, 20) < 60, `framed: centre ${px(800, 470)}, corner ${px(20, 20)}`);
     }
-    // The art not drawn: an error the writer catches; nothing attached.
-    const failing = createCovers({ config: { aiUrl: 'http://ai.test' }, fetchImpl: async () => new Response('{"code":"ai.allowance_spent"}', { status: 402 }),
+    // No image model switched on (route.unavailable): OpenVibe's own background, the screenshot framed on it.
+    if (sharp) {
+        const up2 = [];
+        const own = createCovers({ config: { aiUrl: 'http://ai.test' }, sharp, log: null,
+            fetchImpl: async () => new Response('{"code":"route.unavailable"}', { status: 503 }), aiToken: { authHeaders: async () => ({}) },
+            media: { download: async () => shot }, upload: async (buf, opts) => { up2.push(buf); return { id: 'med_drawn' }; }, posts: { attach: async () => ({}) } });
+        const r2 = await own.make({}, { id: 'pst_3' }, { title: 'Drawn', shot: { mediaId: 'med_shot' } });
+        assert.deepStrictEqual(r2, { mediaId: 'med_drawn', composed: true, art: 'drawn' });
+        const m2 = await sharp(up2[0]).metadata();
+        assert.deepStrictEqual([m2.width, m2.height], [1600, 900]);
+        const { drawnArt } = require('../server/covers');
+        assert.ok(drawnArt('pst_3').equals(drawnArt('pst_3')) && !drawnArt('pst_3').equals(drawnArt('pst_4')), 'the same post, the same background; another post, another');
+    }
+    // The art not drawn and nothing to paint with (no sharp): an error the writer catches; nothing attached.
+    const failing = createCovers({ config: { aiUrl: 'http://ai.test' }, sharp: null, fetchImpl: async () => new Response('{"code":"ai.allowance_spent"}', { status: 402 }),
         aiToken: { authHeaders: async () => ({}) }, upload: async () => ({ id: 'x' }), posts: { attach: async () => { throw new Error('must not attach'); } }, log: null });
     await assert.rejects(failing.make({}, { id: 'pst_2' }, { title: 't' }), /the art was not drawn \(402 ai\.allowance_spent\)/);
     console.log(`covers: art for the post, its screenshot framed on it, kept and attached${sharp ? '' : ' (sharp missing: not composed)'}`);
