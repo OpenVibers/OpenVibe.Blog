@@ -195,6 +195,30 @@ async function createApp(opts = {}) {
     release.mount(app, { registry: metrics.registry });
     const readiness = createBlogReadiness({ store, auth, outbox, release: release.release, valkey: ctx.valkey, jwksUrl: networkJwksUrl });
     app.get('/api/ready', readiness.handler);
+    // The one feed (12-11; the owner: "the blog ones should have the image … and formatting where it shows … the first
+    // section"): every public post with its own id, its summary, its author and its cover (else its hero art), read by
+    // Network at /api/v1/feed/public (openvibe-shared/feed-source). Network read the RSS feed before: no picture, and the
+    // address as the id, so a post came twice beside its publish event.
+    {
+        const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
+        app.get(FEED_PATH, createFeedSource({ site: 'blog', siteName: 'Blog', origin: publication.abs('/'), list: async ({ limit }) => {
+            const { posts: rows } = await posts.listPublished({ limit, offset: 0 });
+            const items = await reading.listItems(rows);
+            const ids = items.map((i) => i.post.id);
+            const covers = new Map();
+            if (ids.length) {
+                const found = await store.db.prepare(`SELECT entity_id, media_id FROM blog_post_attachments WHERE role = 'cover' AND state <> 'broken'
+                    AND entity_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, created_at DESC`).all(...ids);
+                for (const r of found) if (!covers.has(r.entity_id)) covers.set(r.entity_id, media.urlFor(r.media_id));
+            }
+            return items.map((i) => ({
+                id: i.post.id, type: 'post', kind: 'update', title: i.rev.fields.title, text: i.rev.fields.summary || '',
+                url: publication.abs(i.url), picture: covers.get(i.post.id) || (i.art && i.art.url) || null,
+                actor: i.author ? { subject: i.post.author_subject, name: i.author.name } : null,
+                at: new Date(Number(i.post.first_published_at || i.post.published_at)).toISOString(),
+            }));
+        } }));
+    }
 
     // ── Sign-in (OAuth2 client of OpenVibe.Network) ─────────
     // /auth/me is the navbar's who-is-signed-in read on every page, so it is not counted with sign-ins: 60 page views in 15 minutes made a signed-in visitor look signed out.

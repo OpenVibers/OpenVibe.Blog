@@ -142,6 +142,13 @@ route('post', '/blogs/{handle}/posts/devblog', {
     responses: { 201: json('The draft', { type: 'object', properties: { post: ref('Post'), created: { type: 'boolean' } } }), 409: problem, 422: problem, 503: problem, ...errors() },
 });
 
+route('get', '/feed/public', {
+    operationId: 'getFeedPublic', summary: 'The newest public posts, for the one feed (openvibe-shared/feed-source)', tags: ['posts'], security: ANONYMOUS,
+    parameters: [query('limit', { type: 'integer', minimum: 1, maximum: 100 }, 'At most this many (50)')],
+    description: 'Public, CORS *, cached 60 seconds, an ETag (304 when unchanged): every public, published post with its id, title, summary, address, cover (else its hero art), author and time. Network reads it every 5 minutes for the feed.',
+    responses: { 200: json('{ site, site_name, items, generated_at }', { type: 'object', properties: { site: str(), site_name: str(), items: arrayOf({ type: 'object' }), generated_at: str() } }), 503: problem },
+});
+
 route('get', '/changelog/devblog', {
     operationId: 'getChangelogDevblog', summary: 'The newest devblog post of a site (or of each site)', tags: ['changelog'], security: ANONYMOUS, parameters: [
         query('service', str({ pattern: '^[a-z][a-z0-9-]{1,39}$' }), 'That site\'s newest devblog post; without it, the newest of each site')],
