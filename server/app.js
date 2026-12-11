@@ -176,7 +176,7 @@ async function createApp(opts = {}) {
                 // The navbar's Messages count asks Chat (openvibe-shared 4.130.0). Picture search goes through
                 // Blog's own server and the shared image task, so no picture source is a browser origin.
                 connectSrc: ["'self'", 'https://openvibe.chat', 'https://openvibe.network', 'https://cloudflareinsights.com', 'https://openvibe.events'],
-                frameSrc: ["'self'", 'https://openvibe.network'],
+                frameSrc: ["'self'", 'https://openvibe.network', 'https://openvibe.chat'],
                 frameAncestors: ["'self'"],
                 objectSrc: ["'none'"],
                 baseUri: ["'self'"],
