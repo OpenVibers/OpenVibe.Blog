@@ -20,7 +20,7 @@ const { sectionsOf } = require('./credits');
 const clean = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 const asJson = (v) => (v && typeof v === 'object' ? JSON.stringify(v) : v);
 
-function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts = null, voiceCards = null, changelog = null, media = null, fetchImpl = globalThis.fetch, log = console }) {
+function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts = null, voiceCards = null, changelog = null, media = null, covers = null, fetchImpl = globalThis.fetch, log = console }) {
     const db = store.db;
     const voice = voiceCards || createVoiceCards({ store });
     const maxStories = Math.max(2, Math.min(8, (config.patchNotes && config.patchNotes.maxStories) || 6));
@@ -159,6 +159,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             groups.get(key).push(s);
         }
         const attached = [];
+        let firstShot = null;   // the cover frames the first page a story changed (12-11, covers.js)
         // 11-29: up to two pages a story (shotsMod.pickStoryShots), and at most 16 pictures a post.
         const MAX_PICTURES = 16;
         for (const story of stories || []) {
@@ -190,6 +191,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
                 // Nothing says what was wrong: the caption names what changed, where and when, never a filler "before".
                 const caption = shotsMod.captionFor({ before: best.mode === 'both' ? best.before : null, after: best.after, viewport: meta.viewport, date, whatChanged });
                 const alt = shotsMod.altFor({ mode: best.mode, whatWasWrong: best.mode === 'both' ? 'the page before this release' : null, whatChanged, viewport: meta.viewport });
+                if (!firstShot) firstShot = { mediaId: best.after.id, app: null };
                 if (best.mode === 'both' && best.before) {
                     attached.push(await posts.attach(viewer, post, { mediaId: best.before.id, role: 'inline', alt, caption, position: 0 }));
                     attached.push(await posts.attach(viewer, post, { mediaId: best.after.id, role: 'inline', alt, caption, position: 1 }));
@@ -198,7 +200,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
                 }
             }
         }
-        return { attached };
+        return { attached, shot: firstShot };
     }
 
     // ── One waiting draft per day (11-02) ──────────────────────────────────────────────────────────────────
@@ -407,9 +409,19 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             entries: asJson(list.map(entryView)), checks: asJson(p.checks), voice_card: asJson(p.card.card), override: null, now: store.now(),
         });
         const shotResult = await attachShots(viewer, post, { entries: list, stories: p.map.stories });
+        // The cover (12-11, the owner: "use the screenshots and the AI image gen … to generate … a cover"): art for the
+        // post's subject with its first screenshot framed on it. A cover that cannot be made leaves the draft as it is.
+        let coverResult = null;
+        if (covers && covers.enabled) {
+            const site = (p.map.stories[0] && p.map.stories[0].sites && p.map.stories[0].sites[0]) || null;
+            try { coverResult = await covers.make(viewer, post, { title: p.doc.title, dek: p.doc.dek, site, shot: shotResult && shotResult.shot }); } catch (err) {
+                coverResult = { skipped: err.message };
+                log.warn && log.warn(`[patch-notes] no cover for ${post.id}: ${err.message}`);
+            }
+        }
         if (changelog && changelog.markEntries) await changelog.markEntries(list, post.id);
         log.log && log.log(`[patch-notes] drafted ${post.id} from ${list.length} commits${p.usedAi ? ' (AI prose)' : ''}`);
-        return { created: true, post, revision, url: publication.postUrl(blog, post), doc: p.doc, checks: p.checks, usedAi: p.usedAi, stories: p.map.stories, shots: shotResult };
+        return { created: true, post, revision, url: publication.postUrl(blog, post), doc: p.doc, checks: p.checks, usedAi: p.usedAi, stories: p.map.stories, shots: shotResult, cover: coverResult };
     }
 
     async function load(postId) {

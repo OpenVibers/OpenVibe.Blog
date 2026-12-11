@@ -103,7 +103,12 @@ async function createApp(opts = {}) {
     const aiDrafts = opts.aiDrafts || require('./domain/ai-drafts').createAiDrafts({ config, store, posts, access, fetchImpl });
     // Patch notes v2: the story map, the template, the voice cards and the review gate. The changelog files drafts
     // through it; posts.publish refuses a draft with a blocking check or no person's approval.
-    const patchNotes = opts.patchNotes || require('./patch-notes').createPatchNotes({ config, store, blogs, posts, publication, aiDrafts, media, fetchImpl, log });
+    // A post's cover, drawn for it (12-11, covers.js): OpenVibe.AI's art, the first screenshot framed on it, kept in Media.
+    let sharp = null;
+    try { sharp = require('sharp'); } catch { sharp = null; }
+    const covers = opts.covers || require('./covers').createCovers({ config, posts, media, fetchImpl, log, sharp,
+        upload: config.covers === false ? null : require('./covers').mediaUploader(config, fetchImpl) });
+    const patchNotes = opts.patchNotes || require('./patch-notes').createPatchNotes({ config, store, blogs, posts, publication, aiDrafts, media, covers, fetchImpl, log });
     // The changelog's tags: housekeeping is internal without a model; the rest ask OpenVibe.AI's
     // blog.changelog.tag task (server/changelog/tagger.js), whose owner-chosen model answers.
     const changelogTagger = opts.changelogTagger || (opts.changelog ? null : require('./changelog/tagger').createChangelogTagger({ config, fetchImpl, log }));
@@ -114,7 +119,7 @@ async function createApp(opts = {}) {
     posts.setPublishGate(patchNotes.gate);
     // The AI desks (server/desks/): digests from Sources' items and the satire desk, beside the blogs.
     const desks = opts.desks || require('./desks/desks').createDesks({ config, store, fetchImpl, log });
-    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys };
+    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys };
 
     const app = express();
     app.disable('x-powered-by');

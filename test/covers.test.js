@@ -1,0 +1,57 @@
+'use strict';
+// A post's cover, drawn for it (12-11; the owner: "use the screenshots and the AI image gen and use openvibe.exchange to
+// generate like a cover thing image … for the blogs"): OpenVibe.AI's art for the post's subject, the first screenshot
+// framed over it, stored in Media and attached as the cover. Off when AI or Media is not configured.
+const assert = require('assert');
+const { createCovers, promptFor, COVER_MAX_USD } = require('../server/covers');
+
+let sharp = null;
+try { sharp = require('sharp'); } catch { sharp = null; }
+
+(async () => {
+    const p = promptFor({ title: 'The search field shows its edge', dek: 'A focus ring you can see.', site: 'help' });
+    assert.ok(p.includes('"The search field shows its edge"') && p.includes('help site') && /No text, no letters/.test(p) && /no human faces/.test(p), p);
+
+    const off = createCovers({ config: { aiUrl: '' }, posts: {}, upload: async () => ({}) });
+    assert.strictEqual(off.enabled, false);
+    assert.deepStrictEqual(await off.make({}, { id: 'pst_1' }, { title: 't' }), { skipped: 'covers are not configured' });
+
+    const solid = async (w, h, rgb) => (sharp ? sharp({ create: { width: w, height: h, channels: 3, background: rgb } }).png().toBuffer() : Buffer.from('89504e470d0a1a0a', 'hex'));
+    const art = await solid(1536, 1024, { r: 10, g: 20, b: 60 });
+    const shot = await solid(1280, 800, { r: 240, g: 240, b: 240 });
+    const asked = [];
+    const fetchImpl = async (url, opts) => {
+        asked.push({ url: String(url), body: JSON.parse(opts.body), auth: opts.headers.Authorization });
+        return new Response(JSON.stringify({ data: [{ b64_json: art.toString('base64') }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const uploads = [];
+    const attached = [];
+    const covers = createCovers({
+        config: { aiUrl: 'http://ai.test/' }, fetchImpl, log: null, sharp,
+        aiToken: { authHeaders: async () => ({ Authorization: 'Bearer svc' }) },
+        media: { download: async (id) => { assert.strictEqual(id, 'med_shot'); return shot; } },
+        upload: async (buf, opts) => { uploads.push({ buf, opts }); return { id: 'med_cover' }; },
+        posts: { attach: async (viewer, post, a) => { attached.push({ post: post.id, ...a }); return a; } },
+    });
+    assert.strictEqual(covers.enabled, true);
+    const r = await covers.make({ kind: 'service' }, { id: 'pst_9' }, { title: 'Stage holds more', dek: 'Bigger games.', site: 'bot', shot: { mediaId: 'med_shot' } });
+    assert.strictEqual(asked[0].url, 'http://ai.test/v1/images/generations');
+    assert.deepStrictEqual([asked[0].body.n, asked[0].body.response_format, asked[0].body.max_cost_usd], [1, 'b64_json', COVER_MAX_USD], 'one picture, capped');
+    assert.strictEqual(asked[0].auth, 'Bearer svc', "Blog's own service token");
+    assert.deepStrictEqual(attached, [{ post: 'pst_9', mediaId: 'med_cover', role: 'cover', alt: 'Cover art for “Stage holds more”', position: 0 }]);
+    assert.strictEqual(uploads[0].opts.visibility, 'public');
+    if (sharp) {
+        assert.deepStrictEqual(r, { mediaId: 'med_cover', composed: true }, 'the screenshot is framed on the art');
+        const meta = await sharp(uploads[0].buf).metadata();
+        assert.deepStrictEqual([meta.format, meta.width, meta.height], ['webp', 1600, 900], 'a 16:9 picture');
+        // The middle is the light screenshot, the corner the dark art.
+        const { data, info } = await sharp(uploads[0].buf).raw().toBuffer({ resolveWithObject: true });
+        const px = (x, y) => data[(y * info.width + x) * info.channels];
+        assert.ok(px(800, 470) > 200 && px(20, 20) < 60, `framed: centre ${px(800, 470)}, corner ${px(20, 20)}`);
+    }
+    // The art not drawn: an error the writer catches; nothing attached.
+    const failing = createCovers({ config: { aiUrl: 'http://ai.test' }, fetchImpl: async () => new Response('{"code":"ai.allowance_spent"}', { status: 402 }),
+        aiToken: { authHeaders: async () => ({}) }, upload: async () => ({ id: 'x' }), posts: { attach: async () => { throw new Error('must not attach'); } }, log: null });
+    await assert.rejects(failing.make({}, { id: 'pst_2' }, { title: 't' }), /the art was not drawn \(402 ai\.allowance_spent\)/);
+    console.log(`covers: art for the post, its screenshot framed on it, kept and attached${sharp ? '' : ' (sharp missing: not composed)'}`);
+})().catch((e) => { console.error(e); process.exit(1); });

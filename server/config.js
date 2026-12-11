@@ -81,6 +81,8 @@ function load(env = process.env) {
         // OpenVibe.AI for "Draft with AI" (server/domain/ai-drafts.js); empty = the button is not offered.
         devblog: { enabled: env.BLOG_DEVBLOG_ENABLED === 'on', sites: JSON.parse(env.BLOG_DEVBLOG_SITES || '{}') },
         aiUrl: trim(env.OV_AI_INTERNAL_URL || ''),
+        // A post's cover drawn by OpenVibe.AI with its screenshot framed on it (12-11, server/covers.js); BLOG_COVERS=0 turns it off.
+        covers: env.BLOG_COVERS !== '0',
         // OpenVibe.Sources (sources.item.read): the items the AI desks write their digests from (server/desks/).
         sources: { internalUrl: trim(env.OV_SOURCES_INTERNAL_URL || ''), timeoutMs: int(env.BLOG_SOURCES_TIMEOUT_MS, 10000) },
         // OpenVibe.Food's recipe library feed (/recipes/library.json, public): the budget-recipes desk. Empty = off.
