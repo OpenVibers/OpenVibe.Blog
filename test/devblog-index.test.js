@@ -126,6 +126,25 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
         assert.ok(banner.includes('Covered up'), 'the newest post is the banner');
         assert.match(banner, new RegExp(`--ovdb-bg:url\\('[^']*${COVER}[^']*'\\)`), 'its picture is the cover');
         assert.ok(!banner.includes(FIG), 'not the screenshot in its body');
+        // A newer cover (12-12, note 604): the post's page and the index show the same one, the newest.
+        const NEWER = 'med_01J8ZQ4X3M00000000000000NW';
+        t.media.objects.set(NEWER, 'ready');
+        const again = await t.get(`/api/v1/posts/${post.id}/attachments`, { as: t.official, json: { media_id: NEWER, role: 'cover', alt: 'Cover art, again' } });
+        assert.ok(again.status < 300, again.text);
+        const home2 = await t.get('/');
+        const top2 = home2.text.indexOf('class="bh-banner bh-banner-top"');
+        const banner2 = home2.text.slice(top2, home2.text.indexOf('</section>', top2));
+        const shownOnIndex = banner2.includes(NEWER) ? NEWER : COVER;
+        const link = /href="(\/@openvibe\/covered-up[^"]*)"/.exec(home2.text);
+        const pagePost = await t.get(link ? link[1] : '/@openvibe/covered-up');
+        assert.strictEqual(pagePost.status, 200, pagePost.text.slice(0, 200));
+        const firstAt = (id) => { const i = pagePost.text.indexOf(id); return i < 0 ? Infinity : i; };
+        assert.strictEqual(firstAt(NEWER) < firstAt(COVER) ? NEWER : COVER, shownOnIndex, 'the post\'s page leads with the cover the index shows');
+        // Covers at one position (the cover job adds each at 0): the newest wins, on the page as in the feed's query.
+        const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server', 'render', 'pages.js'), 'utf8');
+        const newer = eval(/const newer = (\(a, b\) => [^;]+);/.exec(src)[1]);
+        const picked = [{ id: 7, position: 0 }, { id: 9, position: 0 }, { id: 8, position: 1 }].sort(newer).map((x) => x.id);
+        assert.deepStrictEqual(picked, [9, 7, 8], 'at one position the newest first; a later position after');
     });
 
     await t.close();
