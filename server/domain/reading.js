@@ -74,7 +74,22 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
                 badge: { members: 'Members only', private: 'Private' }[post.visibility] || null,
             };
         }));
-        return out.filter(Boolean);
+        const items = out.filter(Boolean);
+        // A post's cover (its designed cover art) is its picture in a list, before a figure in its body (12-12, UI note 599:
+        // the index drew title-only art over posts that had one; the owner on a post: "where's our custom hero BG"). One
+        // query for the page, the first unbroken cover of each, as the feed Network reads (app.js).
+        if (items.length && media) {
+            const ids = items.map((i) => i.post.id);
+            const found = await db.prepare(`SELECT entity_id, media_id FROM blog_post_attachments WHERE role = 'cover' AND state <> 'broken'
+                AND entity_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, created_at DESC`).all(...ids);
+            const covers = new Map();
+            for (const r of found) if (!covers.has(r.entity_id)) covers.set(r.entity_id, r.media_id);
+            for (const i of items) {
+                const id = covers.get(i.post.id);
+                if (id) i.art = { mediaId: id, url: media.urlFor(id) };
+            }
+        }
+        return items;
     }
 
     async function categoriesTree(blog) {
