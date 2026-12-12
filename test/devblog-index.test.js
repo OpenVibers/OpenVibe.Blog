@@ -112,6 +112,22 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
         assert.ok(lds.find((x) => x['@type'] === 'ItemList'));
     });
 
+    await check('a post\'s cover is its picture in the lists, before a figure in its body (12-12, UI note 599)', async () => {
+        const COVER = 'med_01J8ZQ4X3M00000000000000CV';
+        const FIG = 'med_01J8ZQ4X3M00000000000000FG';
+        t.media.objects.set(COVER, 'ready');
+        t.media.objects.set(FIG, 'ready');
+        const post = await publish({ title: 'Covered up', categories: 'Community', summary: 'A post with a cover.', body: `:::figure{src="${FIG}" alt="A screenshot"}\n:::\n\n${LONG}` });
+        const at = await t.get(`/api/v1/posts/${post.id}/attachments`, { as: t.official, json: { media_id: COVER, role: 'cover', alt: 'Cover art for “Covered up”' } });
+        assert.ok(at.status < 300, at.text);
+        const home = await t.get('/');
+        const top = home.text.indexOf('class="bh-banner bh-banner-top"');
+        const banner = home.text.slice(top, home.text.indexOf('</section>', top));
+        assert.ok(banner.includes('Covered up'), 'the newest post is the banner');
+        assert.match(banner, new RegExp(`--ovdb-bg:url\\('[^']*${COVER}[^']*'\\)`), 'its picture is the cover');
+        assert.ok(!banner.includes(FIG), 'not the screenshot in its body');
+    });
+
     await t.close();
     done();
 })();
