@@ -241,7 +241,8 @@ function postPage(o) {
     const gallery = attachments.filter((a) => a.role === 'gallery');
     const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true });
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
-    const shareImage = heroArt ? urlFor(heroArt) : (cover.length && cover[0].mediaId ? urlFor(cover[0].mediaId) : null);
+    const shareArt = cover[0]?.mediaId || heroArt;
+    const shareImage = shareArt ? urlFor(shareArt) : null;
     const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
     const badge = { members: 'Members only', private: 'Private', unlisted: 'Unlisted' }[post.visibility];
     const updated = rev.number > 1 && post.first_published_at && Date.parse(rev.createdAt) > post.first_published_at + 60000;
@@ -339,10 +340,11 @@ function devblogPostPage(o, parts) {
     const { body, heroArt, cover, gallery, share, badge, updated, teaser } = parts;
     const sections = placeShots(devblog.splitSections(body.html), o.attachments, urlFor);
     const intro = sections.length && !sections[0].heading ? sections.shift() : null;
-    // The banner's picture: the hero art, a cover, a picture in the body, else the first screenshot attached inline.
+    // Use the feed's cover when present, then the hero art or the first body image.
     const firstPicture = (sections.find((s) => s.image) || {}).image || (intro && intro.image) || null;
     const inline = (o.attachments || []).find((a) => a.role === 'inline' && a.mediaId);
-    const image = heroArt ? urlFor(heroArt) : (cover.length && cover[0].mediaId ? urlFor(cover[0].mediaId) : (firstPicture || (inline ? urlFor(inline.mediaId) : null)));
+    const leadCover = cover.find((a) => a.mediaId);
+    const image = leadCover ? urlFor(leadCover.mediaId) : (heroArt ? urlFor(heroArt) : (firstPicture || (inline ? urlFor(inline.mediaId) : null)));
     const fields = rev.fields || {};
     const writer = author ? { name: author.name, url: author.url, avatar: author.avatar || null } : null;
     const card = { title: fields.title, summary: teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art: fields.art || null };
@@ -350,7 +352,8 @@ function devblogPostPage(o, parts) {
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">
 <article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
-${raw(devblog.postHead(card))}
+${raw(devblog.postHead(leadCover ? { ...card, image: null } : card))}
+${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}
 ${intro && intro.html ? raw(`<section class="ovdb ovdb-sec ovdb-intro" style="--ovdb-h:${card.art && card.art.hue != null ? Number(card.art.hue) : devblog.hueFor(card.site || card.title)}"><div class="ovdb-sec-in"><div class="ovdb-sec-panel">${intro.html}</div></div></section>`) : ''}
 ${raw(sections.map((s) => devblog.section({ heading: s.heading, id: s.id, html: s.html, image: s.image || image, author: sectionAuthor(s) }, card)).join(''))}
 <div class="post-devblog-foot">
