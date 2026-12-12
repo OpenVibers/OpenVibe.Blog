@@ -234,7 +234,10 @@ function postPage(o) {
     if (Array.isArray(o.attachments)) o = { ...o, attachments: o.attachments.map((a) => (a && a.caption ? { ...a, caption: plainCaption(a.caption) } : a)) };
     const { blog, blogUrl, post, rev, author, tags, categories, series, attachments, citations, disclosure, decisionNote, comments, canEdit, urlFor, shareUrl } = o;
     const rel = blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener';
-    const cover = attachments.filter((a) => a.role === 'cover');
+    // The newest unbroken cover at the first position, as the index and the feed Network reads (12-12, Codex's note 604: a
+    // post with four covers showed the oldest on its page and the newest in the feed).
+    const newer = (a, b) => (Number(a.position) || 0) - (Number(b.position) || 0) || (Number(b.id) - Number(a.id)) || String(b.id).localeCompare(String(a.id));
+    const cover = attachments.filter((a) => a.role === 'cover' && !a.broken).sort(newer);
     const gallery = attachments.filter((a) => a.role === 'gallery');
     const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true });
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
