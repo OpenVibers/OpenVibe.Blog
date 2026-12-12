@@ -10,6 +10,7 @@
  * Use the Blog service environment. --drawn uses local artwork without requesting AI.
  */
 const { createApp } = require('../server/app');
+const { closeWithin } = require('../server/one-off');
 
 const args = process.argv.slice(2);
 const opt = (name) => {
@@ -18,7 +19,7 @@ const opt = (name) => {
 };
 
 (async () => {
-    const { ctx } = await createApp();
+    const { ctx } = await createApp({ startSharingWorker: false });
     const { covers, store, posts } = ctx;
     try {
         if (!covers.enabled) throw new Error('covers are not configured');
@@ -68,6 +69,9 @@ const opt = (name) => {
         console.log(`${made} of ${rows.length} covers made, ${failed} failed`);
         if (failed) process.exitCode = 1;
     } finally {
-        await store.close();
+        await closeWithin(() => store.close());
     }
-})().catch((err) => { console.error(err.message); process.exitCode = 1; });
+})().catch((err) => { console.error(err.message); process.exitCode = 1; }).finally(() => {
+    // The one-off app's timers and HTTP keep-alive connections can keep Node running.
+    process.exit(process.exitCode || 0);
+});
