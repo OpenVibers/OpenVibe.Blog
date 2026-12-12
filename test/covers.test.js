@@ -3,14 +3,14 @@
 // generate like a cover thing image … for the blogs"): OpenVibe.AI's art for the post's subject, the first screenshot
 // framed over it, stored in Media and attached as the cover. Off when AI or Media is not configured.
 const assert = require('assert');
-const { createCovers, promptFor, COVER_MAX_USD } = require('../server/covers');
+const { createCovers, promptFor, artHasText, COVER_MAX_USD } = require('../server/covers');
 
 let sharp = null;
 try { sharp = require('sharp'); } catch { sharp = null; }
 
 (async () => {
     const p = promptFor({ title: 'The search field shows its edge', dek: 'A focus ring you can see.', site: 'help' });
-    assert.ok(p.includes('"The search field shows its edge"') && p.includes('help site') && /No text, no letters/.test(p) && /no human faces/.test(p), p);
+    assert.ok(p.includes('"The search field shows its edge"') && p.includes('"site":"help"') && /No UI chrome/.test(p) && /No text, no letters/.test(p) && /no human faces/.test(p), p);
 
     const off = createCovers({ config: { aiUrl: '' }, posts: {}, upload: async () => ({}) });
     assert.strictEqual(off.enabled, false);
@@ -29,9 +29,12 @@ try { sharp = require('sharp'); } catch { sharp = null; }
     const covers = createCovers({
         config: { aiUrl: 'http://ai.test/' }, fetchImpl, log: null, sharp,
         aiToken: { authHeaders: async () => ({ Authorization: 'Bearer svc' }) },
+        checkArt: async (candidate) => { assert.ok(candidate.equals(art)); return false; },
         media: { download: async (id) => { assert.strictEqual(id, 'med_shot'); return shot; } },
         upload: async (buf, opts) => { uploads.push({ buf, opts }); return { id: 'med_cover' }; },
-        posts: { attach: async (viewer, post, a) => { attached.push({ post: post.id, ...a }); return a; } },
+        posts: { attach: async (viewer, post, a, opts) => {
+            assert.deepStrictEqual(opts, { coverMode: 'replace' });
+            attached.push({ post: post.id, ...a }); return a; } },
     });
     assert.strictEqual(covers.enabled, true);
     const r = await covers.make({ kind: 'service' }, { id: 'pst_9' }, { title: 'Stage holds more', dek: 'Bigger games.', site: 'bot', shot: { mediaId: 'med_shot' } });
@@ -61,6 +64,34 @@ try { sharp = require('sharp'); } catch { sharp = null; }
         assert.deepStrictEqual([m2.width, m2.height], [1600, 900]);
         const { drawnArt } = require('../server/covers');
         assert.ok(drawnArt('pst_3').equals(drawnArt('pst_3')) && !drawnArt('pst_3').equals(drawnArt('pst_4')), 'the same post, the same background; another post, another');
+    }
+    if (sharp) {
+        const text = await sharp(Buffer.from('<svg width="800" height="180"><rect width="800" height="180" fill="white"/><text x="40" y="105" font-family="sans-serif" font-size="65" fill="black">FAUX HEADLINE</text></svg>')).png().toBuffer();
+        // The production host has Tesseract. CI can still test the gate using an injected verdict when it is absent.
+        if (require('node:child_process').spawnSync('tesseract', ['--version']).status === 0) {
+            assert.strictEqual(await artHasText(text), true);
+            assert.strictEqual(await artHasText(art), false);
+        }
+        const inspect = [async () => true, async () => { throw new Error('OCR unavailable'); }];
+        for (const checkArt of inspect) {
+            const guarded = createCovers({ config: { aiUrl: 'http://ai.test' }, sharp, log: null, checkArt,
+                fetchImpl: async () => Response.json({ data: [{ b64_json: text.toString('base64') }] }),
+                aiToken: { authHeaders: async () => ({}) },
+                upload: async (buf) => {
+                    assert.ok(!buf.equals(text));
+                    return { id: 'med_text_free' };
+                },
+                posts: { attach: async () => ({}) },
+            });
+            assert.strictEqual((await guarded.make({}, { id: 'pst_5' })).art, 'drawn');
+        }
+        const local = createCovers({ sharp, log: null, fetchImpl: async () => { throw new Error('should not call AI'); },
+            upload: async () => ({ id: 'med_drawn' }), posts: { attach: async (_viewer, _post, _attachment, opts) => {
+                assert.strictEqual(opts.coverMode, 'if-missing');
+                return null;
+            } },
+        });
+        assert.deepStrictEqual(await local.make({}, { id: 'pst_6' }, { drawnOnly: true, ifMissing: true }), { skipped: 'the post already has a cover' });
     }
     // The art not drawn and nothing to paint with (no sharp): an error the writer catches; nothing attached.
     const failing = createCovers({ config: { aiUrl: 'http://ai.test' }, sharp: null, fetchImpl: async () => new Response('{"code":"ai.allowance_spent"}', { status: 402 }),

@@ -11,6 +11,12 @@ const blocks = require('openvibe-publishing/blocks');
 const reviewKind = require('./review-kind');
 const { renderBody } = require('../render/pages');
 
+// Match the public index and Network feed queries: first position, newest attachment at that position.
+function leadCover(attachments) {
+    return attachments.filter((a) => a.role === 'cover' && !a.broken)
+        .sort((a, b) => Number(a.position) - Number(b.position) || Number(b.id) - Number(a.id))[0];
+}
+
 function createReading({ store, blogs, posts: postsApi, publication, people, media, vip = null }) {
     const { db } = store;
 
@@ -81,7 +87,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
         if (items.length && media) {
             const ids = items.map((i) => i.post.id);
             const found = await db.prepare(`SELECT entity_id, media_id FROM blog_post_attachments WHERE role = 'cover' AND state <> 'broken'
-                AND entity_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, created_at DESC`).all(...ids);
+                AND entity_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, id DESC`).all(...ids);
             const covers = new Map();
             for (const r of found) if (!covers.has(r.entity_id)) covers.set(r.entity_id, r.media_id);
             for (const i of items) {
@@ -107,7 +113,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
             const decision = await publication.decide(blog, post, rev);
             const person = who.get(post.author_subject);
             const atts = await store.attachments.list(post.id);
-            const cover = atts.find((a) => a.role === 'cover' && !a.broken);
+            const cover = leadCover(atts);
             const rel = blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener';
             out.push({
                 id: publication.feedId(post),
@@ -165,10 +171,8 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
     }
 
     /** BlogPosting JSON-LD from real fields only (missing → omitted). */
-    function postJsonLd({ blog, post, rev, person, tags, citations, attachments, sections = [], heroArt = null }) {
+    function postJsonLd({ blog, post, rev, person, tags, citations, sections = [], art = null }) {
         const url = publication.postUrl(blog, post);
-        const cover = attachments.find((a) => a.role === 'cover' && !a.broken);
-        const art = heroArt || (cover ? cover.mediaId : null);
         return seo.structuredData.article({
             type: 'BlogPosting',
             headline: rev.fields.title,
@@ -210,7 +214,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
         };
     }
 
-    return { urls, feedsOf, termsView, listItems, categoriesTree, feedItems, postJson, postJsonLd, teaser, db };
+    return { urls, feedsOf, termsView, listItems, categoriesTree, feedItems, postJson, postJsonLd, teaser, leadCover, db };
 }
 
 module.exports = { createReading };

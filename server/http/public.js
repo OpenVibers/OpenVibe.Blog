@@ -477,6 +477,8 @@ function createPublicRoutes(ctx) {
         const bodySections = blockRender.sectionsOf(bodyTree);
         const bodyHero = blockRender.heroOf(bodyTree);
         const bodyHeroArt = bodyHero && bodyHero.attrs && typeof bodyHero.attrs.art === 'string' ? bodyHero.attrs.art : null;
+        const cover = reading.leadCover(attachments);
+        const postArt = cover?.mediaId || bodyHeroArt;
         // Section bylines and folded patch notes resolve before the renderer runs (it renders
         // synchronously): one person lookup per subject, one change lookup per window, never a
         // promise left to be printed as "The OpenVibe team".
@@ -498,13 +500,13 @@ function createPublicRoutes(ctx) {
             canonical: publication.postUrl(blog, post),
             type: 'article',
             author: person.known ? person.name : undefined,
-            image: bodyHeroArt ? media.urlFor(bodyHeroArt) : ((attachments.find((a) => a.role === 'cover' && !a.broken) || null) && media.urlFor(attachments.find((a) => a.role === 'cover' && !a.broken).mediaId)),
+            image: postArt ? media.urlFor(postArt) : null,
             published: post.first_published_at ? new Date(post.first_published_at).toISOString() : null,
             modified: post.published_revision ? rev.createdAt : null,
             feeds: await reading.feedsOf(blog),
             theme: { slug: blog.theme, vars: blogs.themeVars(blog) },
             lang: blog.language,
-            jsonLd: preview ? [] : [reading.postJsonLd({ blog, post, rev, person, tags, citations, attachments, sections: bodySections, heroArt: bodyHeroArt }), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
+            jsonLd: preview ? [] : [reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt }), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
             body: pages.postPage({
                 blog, blogUrl: publication.blogPath(blog), post, rev,
                 author: { name: person.name, url: reading.urls.author(person, blog) },

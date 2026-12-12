@@ -255,6 +255,8 @@ html, body { overflow-x: clip; }
 .bh-banner-top { margin-top: -12px; }
 .bh-banner { margin-bottom: 8px; }
 .post-devblog { --ovdb-floor: var(--bg-primary, #0a0f1c); margin-top: -12px; }
+.devblog-cover { margin: 16px 0 24px; }
+.devblog-cover img { display: block; width: 100%; height: auto; border-radius: 12px; }
 .post-devblog .ovdb-intro { border-top: 0; padding-top: 8px; padding-bottom: 8px; }
 .post-devblog .ovdb-sec-panel > .post-share, .post-devblog .ovdb-sec-panel details summary { cursor: pointer; }
 .post-devblog-foot { margin-top: 28px; }

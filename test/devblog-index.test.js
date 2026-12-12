@@ -140,7 +140,19 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
         assert.strictEqual(pagePost.status, 200, pagePost.text.slice(0, 200));
         const firstAt = (id) => { const i = pagePost.text.indexOf(id); return i < 0 ? Infinity : i; };
         assert.strictEqual(firstAt(NEWER) < firstAt(COVER) ? NEWER : COVER, shownOnIndex, 'the post\'s page leads with the cover the index shows');
-        // Covers at one position (the cover job adds each at 0): the newest wins, on the page as in the feed's query.
+        assert.ok(pagePost.text.includes(`class="devblog-cover" data-media-id="${shownOnIndex}"`), 'the lead cover is an image outside the dark banner');
+        const viewer = { kind: 'user', subject: t.official.subject };
+        const next = { mediaId: COVER, role: 'cover' };
+        const storedPost = await t.ctx.posts.get(post.id);
+        assert.strictEqual(await t.ctx.posts.attach(viewer, storedPost, next, { coverMode: 'if-missing' }), null);
+        await t.ctx.posts.attach(viewer, storedPost, next, { coverMode: 'replace' });
+        const remaining = await t.ctx.posts.attachments(post);
+        assert.deepStrictEqual(remaining.filter((a) => a.role === 'cover').map((a) => a.mediaId), [COVER]);
+        assert.ok(remaining.some((a) => a.role === 'inline' && a.mediaId === FIG), 'replacing covers keeps inline media');
+        const replaced = await t.get(link ? link[1] : '/@openvibe/covered-up');
+        assert.ok(replaced.text.includes(`class="devblog-cover" data-media-id="${COVER}"`));
+        assert.ok(!replaced.text.includes(NEWER), 'the old cover is gone from the page');
+        // Covers at one position: the newest wins on the page, the index and the feed.
         const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server', 'render', 'pages.js'), 'utf8');
         const newer = eval(/const newer = (\(a, b\) => [^;]+);/.exec(src)[1]);
         const picked = [{ id: 7, position: 0 }, { id: 9, position: 0 }, { id: 8, position: 1 }].sort(newer).map((x) => x.id);

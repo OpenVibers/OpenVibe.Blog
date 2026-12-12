@@ -208,7 +208,7 @@ async function createApp(opts = {}) {
             const covers = new Map();
             if (ids.length) {
                 const found = await store.db.prepare(`SELECT entity_id, media_id FROM blog_post_attachments WHERE role = 'cover' AND state <> 'broken'
-                    AND entity_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, created_at DESC`).all(...ids);
+                    AND entity_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, id DESC`).all(...ids);
                 for (const r of found) if (!covers.has(r.entity_id)) covers.set(r.entity_id, media.urlFor(r.media_id));
             }
             return items.map((i) => ({
