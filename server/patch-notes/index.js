@@ -111,7 +111,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         if (useAi && aiDrafts && aiDrafts.enabled && aiDrafts.rawDraft) {
             try {
                 ai = await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, {
-                    topic: det.title, brief: briefFor({ map, voice: card, blog, recent: await recentTitles(blog) }), tone: 'specific, dry, plain, first person plural',
+                    topic: det.title, brief: briefFor({ map, voice: card, blog, recent: await recentTitles(blog) }), tone: 'warm, plain and friendly, first person plural, like telling a friend what is new',
                     audience: 'OpenVibe members and contributors, many on a phone', sources: sourcesFor(list, samples),
                 }, { traceparent });
                 if (ai && ai.output && String(ai.output.body_markdown || '').trim()) {

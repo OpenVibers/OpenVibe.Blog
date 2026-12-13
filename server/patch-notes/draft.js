@@ -211,10 +211,11 @@ function briefFor({ map, voice, blog, recent = [] }) {
         '- Vary how sections open: never start two paragraphs the same way (no "The reason is" twice).',
         '',
         'Template, exactly:',
-        '- title: a headline a person wants to click, 3 to 7 words, at most 48 characters: what they get or can do now, said the way a friend would tell them ("Pictures send in one tap", "Your chat finally looks right", "Go live from your phone"). ONE idea, the best one: never a list, no commas, no semicolons, no "and" joining changes. No technical words (px, export, sync, endpoint, API, cache, badge, render, migration, component), no counts, no versions, no "Patch notes:" prefix.',
+        '- title: a headline a person wants to click, 3 to 7 words, at most 48 characters: what they get now, as a friend would say it ("Pictures send in one tap"). One idea, never a list, no commas, no "and". No technical words, counts or versions.',
         ...(recent.length ? [`- The title is new: it names what is NEW this round and shares no lead word or framing with the recent titles below (never "X lands", "X opens up", "One sign-in …" again when a recent title used it). Recent titles: ${recent.slice(0, 10).map((t) => `"${String(t).slice(0, 90)}"`).join('; ')}.`] : []),
         '- dek: one sentence, 20–35 words, the top two changes and who they are for.',
-        '- body: a two-sentence intro; "## The short version" with 3 bullets, each a player outcome that stands alone, from the first stories; then one "## <what changed>" section for EVERY story below, in the order given (the first is the most important), each saying what changed, why, and how to see it. No repository names, no commit subjects, no PR numbers, no "workstream", "pin", "fleet audit" or "shipped" as a noun in the story.',
+        '- body: two or three friendly sentences on the best change (what you can do now); then one "## <what changed>" for EVERY story below, in the order given, two to four short sentences: what changed, why it is nicer, where to try it. No bullets, no "The short version", no repo names, commit subjects, PR numbers, "workstream", "pin".',
+        '- Sound like a friend: plain words, contractions, one light joke at most. Never px, raster, cache, endpoint, migration or a service name as a thing ("Media"); say the site ("on openvibe.live").',
         '- Do not write "Under the hood", "What\'s next", "Thanks" or "The full list": they are added after your text. Do not sign off.',
         '- No adjectives about the work. A number, a before/after, or what the reader can do now. One dry joke at most, never in the first paragraph.',
         '',
@@ -246,9 +247,8 @@ function mergeAi(aiBody, det, voice) {
     const cut = body.search(/^##\s+(Under the hood|What's next|Thanks|The full list)\s*$/im);
     if (cut >= 0) body = body.slice(0, cut).trim();
     body = body.replace(/^—\s*the OpenVibe crew\s*$/im, '').replace(/\n*—\s*the OpenVibe crew\s*$/i, '').trim();
-    if (!/^##\s+The short version/im.test(body)) {
-        body = `${body}\n\n${det.body.match(/## The short version[\s\S]*?(?=\n##\s)/)[0].trim()}`;
-    }
+    // 12-13: no "The short version" forced back in (the owner: the formatting read like a machine; the bullets repeated
+    // the sections under them).
     if (body.trim().startsWith('##')) {
         const intro = det.body.split('\n\n')[0];
         body = `${intro}\n\n${body}`;
