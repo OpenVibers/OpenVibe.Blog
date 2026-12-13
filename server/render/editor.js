@@ -254,6 +254,15 @@ ${attachments.length ? h`<ul class="ed-media">${attachments.map((a) => h`<li><sp
 <button type="submit" class="ed-quiet">Attach</button></form>
 </details>
 </section>`;
+    // 12-13 (Blog plan B5; the owner: covers "bland, boring"): the cover, and a new one in a chosen style.
+    const coverNow = attachments.find((a) => a.role === 'cover' && !a.broken);
+    const coverCard = o.coverStyles ? h`<section class="ed-card ed-cover" aria-labelledby="ed-cover-h"><h2 id="ed-cover-h">Cover</h2>
+${coverNow ? h`<img class="ed-cover-img" src="https://openvibe.media/o/${coverNow.mediaId}" alt="The current cover" loading="lazy">` : h`<p class="ed-help">No cover yet.</p>`}
+<form method="post" action="/write/posts/${post.id}/cover">${csrfField(csrf)}
+<label for="cover-style">Style</label>${select('style', [['any', 'Surprise me'], ...o.coverStyles.map((x) => [x.id, x.name])], 'any')}
+<button type="submit" class="ed-quiet ed-wide">${icon('image')} Make a new cover</button>
+<p class="ed-help">An AI scene in that style with the post's first picture on it, never any writing. It replaces the cover.</p></form>
+</section>` : '';
     const dangerCard = canDelete ? h`<details class="ed-card ed-danger"><summary>${icon('trash')} Delete this post</summary>
 <form method="post" action="/write/posts/${post.id}/delete">${csrfField(csrf)}<p class="ed-help">Deleting removes the post and its history for good.</p>
 <label class="ed-check"><input type="checkbox" name="confirm" value="1" required><span>I want to delete this post</span></label><button type="submit" class="danger">Delete</button></form>
@@ -276,6 +285,7 @@ ${patchNotes ? raw(patchNotesPanel({ post, draft: patchNotes, csrf })) : ''}
 <aside class="ed-rail" aria-label="Publishing and settings">
 ${publishCard}
 ${raw(parts.side)}
+${coverCard}
 ${mediaCard}
 ${dangerCard}
 </aside>
