@@ -160,7 +160,13 @@ function createEditorRoutes(ctx) {
         // Feed your blog (12-13): the panel for those who may write here.
         const waiting = ctx.notes ? await ctx.notes.list(req.viewer, blog).catch(() => null) : null;
         const notesHtml = waiting ? editor.notesPanel({ blog, notes: waiting, csrf: csrf(req), aiOn: Boolean(ctx.aiDrafts && ctx.aiDrafts.enabled) }) : '';
-        page(req, res, blog.title, editor.blogDashboard({ blog, notesHtml, posts: list, heads, role: await access.effectiveRole(store, req.viewer, blog) || 'staff', csrf: csrf(req), message: flashOf(req), publicUrl: publication.blogPath(blog), defaultAudience }));
+        // The Studio (12-13, plan §11b B5): one page per blog in tabs that work without JavaScript (?tab=…): the posts with
+        // their covers, what feeds it, the covers, and its settings.
+        const covers = posts.coversOf ? await posts.coversOf(list.map((p) => p.id)).catch(() => new Map()) : new Map();
+        // A new cover where Blog draws covers on its own budget: the official blog, for someone who may edit there (as the
+        // post editor's Cover card decides).
+        const coverStyles = blog.kind === 'official' && ctx.covers && ctx.covers.enabled && await access.canWrite(store, req.viewer, blog, 'edit') ? COVER_STYLES : null;
+        page(req, res, blog.title, editor.blogDashboard({ blog, notesHtml, posts: list, heads, covers, coverStyles, tab: String(req.query.tab || ''), show: String(req.query.show || ''), role: await access.effectiveRole(store, req.viewer, blog) || 'staff', csrf: csrf(req), message: flashOf(req), publicUrl: publication.blogPath(blog), defaultAudience }));
     }));
 
     router.get('/@:handle/new', wrap(async (req, res) => {

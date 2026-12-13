@@ -24,7 +24,7 @@ const { boot, check, done } = require('./helpers/boot');
     const saveDefault = (form) => t.get('/write/@carol/sharing', { as: carol, method: 'POST', form: { _csrf: t.csrf(carol), ...form } });
 
     await check('a blog shows the default and the form; a new post is Everyone until the default changes', async () => {
-        const page = await t.get('/write/@carol', { as: carol });
+        const page = await t.get('/write/@carol?tab=settings', { as: carol });
         assert.strictEqual(page.status, 200, page.text.slice(0, 200));
         assert.ok(page.text.includes('New posts: Everyone'), 'the default is shown');
         assert.ok(page.text.includes('action="/write/@carol/sharing"'), 'the setting posts to its own route');

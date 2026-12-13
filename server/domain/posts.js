@@ -346,6 +346,16 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         },
 
         /** Every non-deleted post of a blog, for its members' dashboard (authors: their own). */
+        /** Each post's cover (its first unbroken cover attachment), in one query: Map post id → media id (the Studio). */
+        async coversOf(postIds) {
+            const ids = [...new Set((postIds || []).filter(Boolean))];
+            if (!ids.length) return new Map();
+            const rows = await db.prepare(`SELECT entity_id, media_id FROM blog_post_attachments WHERE role = 'cover' AND state <> 'broken'
+                AND entity_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, id DESC`).all(...ids);
+            const out = new Map();
+            for (const r of rows) if (!out.has(r.entity_id)) out.set(r.entity_id, r.media_id);
+            return out;
+        },
         async listForDashboard(blog, viewer) {
             const role = await access.effectiveRole(store, viewer, blog);
             if (!role && !access.isStaff(viewer)) return [];

@@ -25,7 +25,7 @@ const { boot, check, done } = require('./helpers/boot');
     await t.get('/api/v1/blogs', { as: maticus, json: {} });
 
     await check('the Feed your blog panel carries the two model pickers', async () => {
-        const page = await t.get('/write/@maticus', { as: maticus });
+        const page = await t.get('/write/@maticus?tab=feed', { as: maticus });
         assert.match(page.text, /data-task="blog\.draft_post"[^>]*data-endpoint="\/api\/ai\/choices"/);
         assert.match(page.text, /data-task="image\.picture"/);
         assert.match(page.text, /Writes with/);
