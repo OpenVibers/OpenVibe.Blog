@@ -61,25 +61,72 @@ function keyMade({ key, record, baseUrl = 'https://openvibe.blog' }) {
 <p><a class="button" href="/write/keys">Done</a></p>`);
 }
 
-function blogDashboard({ blog, posts, heads, role, csrf, message, publicUrl, defaultAudience = 'public', notesHtml = '' }) {
+const MEDIA_O = 'https://openvibe.media/o/';
+const STUDIO_TABS = [['posts', 'Posts', 'list'], ['feed', 'Feed it', 'inbox'], ['covers', 'Covers', 'image'], ['settings', 'Settings', 'gear']];
+const SHOW = [['all', 'All'], ['draft', 'Drafts'], ['scheduled', 'Scheduled'], ['published', 'Published']];
+const VIS_SHORT = { public: 'Everyone', unlisted: 'Link only', members: 'Members', private: 'Only you' };
+
+/**
+ * The Studio (12-13, plan §11b B5: "one page per blog for drafts, feeds, covers … settings and models; phone first"): the
+ * blog's name and its one main action (New post), then four tabs that work without JavaScript (?tab=):
+ *   Posts     every post as a card with its cover, its state and who reads it; All, Drafts, Scheduled, Published
+ *   Feed it   the notes and links waiting for a draft, and the models drafts and pictures use (notesHtml)
+ *   Covers    each post's cover; a new one where Blog draws covers (the official blog), else how to add one
+ *   Settings  who reads a new post, and the blog's own settings (title, theme, feeds, members) for its owner
+ */
+function blogDashboard({ blog, posts, heads, role, csrf, message, publicUrl, defaultAudience = 'public', notesHtml = '', covers = new Map(), coverStyles = null, tab = '', show = '' }) {
     const audienceWords = { public: 'Everyone', unlisted: 'Anyone with the link', private: 'Only me' };
-    return String(h`<p><a href="/write">${raw(glyphs.svg('arrow-left', { size: 14 }))} All your blogs</a></p>
-<h1>${blog.title}</h1>
-<p class="meta">@${blog.handle} · your role: ${role} · <a href="${publicUrl}">View the blog</a>${role === 'owner' ? h` · <a href="/write/@${blog.handle}/settings">Settings</a>` : ''}</p>
+    const writer = role === 'owner' || role === 'editor' || role === 'author';
+    const tabs = STUDIO_TABS.filter(([id]) => (id === 'feed' ? Boolean(notesHtml) : id === 'settings' ? writer : true));
+    const current = tabs.some(([id]) => id === tab) ? tab : 'posts';
+    const icon = (name, size = 16) => raw(glyphs.svg(name, { size }));
+    const base = `/write/@${blog.handle}`;
+    const titleOf = (p) => (heads.get(p.id) || {}).title || p.slug;
+    const coverOf = (p) => (covers.get(p.id) ? MEDIA_O + covers.get(p.id) : null);
+    const count = (state) => (state === 'all' ? posts.length : posts.filter((p) => p.state === state).length);
+    const tabCount = { posts: posts.length, covers: posts.filter((p) => covers.has(p.id)).length };
+
+    const head = h`<header class="ed-head st-head">
+<a class="ed-back" href="/write">${icon('arrow-left', 14)} All your blogs</a>
+<div class="ed-titlebar"><h1 class="ed-heading">${blog.title}</h1>
+<nav class="ed-tools" aria-label="This blog"><a class="ed-tool" href="${publicUrl}">${icon('eye', 15)}<span>View</span></a>${writer ? h`<a class="ed-tool st-new" href="${base}/new">${icon('plus', 15)}<span>New post</span></a>` : ''}</nav></div>
+<p class="ed-status"><span>@${blog.handle}</span><span>Your role: ${role}</span>${writer ? h`<span>New posts: ${audienceWords[defaultAudience] || 'Everyone'}</span>` : ''}</p>
+</header>`;
+
+    const nav = h`<nav class="st-tabs" aria-label="Studio">${tabs.map(([id, label, glyph]) => h`<a class="st-tab" href="${base}?tab=${id}"${id === current ? raw(' aria-current="page"') : ''}>${icon(glyph, 16)}<span>${label}</span>${tabCount[id] ? h`<small>${tabCount[id]}</small>` : ''}</a>`)}</nav>`;
+
+    let panel;
+    if (current === 'feed') panel = raw(String(notesHtml || ''));
+    else if (current === 'covers') {
+        panel = posts.length ? h`<p class="st-lede">${coverStyles ? 'A new cover is an AI scene in one of the rotating styles, never any writing. It replaces the old one; pick a style in the post\'s editor.' : 'A cover is the picture a post shows in lists and when it is shared. Add one in the post\'s editor: Pictures and files, shown as The cover.'}</p>
+<ul class="st-covers">${posts.map((p) => {
+            const url = coverOf(p);
+            return h`<li class="st-cover"><a class="st-cover-art" href="/write/posts/${p.id}">${url ? h`<img src="${url}" alt="" loading="lazy">` : h`<span class="st-noart">${icon('image', 22)}<span>No cover yet</span></span>`}</a>
+<div class="st-cover-foot"><a class="st-cover-title" href="/write/posts/${p.id}">${titleOf(p)}</a>${coverStyles ? h`<form method="post" action="/write/posts/${p.id}/cover">${csrfField(csrf)}<input type="hidden" name="style" value="any"><button type="submit" class="ed-tool st-remake">${icon('spark', 15)}<span>New cover</span></button></form>` : ''}</div></li>`;
+        })}</ul>` : h`<p class="empty">No posts yet, so no covers.</p>`;
+    } else if (current === 'settings') {
+        panel = h`<section class="ed-card st-card" aria-labelledby="st-aud-h"><h2 id="st-aud-h">Who reads a new post</h2>
+<form method="post" action="${base}/sharing">${csrfField(csrf)}
+<div class="st-choices" role="radiogroup" aria-labelledby="st-aud-h">${[['public', 'Everyone', 'Anyone, and search engines'], ['unlisted', 'Anyone with the link', 'Not listed or searched'], ['private', 'Only me', 'A draft only you see']].map(([v, label, line]) => h`<label class="st-choice"><input type="radio" name="audience" value="${v}"${v === defaultAudience ? raw(' checked') : ''}><span><b>${label}</b><small>${line}</small></span></label>`)}</div>
+<label class="ed-check"><input type="checkbox" name="apply" value="1"><span>Apply it to all my existing posts on this blog too</span></label>
+<p class="ed-help">This is where each new post starts. Specific people are chosen per post, in its Share sheet.</p>
+<button type="submit">Save</button></form></section>
+${role === 'owner' ? h`<section class="ed-card st-card" aria-labelledby="st-blog-h"><h2 id="st-blog-h">The blog</h2><p class="ed-help">Its title, theme, feeds and the people who write here.</p><a class="ed-tool" href="${base}/settings">${icon('gear', 15)}<span>Blog settings</span></a></section>` : ''}`;
+    } else {
+        const which = SHOW.some(([id]) => id === show) ? show : 'all';
+        const shown = which === 'all' ? posts : posts.filter((p) => p.state === which);
+        panel = posts.length ? h`<nav class="st-chips" aria-label="Show">${SHOW.filter(([id]) => id === 'all' || count(id)).map(([id, label]) => h`<a class="st-chip" href="${base}?tab=posts${id === 'all' ? '' : `&show=${id}`}"${id === which ? raw(' aria-current="true"') : ''}>${label} <small>${count(id)}</small></a>`)}</nav>
+${shown.length ? h`<ul class="st-posts">${shown.map((p) => {
+            const url = coverOf(p);
+            return h`<li><a class="st-post" href="/write/posts/${p.id}"><span class="st-thumb">${url ? h`<img src="${url}" alt="" loading="lazy">` : icon('file', 20)}</span>
+<span class="st-post-body"><b class="st-post-title">${titleOf(p)}</b><span class="st-post-meta"><span class="ed-pill is-${p.state}">${STATE_LABEL[p.state] || p.state}</span><span>${VIS_SHORT[p.visibility] || p.visibility}</span><span>${time(p.updated_at)}</span></span></span></a></li>`;
+        })}</ul>` : h`<p class="empty">None here.</p>`}` : h`<div class="st-empty"><p><b>No posts yet.</b></p><p class="ed-help">Start one, or give the blog notes and links under Feed it and let AI write the first draft.</p>${writer ? h`<a class="ed-tool st-new" href="${base}/new">${icon('plus', 15)}<span>New post</span></a>` : ''}</div>`;
+    }
+
+    return String(h`<link rel="stylesheet" href="${asset('css/editor.css')}"><div class="st-page">${head}
 ${flash(message)}
-<p><a class="button" href="/write/@${blog.handle}/new">New post</a></p>
-${raw(String(notesHtml || ''))}
-${role === 'owner' || role === 'editor' || role === 'author' ? h`<details class="share-default"><summary>New posts: ${audienceWords[defaultAudience] || 'Everyone'}</summary>
-<form method="post" action="/write/@${blog.handle}/sharing">${csrfField(csrf)}
-<label for="default-audience">Who can read a new post</label>
-${select('audience', [['public', 'Everyone'], ['unlisted', 'Anyone with the link'], ['private', 'Only me']], defaultAudience)}
-<p class="meta">Specific people is chosen per post in its Share sheet. This is only the starting choice; each post can differ.</p>
-<label><input type="checkbox" name="apply" value="1"> Apply it to all my existing posts on this blog too</label>
-<button type="submit">Save</button>
-</form></details>` : ''}
-${posts.length ? h`<table class="posts"><thead><tr><th>Title</th><th>State</th><th>Visibility</th><th>Updated</th></tr></thead><tbody>
-${posts.map((p) => h`<tr><td><a href="/write/posts/${p.id}">${(heads.get(p.id) || {}).title || p.slug}</a></td><td>${STATE_LABEL[p.state] || p.state}</td><td>${p.visibility}</td><td>${time(p.updated_at)}</td></tr>`)}
-</tbody></table>` : h`<p class="empty">No posts yet.</p>`}`);
+${nav}
+<section class="st-panel" aria-label="${(tabs.find(([id]) => id === current) || [])[1] || 'Posts'}">${panel}</section></div>`);
 }
 
 function select(name, options, current) {

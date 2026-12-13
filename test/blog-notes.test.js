@@ -112,21 +112,21 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
     });
 
     await check('the blog page has the Feed your blog panel: keep notes, see them waiting, write a draft', async () => {
-        const page = await t.get('/write/@maticus', { as: maticus });
+        const page = await t.get('/write/@maticus?tab=feed', { as: maticus });
         assert.match(page.text, /<h2>Feed your blog<\/h2>/);
         assert.match(page.text, /Keep it and write a draft/);
         assert.match(page.text, /\/docs\/api\.md#7-feed-your-blog/);
         const kept = await t.get('/write/@maticus/notes', { as: maticus, method: 'POST', form: { _csrf: t.csrf(maticus), notes: 'Treads hold on gravel.', links: 'https://example.org/gravel\nhttps://example.org/mud', then: 'keep' } });
         assert.strictEqual(kept.status, 303, kept.text);
         assert.match(kept.headers.location || kept.headers.get?.('location') || '', /Kept%203%20things/);
-        const after = await t.get('/write/@maticus', { as: maticus });
+        const after = await t.get('/write/@maticus?tab=feed', { as: maticus });
         assert.match(after.text, /Waiting to be written about \(3\)/);
         assert.match(after.text, /Write a draft from these/);
         const drafted = await t.get('/write/@maticus/notes/draft', { as: maticus, method: 'POST', form: { _csrf: t.csrf(maticus) } });
         assert.strictEqual(drafted.status, 303, drafted.text);
         assert.match(String(drafted.headers.location || drafted.headers.get?.('location') || ''), /^\/write\/posts\/pst_/);
         const stranger = t.network.addUser('stranger2');
-        assert.doesNotMatch((await t.get('/write/@maticus', { as: stranger })).text, /Feed your blog/);
+        assert.doesNotMatch((await t.get('/write/@maticus?tab=feed', { as: stranger })).text, /Feed your blog/);
     });
 
     await check('the account export carries what a person fed', async () => {
