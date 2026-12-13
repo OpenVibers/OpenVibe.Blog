@@ -289,6 +289,19 @@ async function createApp(opts = {}) {
     require('./http/openapi').mount(app);
     app.use('/api/v1', rateLimit({ windowMs: 60_000, max: 240, standardHeaders: true, legacyHeaders: false }), createApi(ctx));
 
+    // POST /mcp (12-13, plan §11b B3; server/http/mcp.js): the person's blogs as tools for their own agent through
+    // Network's Connect (OpenVibe Blog as a first-party app). A Bearer token only: the person's own, or a delegated one
+    // naming Blog (SDK 0.187), which only this route takes; never a cookie, so no page's session can be ridden here.
+    const mcpAuth = opts.mcpVerify ? { verify: opts.mcpVerify } : createSsoClient({
+        site: 'blog', baseUrl: config.baseUrl, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        redirectUri: config.oauth.redirectUri, scope: config.oauth.scope, networkUrl: config.networkUrl,
+        networkInternalUrl: config.networkInternalUrl, issuer: config.networkUrl, secureCookies: config.cookies.secure, delegated: true,
+    });
+    const blogMcp = require('./http/mcp').createBlogMcp({ ctx, verify: (token) => (opts.auth ? auth.verify(token) : mcpAuth.verify(token)) });
+    app.post('/mcp', rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '256kb' }),
+        (req, res, next) => { res.set('Cache-Control', 'no-store'); blogMcp.handler(req, res).catch(next); });
+    app.all('/mcp', (_req, res) => res.status(405).set('Allow', 'POST').json({ error: 'POST a JSON-RPC request.' }));
+
     // ── Discovery, editor, public pages ─────────────────────
     app.use(createDiscoveryRoutes(ctx));
     app.use(require('./desks/routes').createDeskRoutes(ctx));
