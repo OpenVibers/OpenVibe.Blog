@@ -29,6 +29,8 @@ const TABLES = [
     { table: 'blog_post_citation_purges', subject: 'purged_by', file: null, erase: anonymize },
     // Blog keys (11-29): the export lists them by name and start, never the hash; deletion removes them, so a deleted
     // account's bots stop at once.
+    // Feed your blog (12-13): what a person fed a blog, with the post it went into; deletion removes it.
+    { table: 'blog_notes', subject: 'subject', file: 'notes.json', columns: ['id', 'blog_id', 'via', 'source', 'kind', 'body', 'created_at', 'used_post_id', 'used_at'], order: 'created_at' },
     { table: 'blog_api_keys', subject: 'subject', file: 'keys.json', columns: ['id', 'label', 'prefix', 'ai', 'created_at', 'last_used_at', 'revoked_at'], order: 'created_at' },
     { table: 'blog_post_reviews', subject: 'reviewer', file: 'reviews.json', columns: ['entity_id', 'revision', 'decision', 'note', 'reviewed_at'], order: 'reviewed_at', erase: { keep: 'a person\'s approval is what lets reviewed text stay published' } },
 ];

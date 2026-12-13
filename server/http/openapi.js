@@ -174,6 +174,41 @@ route('post', '/blogs/{handle}/posts/ai-draft', {
     } }),
     responses: { 201: json('The draft and its revision number', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' } } }), 503: problem, ...errors() },
 });
+// Feed your blog (12-13, plan §11b B3): notes, links and data kept until a draft is written from them.
+const NOTE_ID = path('id', str({ pattern: '^bnt_[0-9A-HJKMNP-TV-Z]{26}$' }), 'A note id');
+const NOTE = { type: 'object', properties: {
+    id: str(), kind: str({ enum: ['note', 'link', 'data'] }), body: { type: 'object', additionalProperties: true },
+    via: str({ enum: ['session', 'key', 'service'] }), source: { type: ['string', 'null'] }, created_at: { type: 'integer' },
+    used_post_id: { type: ['string', 'null'] }, used_at: { type: ['integer', 'null'] },
+} };
+route('get', '/blogs/{handle}/notes', {
+    operationId: 'listBlogNotes', summary: 'What the blog was fed and has not written about yet', tags: ['notes'], security: PERSON,
+    parameters: [HANDLE, { name: 'all', in: 'query', required: false, schema: str({ enum: ['1'] }), description: '1: the used ones too' }],
+    description: 'blog.post.create. Newest first.',
+    responses: { 200: json('The notes', { type: 'object', properties: { notes: arrayOf(NOTE) } }), ...errors() },
+});
+route('post', '/blogs/{handle}/notes', {
+    operationId: 'feedBlog', summary: 'Feed the blog notes, links or data (and optionally write a draft from them)', tags: ['notes'], security: PERSON, parameters: [HANDLE],
+    description: 'blog.post.create. A person, their key (a bot or an agent) or a service acting for them. Links are kept as given (title, note), never fetched. draft: true writes an AI draft from what was just sent (an AI draft waits for a person\'s review).',
+    requestBody: body({ type: 'object', properties: {
+        notes: { oneOf: [str({ maxLength: 8000 }), arrayOf(str({ maxLength: 8000 }))] },
+        links: arrayOf({ oneOf: [str({ maxLength: 2048 }), { type: 'object', required: ['url'], properties: { url: str({ maxLength: 2048 }), title: str({ maxLength: 300 }), note: str({ maxLength: 2000 }) } }] }),
+        data: { description: 'Any JSON, at most 20,000 characters' }, label: str({ maxLength: 200, description: 'What the data is' }),
+        draft: { type: 'boolean' }, topic: str({ maxLength: 300 }),
+    } }),
+    responses: { 201: json('The notes kept (and the draft)', { type: 'object', properties: { notes: arrayOf(NOTE), used: arrayOf(str()), post: ref('Post'), revision: { type: 'integer' } } }), ...errors() },
+});
+route('delete', '/blogs/{handle}/notes/{id}', {
+    operationId: 'removeBlogNote', summary: 'Remove a note the blog has not used', tags: ['notes'], security: PERSON, parameters: [HANDLE, NOTE_ID],
+    description: 'blog.post.create.',
+    responses: { 200: json('The removed id', { type: 'object', properties: { removed: str() } }), ...errors() },
+});
+route('post', '/blogs/{handle}/notes/draft', {
+    operationId: 'draftFromBlogNotes', summary: 'Write an AI draft from what the blog was fed', tags: ['notes'], security: PERSON, parameters: [HANDLE],
+    description: 'blog.post.create. Every unused note (or the ids given) as numbered sources; the notes are marked with the post. 503 when AI drafting is not configured here.',
+    requestBody: body({ type: 'object', properties: { topic: str({ maxLength: 300 }), ids: arrayOf(str()) } }),
+    responses: { 201: json('The draft', { type: 'object', properties: { used: arrayOf(str()), post: ref('Post'), revision: { type: 'integer' } } }), 503: problem, ...errors() },
+});
 route('post', '/blogs/{handle}/posts', {
     operationId: 'createPost', summary: 'Create a post (a draft)', tags: ['posts'], security: PERSON, parameters: [HANDLE],
     description: 'blog.post.create. X-OV-Origin: ai marks the revision AI-authored (it then needs a review before publishing).',

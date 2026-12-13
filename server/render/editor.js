@@ -61,13 +61,14 @@ function keyMade({ key, record, baseUrl = 'https://openvibe.blog' }) {
 <p><a class="button" href="/write/keys">Done</a></p>`);
 }
 
-function blogDashboard({ blog, posts, heads, role, csrf, message, publicUrl, defaultAudience = 'public' }) {
+function blogDashboard({ blog, posts, heads, role, csrf, message, publicUrl, defaultAudience = 'public', notesHtml = '' }) {
     const audienceWords = { public: 'Everyone', unlisted: 'Anyone with the link', private: 'Only me' };
     return String(h`<p><a href="/write">${raw(glyphs.svg('arrow-left', { size: 14 }))} All your blogs</a></p>
 <h1>${blog.title}</h1>
 <p class="meta">@${blog.handle} · your role: ${role} · <a href="${publicUrl}">View the blog</a>${role === 'owner' ? h` · <a href="/write/@${blog.handle}/settings">Settings</a>` : ''}</p>
 ${flash(message)}
 <p><a class="button" href="/write/@${blog.handle}/new">New post</a></p>
+${raw(String(notesHtml || ''))}
 ${role === 'owner' || role === 'editor' || role === 'author' ? h`<details class="share-default"><summary>New posts: ${audienceWords[defaultAudience] || 'Everyone'}</summary>
 <form method="post" action="/write/@${blog.handle}/sharing">${csrfField(csrf)}
 <label for="default-audience">Who can read a new post</label>
@@ -83,6 +84,34 @@ ${posts.map((p) => h`<tr><td><a href="/write/posts/${p.id}">${(heads.get(p.id) |
 
 function select(name, options, current) {
     return h`<select id="${name}" name="${name}">${options.map(([v, label]) => (v === current ? h`<option value="${v}" selected>${label}</option>` : h`<option value="${v}">${label}</option>`))}</select>`;
+}
+
+/**
+ * Feed your blog (12-13, plan §11b B3; the owner: "feed it data or feed it random shit … and it makes its own blog post
+ * based on that"): notes and links kept until a draft is written from them; what is waiting, each removable; the draft
+ * button; and where a bot or an agent does the same (a key and the API). Works without JavaScript.
+ */
+function notesPanel({ blog, notes = [], csrf, aiOn = false }) {
+    const line = (n) => {
+        if (n.kind === 'link') return n.body.title ? `${n.body.title} (${n.body.url})` : n.body.url;
+        if (n.kind === 'data') return `Data${n.body.label ? `: ${n.body.label}` : ''}`;
+        return String(n.body.text || '').split('\n')[0];
+    };
+    const from = (n) => (n.via === 'key' ? `by ${n.source || 'a key'}` : n.via === 'service' ? `by ${n.source || 'a service'}` : '');
+    return h`<section class="feed-blog" id="feed">
+<h2>Feed your blog</h2>
+<p class="muted">Drop in notes, links or numbers as things happen. When you are ready, OpenVibe.AI writes a post from them in a friendly voice, as a draft for you to review.</p>
+<form method="post" action="/write/@${blog.handle}/notes">${csrfField(csrf)}
+<label>Notes <textarea name="notes" maxlength="8000" rows="4" placeholder="What happened, what changed, what you want people to know"></textarea></label>
+<label>Links <textarea name="links" rows="2" placeholder="One address a line (optional)"></textarea></label>
+<div class="feed-blog-actions"><button type="submit" name="then" value="keep">Keep it</button>${aiOn ? h`<button type="submit" name="then" value="draft" class="quiet">Keep it and write a draft</button>` : ''}</div>
+</form>
+${notes.length ? h`<h3>Waiting to be written about (${notes.length})</h3>
+<ul class="feed-blog-list">${notes.slice(0, 50).map((n) => h`<li><span>${line(n).slice(0, 160)}</span>${from(n) ? h` <span class="meta">${from(n)}</span>` : ''}
+<form method="post" action="/write/@${blog.handle}/notes/${n.id}/remove" class="inline">${csrfField(csrf)}<button type="submit" class="link">Remove</button></form></li>`)}</ul>
+${aiOn ? h`<form method="post" action="/write/@${blog.handle}/notes/draft">${csrfField(csrf)}<button type="submit">Write a draft from these</button></form>` : ''}` : ''}
+<p class="meta">Bots and agents can feed it too: make a key at <a href="/write/keys">Keys</a> and send <code>POST /api/v1/blogs/${blog.handle}/notes</code> (<a href="/docs/api.md#7-feed-your-blog">how</a>).</p>
+</section>`;
 }
 
 /** Draft with AI (only when OpenVibe.AI is configured): a topic, and optionally a brief, tone and audience. */
@@ -278,7 +307,7 @@ ${m.role !== 'owner' || blog.kind === 'official' ? h`<form method="post" action=
 <button type="submit">Add member</button></form></section>`);
 }
 
-module.exports = { keysPage, keyMade, home, blogDashboard, postForm, aiDraftForm, editPage, revisionsPage, settingsPage, gateSummary, patchNotesPanel, voicePage };
+module.exports = { keysPage, keyMade, home, blogDashboard, notesPanel, postForm, aiDraftForm, editPage, revisionsPage, settingsPage, gateSummary, patchNotesPanel, voicePage };
 
 /** The reviewer's panel for a Patch notes draft: the story map, the blockers, the warnings and the checklist. */
 function patchNotesPanel({ post, draft, csrf }) {

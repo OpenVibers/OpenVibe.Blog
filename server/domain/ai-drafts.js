@@ -68,9 +68,11 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         const brief = String(input.brief == null ? '' : input.brief).trim().slice(0, 4000);
         const tone = clean(input.tone, 200);
         const audience = clean(input.audience, 300);
+        // 12-13: a draft from what the blog was fed (server/domain/notes.js) carries it as numbered sources.
+        const sources = sourcesOf(input.sources);
         let r;
         try {
-            r = await ai.run('blog.draft_post', { topic, ...(brief ? { brief } : {}), ...(tone ? { tone } : {}), ...(audience ? { audience } : {}) }, {
+            r = await ai.run('blog.draft_post', { topic, ...(brief ? { brief } : {}), ...(tone ? { tone } : {}), ...(audience ? { audience } : {}), ...(sources.length ? { sources } : {}) }, {
                 onBehalfOf: { type: 'user', id: viewer.subject }, target: { service: 'blog', type: 'blog', id: String(blog.id) }, traceparent,
             });
         } catch (err) {
