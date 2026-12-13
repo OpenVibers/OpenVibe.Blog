@@ -69,6 +69,8 @@ function createEditorRoutes(ctx) {
     router.post(['/posts/:id/publish', '/posts/:id/schedule', '/posts/:id/unschedule', '/posts/:id/unpublish', '/posts/:id/review', '/posts/:id/checks'], B('blog.post.publish'));
     router.post('/posts/:id/delete', B('blog.post.delete'));
     router.post(['/posts/:id/media', '/posts/:id/media/:aid/remove'], B('blog.post.media'));
+    // A new cover is an AI picture on Blog's budget: the AI draft's pace (12-13).
+    router.post('/posts/:id/cover', B('blog.post.ai_draft'));
     router.post('*', form, (req, res, next) => {
         if (!checkCsrf(config, req.viewer, req.body && one(req.body._csrf))) return publicRoutes.messagePage(req, res, 403, 'Form expired', 'Reload the page and submit it again.');
         next();
@@ -284,6 +286,24 @@ function createEditorRoutes(ctx) {
 
     // ── A post ──────────────────────────────────────────────
 
+    // A new cover (12-13, Blog plan B5): the official blog's posts, by someone who may edit the post; drawn on Blog's own
+    // budget (at most $0.08), in the chosen style, with the post's first picture on it; it replaces the cover.
+    const COVER_STYLES = require('../covers').STYLES.map((x) => ({ id: x.id, name: x.id.charAt(0).toUpperCase() + x.id.slice(1).replace(/-/g, ' ') }));
+    router.post('/posts/:id/cover', wrap(async (req, res) => {
+        const found = await postFor(req);
+        if (!found) return notFound(req, res);
+        const { post, blog } = found;
+        if (blog.kind !== 'official' || !ctx.covers || !ctx.covers.enabled || !await access.canWrite(store, req.viewer, blog, 'edit', post)) return notFound(req, res);
+        const b = formInput(req.body);
+        const styleId = String(b.style || 'any');
+        const head = await posts.head(post);
+        const pics = (await posts.attachments(post)).filter((a) => a.role !== 'cover' && !a.broken);
+        const r = await ctx.covers.make(req.viewer, post, { title: head.fields.title, dek: head.fields.summary || '', site: head.fields.site || '',
+            shot: pics.length ? { mediaId: pics[0].mediaId } : null, styleId: COVER_STYLES.some((x) => x.id === styleId) ? styleId : 'any' });
+        const said = r && r.mediaId ? (r.art === 'ai' ? `New cover made${r.style ? ` (${r.style})` : ''}.` : 'The art had writing in it, so OpenVibe drew its own background. Try another style.') : 'No new cover was made.';
+        res.redirect(303, `/write/posts/${post.id}?saved=${encodeURIComponent(said)}`);
+    }));
+
     router.get('/posts/:id', wrap(async (req, res) => {
         const found = await postFor(req);
         if (!found) return notFound(req, res);
@@ -301,6 +321,7 @@ function createEditorRoutes(ctx) {
             needsReview: rec ? authorship.needsReview(rec) && !publication.approvedReview(kinds) : false,
             publicUrl: publication.postPath(blog, post),
             canDelete: await access.canWrite(store, req.viewer, blog, 'delete', post),
+            coverStyles: blog.kind === 'official' && ctx.covers && ctx.covers.enabled && await access.canWrite(store, req.viewer, blog, 'edit', post) ? COVER_STYLES : null,
             form: editor.postForm({ blog, post, head, terms, series: await blogs.seriesById(post.series_id), csrf: csrf(req), message: flashOf(req), action: `/write/posts/${post.id}`, split: true }),
         });
         page(req, res, `Edit: ${head.fields.title}`, body);

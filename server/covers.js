@@ -217,7 +217,7 @@ function createCovers({ config = {}, posts, media, fetchImpl = globalThis.fetch,
         return { buf, composed: true };
     }
 
-    async function make(viewer, post, { title, dek, site, shot = null, drawnOnly = false, ifMissing = false } = {}) {
+    async function make(viewer, post, { title, dek, site, shot = null, drawnOnly = false, ifMissing = false, styleId = null } = {}) {
         if (!on) return { skipped: 'covers are not configured' };
         let shotBuf = null;
         if (shot && media && typeof media.download === 'function') {
@@ -229,7 +229,8 @@ function createCovers({ config = {}, posts, media, fetchImpl = globalThis.fetch,
         if (canGenerate && !drawnOnly) {
             try {
                 // An art director's scene in this post's style; the plain prompt when no text model answers.
-                style = styleFor(post.id);
+                // 12-13 (Blog plan B5, the editor's Cover card): a chosen style, or 'any' for another one at random.
+                style = styleId === 'any' ? STYLES[Math.floor(Math.random() * STYLES.length)] : (STYLES.find((x) => x.id === styleId) || styleFor(post.id));
                 scene = await concept({ title, dek, site, style });
                 const candidate = await art(scene ? scenePrompt(scene, style) : promptFor({ title, dek, site }));
                 if (await checkArt(candidate)) throw new Error('OCR found writing in the artwork');

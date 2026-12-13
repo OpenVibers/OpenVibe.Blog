@@ -95,3 +95,6 @@ html[data-ov-motion="off"] .ed-switch input, html[data-ov-motion="off"] .ed-swit
    typing or not, so nothing moves between the finger going down and the click. Only where the app bar shows (760 px,
    appbar.js): wider, its height is 0 either way. */
 @media (max-width: 760px) { html.ov-has-appbar.ov-typing .ed-save { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); } }
+
+/* 12-13 (Blog plan B5): the Cover card in the post editor's rail. */
+.ed-cover-img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; margin: 0 0 10px; background: var(--bg-input, #0d1424); }
