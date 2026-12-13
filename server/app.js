@@ -287,6 +287,11 @@ async function createApp(opts = {}) {
     // GET /openapi.json: the API document, generated from the table the /api/v1 router mounts (http/openapi.js).
     // Mounted before the API router, whose last layer answers 404 for anything it does not serve.
     require('./http/openapi').mount(app);
+    // The model picker's two routes (12-13, plan §11b B4; server/http/ai-choices.js): Shared's ov-ai-choice asks this
+    // origin, and Blog passes it to OpenVibe.AI as the person (a session only; never a key or a delegated token).
+    app.use('/api/ai', rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHeaders: false }), async (req, res, next) => {
+        try { req.viewer = await viewers.resolve(req, { services: false }); next(); } catch (err) { next(err); }
+    }, require('./http/ai-choices').createAiChoices({ config }));
     app.use('/api/v1', rateLimit({ windowMs: 60_000, max: 240, standardHeaders: true, legacyHeaders: false }), createApi(ctx));
 
     // POST /mcp (12-13, plan §11b B3; server/http/mcp.js): the person's blogs as tools for their own agent through

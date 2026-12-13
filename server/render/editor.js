@@ -91,6 +91,18 @@ function select(name, options, current) {
  * based on that"): notes and links kept until a draft is written from them; what is waiting, each removable; the draft
  * button; and where a bot or an agent does the same (a key and the API). Works without JavaScript.
  */
+/**
+ * The two models a person's drafts and pictures use (12-13, plan §11b B4): Shared's model picker, on their own account
+ * (Auto, every model with its cost and speed, their own keys and machines). The choice is theirs for that task
+ * everywhere OpenVibe runs it.
+ */
+function modelChoices() {
+    const aiChoice = require('openvibe-shared/ov-ai-choice');
+    const one = (task, label, title) => h`<div class="feed-blog-model"><span class="meta">${title}</span>${raw(aiChoice.render({ task, label, endpoint: '/api/ai/choices', saveEndpoint: '/api/ai/choices' }))}</div>`;
+    return h`<div class="feed-blog-models">${one('blog.draft_post', 'writing a post', 'Writes with')}${one('image.picture', 'pictures', 'Pictures with')}</div>
+<link rel="stylesheet" href="/shared/ov-ai-choice.css"><script src="/shared/ov-ai-choice.js" defer></script>`;
+}
+
 function notesPanel({ blog, notes = [], csrf, aiOn = false }) {
     const line = (n) => {
         if (n.kind === 'link') return n.body.title ? `${n.body.title} (${n.body.url})` : n.body.url;
@@ -101,6 +113,7 @@ function notesPanel({ blog, notes = [], csrf, aiOn = false }) {
     return h`<section class="feed-blog" id="feed">
 <h2>Feed your blog</h2>
 <p class="muted">Drop in notes, links or numbers as things happen. When you are ready, OpenVibe.AI writes a post from them in a friendly voice, as a draft for you to review.</p>
+${aiOn ? modelChoices() : ''}
 <form method="post" action="/write/@${blog.handle}/notes">${csrfField(csrf)}
 <label>Notes <textarea name="notes" maxlength="8000" rows="4" placeholder="What happened, what changed, what you want people to know"></textarea></label>
 <label>Links <textarea name="links" rows="2" placeholder="One address a line (optional)"></textarea></label>
