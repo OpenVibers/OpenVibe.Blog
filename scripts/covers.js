@@ -34,7 +34,7 @@ const opt = (name) => {
         const days = parseInt(opt('remake-days'), 10);
         const remake = Number.isFinite(days) && days > 0;
         const rows = postId ? await store.db.prepare(`${official} AND p.id = ?`).all(postId)
-            : remake ? await store.db.prepare(`${official} AND p.published_at >= ? ORDER BY p.published_at DESC, p.id DESC LIMIT 200`).all(new Date(Date.now() - Math.min(days, 90) * 864e5).toISOString())
+            : remake ? await store.db.prepare(`${official} AND p.published_at >= ? ORDER BY p.published_at DESC, p.id DESC LIMIT 200`).all(Date.now() - Math.min(days, 90) * 864e5)   // published_at is epoch ms (12-13: an ISO string was refused)
             : await store.db.prepare(`${official}
                 AND NOT EXISTS (SELECT 1 FROM blog_post_attachments a
                     WHERE a.entity_id = p.id AND a.role = 'cover' AND a.state <> 'broken')
