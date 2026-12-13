@@ -73,6 +73,8 @@ const opt = (name) => {
         console.log(`${made} of ${rows.length} covers made, ${failed} failed`);
         if (failed) process.exitCode = 1;
     } finally {
+        // 12-13: out within 15 seconds whatever the close does (scripts/patch-notes.js sat idle for 90 minutes twice).
+        setTimeout(() => process.exit(process.exitCode || 0), 15000);
         await closeWithin(() => store.close());
     }
 })().catch((err) => { console.error(err.message); process.exitCode = 1; }).finally(() => {
