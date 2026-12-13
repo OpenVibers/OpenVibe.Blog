@@ -291,3 +291,7 @@ html, body { overflow-x: clip; }
 .feed-blog-actions button.quiet { background: transparent; border: 1px solid var(--border-light, #2c3d5c); color: var(--text-primary); }
 .feed-blog button.link { margin: 0; padding: 0; }
 .feed-blog-actions button { display: inline-flex; width: auto; }
+
+/* The models a person writes and draws with (12-13, plan §11b B4): two of Shared's model chips under the panel's words. */
+.feed-blog-models { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0 4px; }
+.feed-blog-model { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }

@@ -66,15 +66,30 @@ function promptFor({ title, dek, site }) {
     ].join(' ');
 }
 
+/**
+ * Words tesseract is sure of, from its TSV answer: alphabetic, three letters or more, with their confidence.
+ * 12-13: the old rule (any letter at all in the plain answer) called every busy illustration "writing", because sparse
+ * mode reads stray marks as single letters: the covers remake fell back to the plain background on every post (the
+ * owner: "bland, boring"). Measured on busy art without text: no word at 70 or more; with "NEW FEATURES": FEATURES 97;
+ * with a noisy "LAUNCH": a garbled CPO at 85.
+ */
+function wordsOf(tsv) {
+    return String(tsv || '').split('\n').slice(1).map((l) => l.split('\t')).filter((c) => c.length >= 12)
+        .map((c) => ({ conf: Number(c[10]), text: String(c[11] || '').trim() }))
+        .filter((w) => Number.isFinite(w.conf) && /^[A-Za-z]{3,}$/.test(w.text));
+}
+/** Writing on the art: one sure word (80 or more), or two likely ones (70 or more). */
+const hasWriting = (tsv) => { const w = wordsOf(tsv); return w.some((x) => x.conf >= 80) || w.filter((x) => x.conf >= 70).length >= 2; };
+
 /** Detect writing on the background before the post's real screenshot and its text are added. */
 function artHasText(buf) {
     return new Promise((resolve, reject) => {
-        const ocr = execFile('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '11'], {
-            timeout: 10_000,
-            maxBuffer: 64 * 1024,
+        const ocr = execFile('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '11', 'tsv'], {
+            timeout: 15_000,
+            maxBuffer: 1024 * 1024,
         }, (err, stdout) => {
             if (err) return reject(new Error('the artwork text check did not complete'));
-            resolve(/[\p{L}\p{N}]/u.test(stdout));
+            resolve(hasWriting(stdout));
         });
         ocr.stdin.on('error', reject);
         ocr.stdin.end(buf);
@@ -256,4 +271,4 @@ function mediaUploader(config, fetchImpl = globalThis.fetch) {
     return (buf, opts) => objects.upload(buf, { kind: 'file', ...opts });
 }
 
-module.exports = { createCovers, mediaUploader, promptFor, drawnArt, artHasText, COVER_MAX_USD, STYLES, styleFor, conceptMessages };
+module.exports = { createCovers, mediaUploader, promptFor, drawnArt, artHasText, COVER_MAX_USD, STYLES, styleFor, conceptMessages, hasWriting };

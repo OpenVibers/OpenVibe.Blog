@@ -82,7 +82,18 @@ try { sharp = require('sharp'); } catch { sharp = null; }
         if (require('node:child_process').spawnSync('tesseract', ['--version']).status === 0) {
             assert.strictEqual(await artHasText(text), true);
             assert.strictEqual(await artHasText(art), false);
+            // 12-13: busy art with no words is not "writing" (the old any-letter rule refused every illustration).
+            const shapes = Array.from({ length: 220 }, (_, i) => `<circle cx="${(i * 97) % 1600}" cy="${(i * 53) % 900}" r="${6 + (i % 40)}" fill="none" stroke="${['#2dd4bf', '#8b5cf6', '#f472b6', '#e2e8f0'][i % 4]}" stroke-width="${1 + (i % 4)}"/><rect x="${(i * 131) % 1600}" y="${(i * 71) % 900}" width="${8 + (i % 30)}" height="${3 + (i % 9)}" fill="#fbbf24"/>`).join('');
+            const busy = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><rect width="1600" height="900" fill="#0b1220"/>${shapes}</svg>`)).png().toBuffer();
+            assert.strictEqual(await artHasText(busy), false, 'busy art without words passes');
         }
+        // The rule on tesseract's TSV, without tesseract: one sure word, or two likely ones; stray marks are not writing.
+        const { hasWriting } = require('../server/covers');
+        const row = (conf, text) => `5\t1\t1\t1\t1\t1\t10\t10\t50\t20\t${conf}\t${text}`;
+        const tsv = (...rows) => ['level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext', ...rows].join('\n');
+        assert.strictEqual(hasWriting(tsv(row(97, 'FEATURES'))), true);
+        assert.strictEqual(hasWriting(tsv(row(72, 'abc'), row(75, 'def'))), true);
+        assert.strictEqual(hasWriting(tsv(row(95, 'a'), row(60, 'abcdef'), row(90, '|~'), row(-1, ''))), false);
         const inspect = [async () => true, async () => { throw new Error('OCR unavailable'); }];
         for (const checkArt of inspect) {
             const guarded = createCovers({ config: { aiUrl: 'http://ai.test' }, sharp, log: null, checkArt,

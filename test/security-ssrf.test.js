@@ -66,6 +66,7 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
             'server/covers.js': 'OpenVibe.AI\'s /v1/images/generations (OV_AI_INTERNAL_URL, configured) for a post\'s cover; the picture comes back in the answer (b64_json), a URL the provider names is never fetched',
             'server/clients/community.js': 'OpenVibe.Community (configured)',
             'server/desks/desks.js': 'OpenVibe.Food\'s recipe library feed (OV_FOOD_URL, configured; the budget-recipes desk)',
+            'server/http/ai-choices.js': 'OpenVibe.AI\'s /api/v1/choices and /api/v1/me/choices/:task (OV_AI_INTERNAL_URL, configured) for the model picker; the task is one of two fixed names, never a caller URL',
             'server/domain/ai-drafts.js': 'Publishing AI client calls only configured OV_AI_INTERNAL_URL; the devblog adapter adds a task field, never a caller URL',
             'server/clients/media.js': 'OpenVibe.Media (configured)',
             'server/clients/network.js': 'OpenVibe.Network (configured)',
