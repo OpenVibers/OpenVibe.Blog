@@ -95,7 +95,13 @@ async function startNetwork() {
     function serviceToken(client, cap) {
         return signService({ sub: `svc:${client}`, aud: ['openvibe.blog'], cap });
     }
-    return { ...srv, publicPem, grants, directory, addUser, userToken, serviceToken, signService };
+    // A delegated person token, as Network's Connect mints one for a first-party app's /mcp (SDK 0.187).
+    function delegatedToken(u, { scope = 'write', services = ['blog'], by = 'cli_agentkey' } = {}) {
+        const { delegatedClaims } = require('openvibe-sdk/auth/delegated');
+        const claims = delegatedClaims({ user: { id: 1, subject_id: u.subject, username: u.username, display_name: u.display_name }, by, services, scope, issuer });
+        return jwt.sign(claims, privatePem, { algorithm: 'RS256' });
+    }
+    return { ...srv, publicPem, grants, directory, addUser, userToken, serviceToken, signService, delegatedToken };
 }
 
 async function startCommunity({ network }) {
