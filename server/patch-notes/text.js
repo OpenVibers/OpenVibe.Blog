@@ -112,4 +112,23 @@ function sentenceCase(title, entries = []) {
     }).join(' ');
 }
 
-module.exports = { normaliseSubject, intentOf, siteLabel, sentenceCase, INTENTS, WORKSTREAM_TRAILER, PLAYER_TRAILER, USER_FACING, INTERNAL };
+/**
+ * One short idea for a title (12-13, the owner: "title is long af"; a writer sent "Covers that hold their text, badges at
+ * full size, exports that start before they finish"). The first clause of a list or a run-on (before a comma, a
+ * semicolon, a dash or " and "), at most 9 words; null when nothing sensible is left, so the caller keeps its own.
+ */
+function headline(title) {
+    let t = String(title || '').replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '');
+    if (!t) return null;
+    const first = t.split(/\s*[,;]\s*|\s+[—–-]\s+/)[0].trim();
+    if (first.split(' ').length >= 3) t = first;
+    if (t.split(' ').length > 9 || t.length > 60) {
+        const parts = t.split(/\s+and\s+/i);
+        if (parts[0].split(' ').length >= 3) t = parts[0];
+    }
+    const words = t.split(' ');
+    if (words.length > 9) return null;
+    return t;
+}
+
+module.exports = { headline, normaliseSubject, intentOf, siteLabel, sentenceCase, INTENTS, WORKSTREAM_TRAILER, PLAYER_TRAILER, USER_FACING, INTERNAL };

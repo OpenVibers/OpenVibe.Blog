@@ -52,6 +52,14 @@ const entry = (service, sha, subject, body = null) => ({
         assert.ok(/never present one of them as new/.test(brief), 'the brief says an existing feature is not news');
         assert.ok(brief.includes("Antigravity, Google's agent on your own account"), 'each story carries its own changes');
         assert.ok(brief.includes('Voice card:'), 'the voice card always fits');
+        // 12-13 (the owner: "titles … never sound human like and are so overly technical … title is long af"): a short
+        // headline about what people get, one idea, never a list; whatever the writer sends is cut to its first clause.
+        assert.ok(/a headline a person wants to click, 3 to 7 words, at most 48 characters/.test(brief), 'the title rule');
+        assert.ok(/never a list, no commas/.test(brief) && /No technical words/.test(brief));
+        const { headline } = require('../server/patch-notes/text');
+        assert.strictEqual(headline('Covers that hold their text, badges at full size, exports that start before they finish'), 'Covers that hold their text');
+        assert.strictEqual(headline('The search field shows its edge and Stage holds more'), 'The search field shows its edge');
+        assert.strictEqual(headline('Pictures send in one tap'), 'Pictures send in one tap');
     });
 
     await check('a headline that re-announces an October rollout blocks unless this round says it', async () => {

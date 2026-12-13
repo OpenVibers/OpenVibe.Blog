@@ -211,7 +211,7 @@ function briefFor({ map, voice, blog, recent = [] }) {
         '- Vary how sections open: never start two paragraphs the same way (no "The reason is" twice).',
         '',
         'Template, exactly:',
-        '- title: 5–9 words, the promise of this round. No counts, no versions, no "Patch notes:" prefix.',
+        '- title: a headline a person wants to click, 3 to 7 words, at most 48 characters: what they get or can do now, said the way a friend would tell them ("Pictures send in one tap", "Your chat finally looks right", "Go live from your phone"). ONE idea, the best one: never a list, no commas, no semicolons, no "and" joining changes. No technical words (px, export, sync, endpoint, API, cache, badge, render, migration, component), no counts, no versions, no "Patch notes:" prefix.',
         ...(recent.length ? [`- The title is new: it names what is NEW this round and shares no lead word or framing with the recent titles below (never "X lands", "X opens up", "One sign-in …" again when a recent title used it). Recent titles: ${recent.slice(0, 10).map((t) => `"${String(t).slice(0, 90)}"`).join('; ')}.`] : []),
         '- dek: one sentence, 20–35 words, the top two changes and who they are for.',
         '- body: a two-sentence intro; "## The short version" with 3 bullets, each a player outcome that stands alone, from the first stories; then one "## <what changed>" section for EVERY story below, in the order given (the first is the most important), each saying what changed, why, and how to see it. No repository names, no commit subjects, no PR numbers, no "workstream", "pin", "fleet audit" or "shipped" as a noun in the story.',
