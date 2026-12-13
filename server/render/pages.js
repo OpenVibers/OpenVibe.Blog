@@ -292,8 +292,20 @@ ${categories.length ? h`<p class="categories">Filed under ${categories.map((c) =
 </footer>
 </article>
 ${raw(comments ? commentsSection(comments, o) : '')}
+${raw(relatedPlace(post, rev))}
 </div>
 </div>`);
+}
+
+/**
+ * Elsewhere on OpenVibe (plan 10r(c), 12-12): Shared ov-related.js (4.419.0, loaded by the navbar for [data-ov-related]) asks
+ * the Search Fabric for the post's title on the other OpenVibe sites. Only on a public post: an unlisted, members-only or
+ * private post's title never goes to a search.
+ */
+function relatedPlace(post, rev) {
+    const title = String((rev && rev.title) || (post && post.title) || '').trim();
+    if (!title || !post || (post.visibility || 'public') !== 'public') return '';
+    return `<section class="bl-related" data-ov-related data-q="${esc(title)}" data-site="openvibe.blog" data-limit="6"></section>`;
 }
 
 /**
@@ -371,6 +383,7 @@ ${series ? raw(seriesFoot(series)) : ''}
 <p class="meta">Revision ${rev.number}${decisionNote ? h` · ${decisionNote}` : ''} · <a href="${o.jsonUrl}">JSON</a> · <a href="${blogUrl}">More from ${blog.title}</a>${canEdit ? h` · <a href="/write/posts/${post.id}">Edit</a>` : ''}</p>
 </footer>
 ${raw(comments ? commentsSection(comments, o) : '')}
+${raw(relatedPlace(post, rev))}
 </div>
 </article>`);
 }
@@ -411,5 +424,5 @@ function message({ heading, text, action }) {
     return String(h`<section class="message"><h1>${heading}</h1><p>${text}</p>${action ? h`<p><a class="button" href="${action.href}">${action.label}</a></p>` : ''}</section>`);
 }
 
-module.exports = {
+module.exports = { relatedPlace,
     readMinutes, sectionsOf, renderBody, renderMarkdownWithDetails, blogIndex, collection, postPage, membersTeaser, message, sharedGate, postList, categoryTree, time, dateLabel };
