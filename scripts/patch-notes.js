@@ -60,6 +60,9 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
         console.error(`[patch-notes] ${err.message}`);
         process.exitCode = 1;
     } finally {
+        // 12-13: and whatever happens next, out within 15 seconds. Twice a finished --rewrite-recent printed its answer
+        // and then sat idle for 90 minutes (the close below and process.exit never ran to the end); a plain timer does.
+        setTimeout(() => process.exit(process.exitCode || 0), 15000);
         // The pool's end waits for every borrowed connection; one never given back held the process for an hour on
         // 11-29 (--rewrite-recent had finished; the sharing loops kept logging against the closed pool). Five seconds,
         // then out.

@@ -70,6 +70,8 @@ const BUDGETS = {
     'blog.post.update': { minute: 30, hour: 600 },
     // A draft written by OpenVibe.AI is a model run on the network's budget: 5 a minute, 30 an hour.
     'blog.post.ai_draft': { minute: 5, hour: 30 },
+    // Feeding a blog (12-13): notes, links and data a bot or an agent may send in bursts; a draft from them is an AI draft.
+    'blog.notes.add': { minute: 30, hour: 600 },
     // Publishing, scheduling, unpublishing and reviews change what readers, feeds, sitemaps and Search
     // see, and each emits events.
     'blog.post.publish': { minute: 30, hour: 300 },

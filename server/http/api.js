@@ -14,6 +14,10 @@
  *   DELETE /blogs/:handle/members/:subject        blog.member.manage
  *   GET    /blogs/:handle/posts                   public list; ?all=1 drafts too (members; services: blog.post.read)
  *   POST   /blogs/:handle/posts                   blog.post.create      (X-OV-Origin: ai → an AI draft that needs review)
+ *   GET    /blogs/:handle/notes                   blog.post.create      what the blog was fed, unused (?all=1 the used too)
+ *   POST   /blogs/:handle/notes                   blog.post.create      { notes, links, data, label, draft?, topic? }
+ *   DELETE /blogs/:handle/notes/:id               blog.post.create      an unused one
+ *   POST   /blogs/:handle/notes/draft             blog.post.create      { topic?, ids? } an AI draft from them
  *   GET    /blogs/:handle/feed                    blog.feed.read        the blog's JSON Feed (public posts only)
  *   GET    /posts/:id                             blog.post.read        (readers of published posts need nothing)
  *   PATCH  /posts/:id                             blog.post.update      content → new revision (expected_revision)
@@ -272,6 +276,37 @@ function createApi(ctx) {
         const { post, revision } = await ctx.aiDrafts.draft(req.viewer, blog, req.body || {}, tp(req));
         await after(null, post.id, req);
         return { post: await postDto(post, { full: true }), revision: revision.number };
+    }, 201));
+
+    // Feed your blog (12-13, plan §11b B3; server/domain/notes.js): notes, links and data from a person, their key or
+    // their agent, kept until a draft is written from them. draft: true writes it at once.
+    const recentTitles = async (blog) => (await reading.feedItems(blog, { limit: 5 }).catch(() => [])).map((i) => i && i.title).filter(Boolean);
+    router.get('/blogs/:handle/notes', guard('blog.post.create'), run(async (req, res) => {
+        const blog = await mustBlog(req);
+        privateNoStore(res);
+        return { notes: await ctx.notes.list(req.viewer, blog, { all: req.query.all === '1' }) };
+    }));
+    const draftBudget = B('blog.post.ai_draft');
+    router.post('/blogs/:handle/notes', guard('blog.post.create'), B('blog.notes.add'), jsonBody, (req, res, next) => (req.body && req.body.draft === true ? draftBudget(req, res, next) : next()), run(async (req) => {
+        const blog = await mustBlog(req);
+        const input = req.body || {};
+        const kept = await ctx.notes.add(req.viewer, blog, input);
+        if (input.draft !== true) return { notes: kept };
+        const { post, revision, used } = await ctx.notes.draft(req.viewer, blog, { topic: input.topic, ids: kept.map((n) => n.id), recent: await recentTitles(blog) });
+        await after(null, post.id, req);
+        return { notes: kept, used, post: await postDto(post, { full: true }), revision: revision.number };
+    }, 201));
+    router.delete('/blogs/:handle/notes/:id', guard('blog.post.create'), B('blog.notes.add'), run(async (req) => {
+        const blog = await mustBlog(req);
+        if (!await ctx.notes.remove(req.viewer, blog, req.params.id)) throw new ApiError(404, 'notes.not_found', 'No unused note with that id on this blog');
+        return { removed: req.params.id };
+    }));
+    router.post('/blogs/:handle/notes/draft', guard('blog.post.create'), B('blog.post.ai_draft'), jsonBody, run(async (req) => {
+        const blog = await mustBlog(req);
+        const input = req.body || {};
+        const { post, revision, used } = await ctx.notes.draft(req.viewer, blog, { topic: input.topic, ids: input.ids, recent: await recentTitles(blog) });
+        await after(null, post.id, req);
+        return { used, post: await postDto(post, { full: true }), revision: revision.number };
     }, 201));
 
     router.post('/blogs/:handle/posts', guard('blog.post.create'), B('blog.post.create'), jsonBody, run(async (req) => {

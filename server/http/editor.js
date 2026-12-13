@@ -155,7 +155,10 @@ function createEditorRoutes(ctx) {
         const list = await posts.listForDashboard(blog, req.viewer);
         const heads = new Map(await Promise.all(list.map(async (p) => [p.id, ((await posts.head(p)) || { fields: {} }).fields])));
         const defaultAudience = sharing ? await sharing.defaultOf(req.viewer.subject, 'post') : 'public';
-        page(req, res, blog.title, editor.blogDashboard({ blog, posts: list, heads, role: await access.effectiveRole(store, req.viewer, blog) || 'staff', csrf: csrf(req), message: flashOf(req), publicUrl: publication.blogPath(blog), defaultAudience }));
+        // Feed your blog (12-13): the panel for those who may write here.
+        const waiting = ctx.notes ? await ctx.notes.list(req.viewer, blog).catch(() => null) : null;
+        const notesHtml = waiting ? editor.notesPanel({ blog, notes: waiting, csrf: csrf(req), aiOn: Boolean(ctx.aiDrafts && ctx.aiDrafts.enabled) }) : '';
+        page(req, res, blog.title, editor.blogDashboard({ blog, notesHtml, posts: list, heads, role: await access.effectiveRole(store, req.viewer, blog) || 'staff', csrf: csrf(req), message: flashOf(req), publicUrl: publication.blogPath(blog), defaultAudience }));
     }));
 
     router.get('/@:handle/new', wrap(async (req, res) => {
@@ -164,6 +167,36 @@ function createEditorRoutes(ctx) {
         const aiForm = ctx.aiDrafts && ctx.aiDrafts.enabled ? editor.aiDraftForm({ blog, csrf: csrf(req) }) : '';
         const defaultVisibility = sharing ? await sharing.defaultOf(req.viewer.subject, 'post') : 'public';
         page(req, res, 'New post', `<p><a href="/write/@${esc(blog.handle)}">${glyphs.svg('arrow-left', { size: 14 })} ${esc(blog.title)}</a></p><h1>New post</h1>${aiForm}${editor.postForm({ blog, post: null, head: null, terms: {}, series: null, csrf: csrf(req), action: `/write/@${blog.handle}/new`, defaultVisibility })}`);
+    }));
+
+    // Feed your blog (12-13, plan §11b B3): keep notes and links; write a draft from what is waiting; remove one.
+    router.post('/@:handle/notes', wrap(async (req, res) => {
+        const blog = await blogFor(req);
+        if (!blog || !ctx.notes) return notFound(req, res);
+        const b = req.body || {};
+        const links = String(b.links || '').split(/\s*\n\s*/).map((l) => l.trim()).filter(Boolean);
+        const kept = await ctx.notes.add(req.viewer, blog, { notes: String(b.notes || ''), links });
+        if (b.then === 'draft' && ctx.aiDrafts && ctx.aiDrafts.enabled) {
+            const recent = (await ctx.reading.feedItems(blog, { limit: 5 }).catch(() => [])).map((i) => i && i.title).filter(Boolean);
+            const { post } = await ctx.notes.draft(req.viewer, blog, { recent });
+            await effects.after(null, post, req.ov);
+            return res.redirect(303, `/write/posts/${post.id}?saved=${encodeURIComponent('AI draft written from what you fed the blog. It stays a draft until you review and publish it.')}`);
+        }
+        res.redirect(303, `/write/@${encodeURIComponent(blog.handle)}?saved=${encodeURIComponent(`Kept ${kept.length} ${kept.length === 1 ? 'thing' : 'things'} for the next post.`)}#feed`);
+    }));
+    router.post('/@:handle/notes/draft', wrap(async (req, res) => {
+        const blog = await blogFor(req);
+        if (!blog || !ctx.notes || !ctx.aiDrafts || !ctx.aiDrafts.enabled) return notFound(req, res);
+        const recent = (await ctx.reading.feedItems(blog, { limit: 5 }).catch(() => [])).map((i) => i && i.title).filter(Boolean);
+        const { post } = await ctx.notes.draft(req.viewer, blog, { recent });
+        await effects.after(null, post, req.ov);
+        res.redirect(303, `/write/posts/${post.id}?saved=${encodeURIComponent('AI draft written from what you fed the blog. It stays a draft until you review and publish it.')}`);
+    }));
+    router.post('/@:handle/notes/:id/remove', wrap(async (req, res) => {
+        const blog = await blogFor(req);
+        if (!blog || !ctx.notes) return notFound(req, res);
+        await ctx.notes.remove(req.viewer, blog, req.params.id);
+        res.redirect(303, `/write/@${encodeURIComponent(blog.handle)}#feed`);
     }));
 
     // Draft with AI: the draft is AI-authored and stays a noindex draft until someone reviews it.

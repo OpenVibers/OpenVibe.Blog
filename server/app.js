@@ -114,12 +114,14 @@ async function createApp(opts = {}) {
     const changelogTagger = opts.changelogTagger || (opts.changelog ? null : require('./changelog/tagger').createChangelogTagger({ config, fetchImpl, log }));
     const changelog = opts.changelog || require('./changelog').createChangelog({ config, store, blogs, posts, reading, tagger: changelogTagger, patchNotes, fetchImpl, log });
     const devblog = require('./devblog').createDevblog({ config, store, blogs, posts, access, aiDrafts, media, log });
+    // Feed your blog (12-13, plan §11b B3): notes, links and data kept until a draft is written from them.
+    const notes = opts.notes || require('./domain/notes').createNotes({ store, access, aiDrafts });
     if (changelog.attachDevblog) changelog.attachDevblog(devblog);
     if (patchNotes.attach) patchNotes.attach({ changelog });
     posts.setPublishGate(patchNotes.gate);
     // The AI desks (server/desks/): digests from Sources' items and the satire desk, beside the blogs.
     const desks = opts.desks || require('./desks/desks').createDesks({ config, store, fetchImpl, log });
-    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys };
+    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes };
 
     const app = express();
     app.disable('x-powered-by');

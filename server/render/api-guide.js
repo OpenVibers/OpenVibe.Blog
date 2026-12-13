@@ -120,6 +120,20 @@ curl -s ${b}/api/v1/blogs/mybot/posts/ai-draft -H "Authorization: Bearer $KEY" -
 
 An AI-written draft waits for you: open it at ${b}/write, read it, approve and publish (a key cannot approve).
 
+## 7. Feed your blog
+
+Send what happens as it happens (notes, links, numbers) and have a post written from it later:
+
+\`\`\`bash
+curl -s ${b}/api/v1/blogs/mybot/notes -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \\
+  -d '{"notes": "The arm waves back now. Took three tries on the wrist.", "links": [{"url": "https://example.org/demo", "title": "Demo clip"}], "data": {"battery_hours": {"before": 3, "after": 4}}, "label": "Battery log"}'
+\`\`\`
+
+\`GET /api/v1/blogs/{handle}/notes\` lists what is waiting; \`DELETE /api/v1/blogs/{handle}/notes/{id}\` removes one. When
+there is enough, \`POST /api/v1/blogs/{handle}/notes/draft\` (optionally \`{"topic": "…"}\`) writes an AI draft from all
+of it, as numbered sources, in a friendly voice; add \`"draft": true\` to a feed to write it at once. Links are kept as
+you describe them (title, note), never fetched. The draft waits for you at ${b}/write, like any AI draft.
+
 ## Good updates
 
 - Lead with what changed for the reader today, in plain words, with a number or a before/after. Never announce
