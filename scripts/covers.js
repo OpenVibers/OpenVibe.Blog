@@ -6,6 +6,7 @@
  *   node scripts/covers.js --backfill 20 --drawn
  *   node scripts/covers.js --post pst_… --drawn
  *   node scripts/covers.js --backfill 20 --dry-run
+ *   node scripts/covers.js --remake-days 30      # replace the covers of the last 30 days' posts (covers v2, 12-13)
  *
  * Use the Blog service environment. --drawn uses local artwork without requesting AI.
  */
@@ -30,7 +31,10 @@ const opt = (name) => {
         const n = Math.max(1, Math.min(60, parseInt(opt('backfill'), 10) || 7));
         const official = `SELECT p.id FROM blog_posts p JOIN blogs b ON b.id = p.blog_id
             WHERE b.kind = 'official' AND p.state = 'published' AND p.visibility = 'public'`;
+        const days = parseInt(opt('remake-days'), 10);
+        const remake = Number.isFinite(days) && days > 0;
         const rows = postId ? await store.db.prepare(`${official} AND p.id = ?`).all(postId)
+            : remake ? await store.db.prepare(`${official} AND p.published_at >= ? ORDER BY p.published_at DESC, p.id DESC LIMIT 200`).all(new Date(Date.now() - Math.min(days, 90) * 864e5).toISOString())
             : await store.db.prepare(`${official}
                 AND NOT EXISTS (SELECT 1 FROM blog_post_attachments a
                     WHERE a.entity_id = p.id AND a.role = 'cover' AND a.state <> 'broken')
@@ -57,7 +61,7 @@ const opt = (name) => {
                 const viewer = { kind: 'service', service: 'svc:patch-notes', origin: 'ai', subject: post.author_subject || null };
                 const r = await covers.make(viewer, post, {
                     title, dek: summary, site, shot: shot ? { mediaId: shot.media_id } : null,
-                    drawnOnly: args.includes('--drawn'), ifMissing: !postId,
+                    drawnOnly: args.includes('--drawn'), ifMissing: !postId && !remake,
                 });
                 if (r.mediaId) made++;
                 else console.log(`${id}: ${r.skipped}`);
