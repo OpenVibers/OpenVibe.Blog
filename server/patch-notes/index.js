@@ -116,7 +116,9 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
                 }, { traceparent });
                 if (ai && ai.output && String(ai.output.body_markdown || '').trim()) {
                     det.body = mergeAi(ai.output.body_markdown, det, card);
-                    det.title = require('./text').sentenceCase(clean(ai.output.title, 200), list) || det.title;
+                    // One short idea a person wants to click (12-13): a list or a run-on keeps only its first clause.
+                    const said = require('./text').headline(clean(ai.output.title, 200));
+                    det.title = (said && require('./text').sentenceCase(said, list)) || det.title;
                     det.dek = clean(ai.output.dek, 400) || det.dek;
                     if (Array.isArray(ai.output.tags)) det.tags = ['patch-notes', ...ai.output.tags.map((t) => clean(t, 50)).filter(Boolean)].slice(0, 8);
                     usedAi = true;
