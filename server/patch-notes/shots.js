@@ -127,7 +127,9 @@ function dayOf(date) {
     const d = new Date(`${String(date || '').slice(0, 10)}T12:00:00Z`);
     return Number.isFinite(+d) ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` : '';
 }
-const SITE = (service) => String(service || '').replace(/(^|[-_])([a-z])/g, (m, sep, c) => (sep ? ' ' : '') + c.toUpperCase());
+// A site's own name where plain capitals get it wrong (12-13, the owner's phone: "Ai's home").
+const NAMES = { ai: 'AI', vip: 'VIP', 'media-hub': 'Video', openre: 'OpenRestream' };
+const SITE = (service) => NAMES[service] || String(service || '').replace(/(^|[-_])([a-z])/g, (m, sep, c) => (sep ? ' ' : '') + c.toUpperCase());
 function placeOf(shot) {
     const m = (shot && shot.metadata) || {};
     const site = m.service ? SITE(m.service) : '';
@@ -173,6 +175,27 @@ function altFor({ mode, whatWasWrong = null, whatChanged = null, viewport = 'pho
  * `max`, one per page (a page's phone and desktop shots are one page: the more changed of the two).
  * Candidates: { key: "service|path|viewport", ratio, mode, before, after }.
  */
+/**
+ * Is a captured page about this story? (12-13, the owner, of a published post: "I don't think this is showing the right
+ * screenshot for the right page or area the blog is detailing": a story about the badge in Live's stream chat, which also
+ * named openvibe.ai, showed openvibe.ai's home, Exchange's front page, because any page of any site a story names could be
+ * picked and the most-changed one won.) A page goes with a story only when that site's own entries in the story are about
+ * it: the home when one of them says home (or front page, landing, hero), another page when one of them names it (its
+ * path's words, "/rundown" -> "rundown"). Nothing relevant: no picture, never a wrong one. key: "service|path|viewport".
+ */
+const HOME_WORDS = /\b(home ?page|home|front page|landing|hero)\b/i;
+function relevantPage(story, key) {
+    const [svc, p] = String(key || '').split('|');
+    const own = ((story && story.entries) || []).filter((e) => e && e.service === svc);
+    if (!own.length) return false;
+    const words = own.map((e) => String(e.subject || '')).join(' \n ').toLowerCase();
+    const path = String(p || '/').split(/[?#]/)[0];
+    if (path === '/' || path === '') return HOME_WORDS.test(words);
+    const parts = path.split('/').filter((x) => x && x.length >= 3 && !x.startsWith('@') && !/^\d+$/.test(x))
+        .map((x) => decodeURIComponent(x).replace(/[-_]+/g, ' ').toLowerCase());
+    return parts.length > 0 && parts.some((x) => words.includes(x) || (x.endsWith('s') && words.includes(x.slice(0, -1))));
+}
+
 function pickStoryShots(cands, max = 2) {
     const byPage = new Map();
     for (const c of cands || []) {
@@ -186,4 +209,4 @@ function pickStoryShots(cands, max = 2) {
     return ranked.filter((c, i) => i === 0 || c.mode === 'both').slice(0, Math.max(1, max));
 }
 
-module.exports = { DIFF_THRESHOLD, decodePng, diffRatio, groupKey, pickPair, decide, captionFor, plainCaption, altFor, pickStoryShots };
+module.exports = { DIFF_THRESHOLD, decodePng, diffRatio, groupKey, pickPair, decide, captionFor, plainCaption, altFor, pickStoryShots, relevantPage };
