@@ -46,7 +46,7 @@ function createDeskRoutes(ctx) {
     }
 
     function notFound(req, res) {
-        send(req, res, 404, { title: 'Not found', body: pages.message({ heading: 'Not found', text: 'There is no desk post at this address.', action: { href: '/desks', label: 'All AI desks' } }) }, { cacheable: false });
+        send(req, res, 404, { title: 'Not found', styles: ['kit.css'], body: pages.message({ status: 404, heading: 'Not found', text: 'There is no desk post at this address.', action: { href: '/desks', label: 'All AI desks' } }) }, { cacheable: false });
     }
 
     const deskOf = (req) => catalog.byKey(req.params.desk);
@@ -148,8 +148,8 @@ function createDeskRoutes(ctx) {
 
     for (const action of ['hide', 'show']) {
         router.post(`/desks/:desk/:slug/${action}`, express.urlencoded({ extended: false, limit: '8kb' }), wrap(async (req, res) => {
-            if (!isStaff(req)) return send(req, res, 403, { title: 'Staff only', body: pages.message({ heading: 'Staff only', text: 'Only OpenVibe staff can hide or show a desk post.' }) }, { cacheable: false });
-            if (!checkCsrf(config, req.viewer, req.body && req.body._csrf)) return send(req, res, 403, { title: 'Form expired', body: pages.message({ heading: 'Form expired', text: 'Reload the page and try again.' }) }, { cacheable: false });
+            if (!isStaff(req)) return send(req, res, 403, { title: 'Staff only', styles: ['kit.css'], body: pages.message({ status: 403, heading: 'Staff only', text: 'Only OpenVibe staff can hide or show a desk post.' }) }, { cacheable: false });
+            if (!checkCsrf(config, req.viewer, req.body && req.body._csrf)) return send(req, res, 403, { title: 'Form expired', styles: ['kit.css'], body: pages.message({ status: 403, heading: 'Form expired', text: 'Reload the page and try again.' }) }, { cacheable: false });
             const { desk, post } = await postOf(req);
             if (!post) return notFound(req, res);
             await desks.setHidden(post, action === 'hide', { by: req.viewer.subject, reason: req.body.reason });

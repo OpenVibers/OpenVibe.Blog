@@ -420,8 +420,20 @@ function sharedGate({ id, signedInAs = null, signInUrl = '/auth/login' }) {
 </section>`);
 }
 
-function message({ heading, text, action }) {
-    return String(h`<section class="message"><h1>${heading}</h1><p>${text}</p>${action ? h`<p><a class="button" href="${action.href}">${action.label}</a></p>` : ''}</section>`);
+/**
+ * A page with one thing to say (not found, staff only, a form that expired) is openvibe-shared's kit.gone (12-13, the
+ * owner, of a not-found page on a phone: "the button styles are lame, need icons, and the overall layout and design for
+ * these kinda pages needs overhaul"): its icon by what happened, the way on given first and the blog's home with their
+ * icons, and a report link. The page links kit.css (send's styles).
+ */
+function message({ heading, text, action, status = null, icon = null }) {
+    const code = Number(status) || null;
+    const ic = icon || (code === 401 || code === 403 ? 'lock' : code && code >= 500 ? 'alert' : 'link-off');
+    const actions = [];
+    if (action && action.href) actions.push({ href: action.href, label: action.label, icon: action.icon });
+    if (!actions.some((a) => a.href === '/')) actions.push({ href: '/', label: 'The OpenVibe blog', icon: 'home' });
+    return kit.gone({ status: code, title: heading, text, icon: ic, actions,
+        report: code === 404 ? { href: 'https://openvibe.help/tickets/new?site=openvibe.blog', label: 'Report a broken link' } : null });
 }
 
 module.exports = { relatedPlace,
