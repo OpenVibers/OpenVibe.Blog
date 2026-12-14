@@ -171,6 +171,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             for (const [key, list] of groups) {
                 const service = String(key).split('|')[0];
                 if (!story.sites || !story.sites.includes(service)) continue;
+                if (!shotsMod.relevantPage(story, key)) continue;   // only a page this story is about (12-13)
                 const pair = shotsMod.pickPair(list, at);
                 if (!pair.after) continue;
                 let ratio = 1;
