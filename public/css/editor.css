@@ -70,7 +70,7 @@ html[data-ov-motion="off"] .ed-switch input, html[data-ov-motion="off"] .ed-swit
 .ed-media { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .ed-media li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ed-media-name { min-width: 0; overflow-wrap: anywhere; font-size: .85rem; }
-.ed-danger > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--danger, #ef4444); list-style: none; }
+.ed-danger > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--danger-text, var(--danger, #ef4444)); list-style: none; }
 .ed-danger > summary::-webkit-details-marker { display: none; }
 .ed-danger button.danger { margin-top: 10px; min-height: 44px; border-radius: 10px; }
 .ed-review { margin: 0 0 16px; border-color: var(--warning, #f59e0b); }
