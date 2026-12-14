@@ -75,9 +75,9 @@ function createPublicRoutes(ctx) {
     }
 
     function messagePage(req, res, status, heading, text, action) {
-        send(req, res, status, { title: heading, decision: pageDecision(req.path, { indexable: false }), body: pages.message({ heading, text, action }) });
+        send(req, res, status, { title: heading, decision: pageDecision(req.path, { indexable: false }), styles: ['kit.css'], body: pages.message({ heading, text, action, status }) });
     }
-    const notFound = (req, res) => messagePage(req, res, 404, 'Not found', 'There is nothing at this address.', { href: '/', label: 'The OpenVibe blog' });
+    const notFound = (req, res) => messagePage(req, res, 404, 'Page not found', 'There is nothing at this address on the OpenVibe blog. The link may be old or mistyped, or the post was removed.', { href: '/', label: 'The OpenVibe blog', icon: 'home' });
 
     // The highest page a listing will query: a pathological ?page= must never reach LIMIT's OFFSET.
     const MAX_PAGE = 10000;
