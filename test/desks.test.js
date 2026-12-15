@@ -72,7 +72,19 @@ function stub(handler) {
     // OpenVibe.AI: blog.write_digest and blog.write_satire.
     const runs = [];
     let mode = 'ok';
+    // publishing.review_cited (the AI editor, 12-15) answers on its own list: down until a check turns it on.
+    const reviews = [];
+    let review = 'down';
     const ai = await stub((req, body) => {
+        if (req.method === 'POST' && req.url.startsWith('/api/v1/runs') && body.workflow === 'publishing.review_cited') {
+            reviews.push(body);
+            const id = `rev_${reviews.length}`;
+            if (review === 'down') return { status: 201, body: { run: { id, status: 'failed', error: { code: 'ai.unavailable', detail: 'down' } } } };
+            const output = review === 'approve'
+                ? { decision: 'approved', problems: [], note: 'Every paragraph says what its items say.', citations: [0], gaps: [] }
+                : { decision: 'rejected', problems: [{ text: 'Two agencies announced things: item 1 says one.', citations: [0] }], note: 'One claim goes beyond its item.', citations: [0], gaps: [] };
+            return { status: 201, body: { run: { id, status: 'succeeded', workflow: { key: body.workflow, version: 1 }, synthetic: false, provenance: { model: 'gpt-test' }, output } } };
+        }
         if (req.method === 'POST' && req.url.startsWith('/api/v1/runs')) {
             runs.push(body);
             const id = `run_${runs.length}`;
@@ -203,6 +215,33 @@ function stub(handler) {
         assert.deepStrictEqual([json.post.authorship.mode, json.post.authorship.reviewed, json.post.sources.length], ['ai', false, 3]);
         assert.strictEqual((await t.get('/desks/food/2026-10-19')).status, 404, 'hidden: not for readers');
         assert.strictEqual((await t.get('/desks/nope')).status, 404);
+    });
+
+    await check('the AI editor checks a digest against its items: approved, it, its desk and the index are indexed; satire never', async () => {
+        review = 'approve';
+        const before = reviews.length;
+        const n = await desks.editorSweep({ limit: 10 });
+        assert.ok(n >= 1, `reviewed ${n}`);
+        const asked = reviews.slice(before);
+        assert.ok(asked.length >= 1 && asked.every((r) => r.input.site === 'OpenVibe.Blog' && r.input.sources.length && r.input.sources.every((x) => x.content)),
+            'each source goes with the text its writer saw');
+        assert.ok(asked.every((r) => r.input.paragraphs.every((p) => p.text && Array.isArray(p.citations))));
+        assert.ok(!asked.some((r) => /Is This Real/.test(r.input.kind)), 'satire is never reviewed');
+        const page = await t.get('/desks/hosting/2026-10-12');
+        assert.strictEqual(page.headers.get('x-robots-tag'), null, 'no noindex header');
+        assert.match(page.text, /<meta name="robots" content="index/);
+        assert.match(page.text, /Checked by OpenVibe(&#39;|&#x27;|')s AI editor against the items it cites/);
+        assert.strictEqual((await t.get('/desks/hosting')).headers.get('x-robots-tag'), null, 'its desk page');
+        // The news digest cites an item Sources removed (above): nothing to check it against, so it stays noindex.
+        assert.match((await t.get('/desks/news/2026-10-14')).headers.get('x-robots-tag') || '', /noindex/, 'items gone: not indexed');
+        assert.strictEqual((await t.get('/desks')).headers.get('x-robots-tag'), null, 'the desks index');
+        assert.match((await t.get(`/desks/satire/${satire.slug}`)).headers.get('x-robots-tag') || '', /noindex/, 'satire stays noindex');
+        const map = (await t.get('/sitemaps/blogs.xml')).text;
+        assert.ok(map.includes('/desks/hosting/2026-10-12</loc>') && map.includes('/desks/hosting</loc>') && map.includes('/desks</loc>'), 'in the sitemap');
+        assert.ok(!map.includes('/desks/news/2026-10-14</loc>'), 'not the one whose items are gone');
+        assert.ok(!map.includes('/desks/satire'), 'satire is never listed');
+        assert.strictEqual((await t.get('/desks/hosting/2026-10-12.json')).json().post.authorship.reviewed, true);
+        assert.strictEqual(await desks.editorSweep(), 0, 'nothing reviewed twice');
     });
 
     await check('staff hide a post and show it again; a member cannot', async () => {

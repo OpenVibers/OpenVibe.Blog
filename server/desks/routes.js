@@ -8,7 +8,8 @@
  *   GET  /desks/:desk/:slug              one post (…/:slug.json: the same post as data)
  *   POST /desks/:desk/:slug/hide|show    staff (Network admins): take a post down or put it back
  *
- * Every page is noindex (AI text no person reviewed) and, for an anonymous visitor, publicly cacheable for a minute.
+ * A digest OpenVibe's AI editor approved (desks.js editorSweep) is indexed, and so is a desk page or the desks index holding
+ * one (12-15); everything else, satire included, is noindex. For an anonymous visitor, publicly cacheable for a minute.
  */
 const express = require('express');
 const seo = require('openvibe-publishing/seo');
@@ -31,18 +32,21 @@ function createDeskRoutes(ctx) {
     const abs = (p) => `${config.baseUrl}${p}`;
     const isStaff = (req) => Boolean(req.viewer && req.viewer.staff);
 
-    function decision(path) {
-        return seo.evaluate({ state: 'draft', visibility: 'public', canonicalUrl: seo.canonicalUrl(config.baseUrl, path, { query: ['page'] }), wordCount: 0, noindex: true },
+    function decision(path, indexable = false) {
+        return seo.evaluate({ state: indexable ? 'published' : 'draft', visibility: 'public', canonicalUrl: seo.canonicalUrl(config.baseUrl, path, { query: ['page'] }), wordCount: 0, noindex: !indexable },
             { policy: { minWords: 0 }, now: store.now() });
     }
+    // A digest the AI editor approved; satire never is.
+    const approved = (desk, post) => Boolean(desk && !desk.satire && post && post.status === 'published' && post.review_decision === 'approved');
 
-    function send(req, res, status, page, { cacheable = true } = {}) {
+    function send(req, res, status, page, { cacheable = true, indexable = false } = {}) {
         res.vary('Cookie');
         res.vary('Authorization');
         const anon = req.viewer.kind === 'anonymous';
+        const open = indexable && status === 200;
         res.set('Cache-Control', cache.htmlHeaders(cacheable && anon && status === 200 ? { maxAge: 60 } : { private: true }));
-        res.set('X-Robots-Tag', 'noindex, follow');
-        res.status(status).type('html').send(renderPage({ ...page, decision: page.decision || decision(req.path), viewer: req.viewer, config, path: req.originalUrl }));
+        if (!open) res.set('X-Robots-Tag', 'noindex, follow');
+        res.status(status).type('html').send(renderPage({ ...page, decision: page.decision || decision(req.path, open), viewer: req.viewer, config, path: req.originalUrl }));
     }
 
     function notFound(req, res) {
@@ -56,12 +60,13 @@ function createDeskRoutes(ctx) {
     ];
 
     router.get('/desks', wrap(async (req, res) => {
+        const latest = await desks.latest();
         send(req, res, 200, {
             title: 'AI desks',
-            description: 'Niche blogs written by AI from the data OpenVibe.Sources collects, and a satire column. Labelled, cited, never indexed.',
+            description: 'Niche blogs written by AI from the data OpenVibe.Sources collects, and a satire column. Labelled and cited; a digest is indexed once OpenVibe\'s AI editor has checked it against its items.',
             canonical: abs('/desks'),
-            body: render.index({ latest: await desks.latest() }),
-        });
+            body: render.index({ latest }),
+        }, { indexable: [...latest.values()].some((p) => approved(catalog.byKey(p.desk), p)) });
     }));
 
     async function feed(req, res, kind) {
@@ -104,7 +109,7 @@ function createDeskRoutes(ctx) {
             title: desk.title, description: desk.about, canonical: abs(pager.page === 1 ? path : `${path}?page=${pager.page}`),
             feeds: feedsOf(desk), prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
             body: render.deskPage({ desk, posts, pager, staff }), styles: ['kit.css'],
-        }, { cacheable: !staff });
+        }, { cacheable: !staff, indexable: posts.some((p) => approved(desk, p)) });
     }));
 
     async function postOf(req) {
@@ -119,7 +124,7 @@ function createDeskRoutes(ctx) {
         id: p.id, desk: desk.key, desk_title: desk.title, satire: Boolean(desk.satire), slug: p.slug, url: abs(`/desks/${desk.key}/${p.slug}`),
         title: p.title, dek: p.dek, published_at: new Date(p.published_at).toISOString(),
         period: desk.satire ? null : { from: new Date(p.period_from).toISOString(), to: new Date(p.period_to).toISOString() },
-        authorship: { mode: 'ai', reviewed: false, workflow: desk.satire ? 'blog.write_satire' : 'blog.write_digest', run_id: p.run_id, model: p.model },
+        authorship: { mode: 'ai', reviewed: approved(desk, p), reviewer: approved(desk, p) ? 'ai_editor' : null, workflow: desk.satire ? 'blog.write_satire' : 'blog.write_digest', run_id: p.run_id, model: p.model },
         ...(desk.satire ? { body_markdown: p.body.markdown, tags: p.body.tags || [] } : { sections: p.body.sections, gaps: p.body.gaps || [], sources: p.sources }),
     });
 
@@ -143,7 +148,7 @@ function createDeskRoutes(ctx) {
             type: 'article', feeds: feedsOf(desk),
             published: new Date(post.published_at).toISOString(),
             body: render.postPage({ desk, post, staff, csrf: staff ? csrfToken(config, req.viewer) : '' }),
-        }, { cacheable: !staff && post.status === 'published' });
+        }, { cacheable: !staff && post.status === 'published', indexable: approved(desk, post) });
     }));
 
     for (const action of ['hide', 'show']) {

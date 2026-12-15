@@ -174,6 +174,17 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
             }
         }
         for (const [path, lastmod] of terms) entries.push({ loc: abs(path), lastmod, decision: listing(path) });
+        // AI desk digests OpenVibe's AI editor approved (server/desks/desks.js editorSweep), their desk pages and the
+        // desks index: the pages that say index (12-15). Satire is never approved.
+        const deskPosts = await db.prepare("SELECT desk, slug, published_at, reviewed_at FROM blog_desk_posts WHERE status = 'published' AND review_decision = 'approved' AND desk <> 'satire' ORDER BY published_at DESC LIMIT 5000").all();
+        const deskNewest = new Map();
+        for (const d of deskPosts) {
+            const t = Number(d.reviewed_at || d.published_at);
+            entries.push({ loc: abs(`/desks/${d.desk}/${d.slug}`), lastmod: t, decision: listing(`/desks/${d.desk}/${d.slug}`) });
+            if (!deskNewest.has(d.desk) || deskNewest.get(d.desk) < t) deskNewest.set(d.desk, t);
+        }
+        for (const [desk, t] of deskNewest) entries.push({ loc: abs(`/desks/${desk}`), lastmod: t, decision: listing(`/desks/${desk}`) });
+        if (deskNewest.size) entries.push({ loc: abs('/desks'), lastmod: Math.max(...deskNewest.values()), decision: listing('/desks') });
         xml(res, seo.sitemap(entries).files[0]);
     });
 
