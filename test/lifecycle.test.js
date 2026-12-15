@@ -101,7 +101,11 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         const jf = (await t.get('/@alice/feed.json')).json();
         assert.strictEqual(jf.items[0].url, 'https://openvibe.blog/@alice/first-light');
         assert.match((await t.get('/sitemaps/posts.xml')).text, /@alice\/first-light/);
-        assert.match((await t.get('/sitemaps/blogs.xml')).text, /https:\/\/openvibe\.blog\/@alice</);
+        const blogsMap = (await t.get('/sitemaps/blogs.xml')).text;
+        assert.match(blogsMap, /https:\/\/openvibe\.blog\/@alice</);
+        // 12-15: the tag pages and the blog's category pages of its indexable posts are listed too.
+        assert.match(blogsMap, /<loc>https:\/\/openvibe\.blog\/tags\/astronomy<\/loc>/, 'the tag page');
+        assert.match(blogsMap, /<loc>https:\/\/openvibe\.blog\/@alice\/categories\/space<\/loc>/, 'the category page');
         assert.match((await t.get('/@alice/tags/astronomy')).text, /First light/);
         assert.match((await t.get('/tags/astronomy')).text, /First light/);
         // A tag page's description counts its posts and names the newest, so no two tag pages read the same.
