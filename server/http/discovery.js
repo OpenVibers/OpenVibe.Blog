@@ -9,7 +9,7 @@
  *   GET /sitemap.xml            sitemap index over the two sections below
  *   GET /sitemaps/posts.xml     published, public, INDEXABLE posts only (the gate decides), lastmod
  *                               = the published revision's real time
- *   GET /sitemaps/blogs.xml     blog front pages and series pages that have indexable posts
+ *   GET /sitemaps/blogs.xml     blog front pages, series, tag and category pages that have indexable posts
  *
  * Built from the database on every request, never from the viewer: drafts, scheduled, unlisted,
  * members/VIP, private, unpublished, deleted and noindex posts can never appear.
@@ -160,6 +160,20 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
             const path = reading.urls.series(blog, s);
             entries.push({ loc: abs(path), lastmod, decision: listing(path) });
         }
+        // 12-15 (the owner: "anything not offered to search engines is offered"): tag pages across every blog and each
+        // blog's category pages are indexable and were in no sitemap. Each one with an indexable post, dated by its newest.
+        const terms = new Map();   // path -> newest post time
+        for (const e of await postEntries()) {
+            if (!e.decision.indexable) continue;
+            const t = e.rev.createdAt;
+            const cats = blogs.categoryVocabulary(e.blog);
+            for (const term of await store.taxonomy.termsFor(e.post.id)) {
+                if (!term || !term.slug) continue;
+                const path = term.vocabulary === 'tag' ? reading.urls.tag(term) : term.vocabulary === cats ? reading.urls.category(e.blog, term) : null;
+                if (path && (!terms.has(path) || terms.get(path) < t)) terms.set(path, t);
+            }
+        }
+        for (const [path, lastmod] of terms) entries.push({ loc: abs(path), lastmod, decision: listing(path) });
         xml(res, seo.sitemap(entries).files[0]);
     });
 
