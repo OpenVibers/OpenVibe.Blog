@@ -293,6 +293,66 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
     }
 
     let running = false;
+    // The AI editor (12-15, the owner: "make it so anything not offered to search engines is offered and indexable"):
+    // OpenVibe.AI's publishing.review_cited checks a published digest against the items it cites, from the same
+    // snippets its writer saw (blog_desk_items, kept 21 days). An approval indexes the post. Satire is invented and
+    // never reviewed; stub text is never recorded. A post whose items are gone, or that the AI will not review, is
+    // recorded as rejected (it stays noindex), so the sweep never sticks on it.
+    const REVIEW_PER_TICK = 3;
+    const satireKeys = () => catalog.ALL.filter((d) => d.satire).map((d) => d.key);
+    async function recordReview(id, decision, note) {
+        await db.query('UPDATE blog_desk_posts SET review_decision = $2, review_note = $3, reviewed_at = $4 WHERE id = $1 AND review_decision IS NULL',
+            [id, decision, note ? String(note).slice(0, 2000) : null, now()]);
+        return decision;
+    }
+    async function reviewOne(post) {
+        const desk = catalog.byKey(post.desk);
+        if (!desk || desk.satire || post.synthetic || post.status !== 'published' || post.review_decision) return null;
+        const sources = parse(post.sources, []);
+        const ids = sources.map((x) => x && x.item_id).filter(Boolean);
+        const rows = ids.length ? await db.many('SELECT * FROM blog_desk_items WHERE item_id = ANY($1::text[])', [ids]) : [];
+        const byId = new Map(rows.map((r) => [r.item_id, r]));
+        if (!ids.length || byId.size < new Set(ids).size) return await recordReview(post.id, 'rejected', 'The items it cites are no longer kept, so nothing could be checked.');
+        const body = parse(post.body, {});
+        const paragraphs = (Array.isArray(body.sections) ? body.sections : []).flatMap((s) => (s && Array.isArray(s.paragraphs) ? s.paragraphs : (s && s.body ? [{ text: s.body, cites: s.cites }] : []))
+            .map((p) => ({ text: clean(p && p.text, 4000), citations: (Array.isArray(p && p.cites) ? p.cites : []).filter((n) => Number.isInteger(n) && n >= 0 && n < sources.length) })))
+            .filter((p) => p.text).slice(0, 60);
+        if (!paragraphs.length) return await recordReview(post.id, 'rejected', 'No paragraph to check.');
+        let r;
+        try {
+            r = await ai.run('publishing.review_cited', {
+                site: 'OpenVibe.Blog', kind: `${desk.title} digest`, title: clean(post.title, 300) || desk.title, paragraphs,
+                sources: sources.map((x) => {
+                    const it = byId.get(x.item_id);
+                    return { source_type: 'sources.item', source_id: it.item_id, ...(it.url ? { url: it.url } : {}), ...(it.title ? { title: clean(it.title, 500) } : {}), content: snippetOf(it) };
+                }),
+            }, { target: { service: 'blog', type: 'desk_review', id: post.id }, idempotencyKey: `blog.desk-review:${post.id}` });
+        } catch (err) {
+            // A policy refusal is final: recorded as the editor's rejection, never asked again.
+            if (!/^policy\./.test(String(err && err.code || ''))) throw err;
+            return await recordReview(post.id, 'rejected', `OpenVibe's AI editor would not review this post (${String(err.code)}).`);
+        }
+        if (r.synthetic) return null;   // the stub provider's verdict is never recorded
+        const out = r.output || {};
+        const problems = (Array.isArray(out.problems) ? out.problems : []).filter((p) => p && clean(p.text, 300));
+        const decision = out.decision === 'approved' && !problems.length ? 'approved' : 'rejected';
+        const note = [clean(out.note, 600), ...problems.slice(0, 5).map((p) => `- ${clean(p.text, 300)}`)].filter(Boolean).join('\n') || null;
+        return await recordReview(post.id, decision, note);
+    }
+    /** The editor's tick: the newest published digests nobody has reviewed, at most `limit`. */
+    async function editorSweep({ limit = REVIEW_PER_TICK } = {}) {
+        const rows = await db.many(`SELECT * FROM blog_desk_posts WHERE status = 'published' AND NOT synthetic AND review_decision IS NULL
+            AND NOT (desk = ANY($1::text[])) ORDER BY published_at DESC LIMIT $2`, [satireKeys(), limit]);
+        let done = 0;
+        for (const row of rows) {
+            try { if (await reviewOne(row)) done += 1; } catch (err) {
+                log.warn(`[Blog] desk review ${row.id}: ${err.code || err.message}`);
+                if (String(err.code || '').startsWith('ai.')) break;   // AI down or refusing: the next tick tries again
+            }
+        }
+        return done;
+    }
+
     async function tick() {
         if (running) return null;
         running = true;
@@ -300,8 +360,9 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
             const p = await pull();
             p.pulled += await pullFood();
             const written = await compose();
+            const reviewed = await editorSweep();
             await prune();
-            return { ...p, written: written.length };
+            return { ...p, written: written.length, reviewed };
         } catch (err) {
             stats.lastError = err.message;
             log.warn('[Blog] desks tick failed:', err.message);
@@ -315,7 +376,7 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
     return {
         enabled: Boolean(c.enabled && ai.enabled),
         stats,
-        pull, pullFood, compose, tick, prune,
+        pull, pullFood, compose, tick, prune, editorSweep, reviewOne,
         /** Published posts of a desk, newest first (staff also see hidden ones). */
         async list(deskKey, { limit = 20, offset = 0, staff = false } = {}) {
             const states = staff ? ['published', 'hidden'] : ['published'];
