@@ -80,7 +80,12 @@ function stub(handler) {
             reviews.push(body);
             const id = `rev_${reviews.length}`;
             if (review === 'down') return { status: 201, body: { run: { id, status: 'failed', error: { code: 'ai.unavailable', detail: 'down' } } } };
-            const output = review === 'approve'
+            // An answer that does not fit the editor's form (12-15: '/problems/1/text' over 600 characters): 'invalid' always,
+            // 'invalid-first' only on a post's first key.
+            if (review === 'invalid' || (review === 'invalid-first' && !/:r\d+$/.test(body.idempotency_key || ''))) {
+                return { status: 201, body: { run: { id, status: 'failed', error: { code: 'output.invalid', detail: '/problems/1/text must NOT have more than 600 characters' } } } };
+            }
+            const output = review === 'approve' || review === 'invalid-first'
                 ? { decision: 'approved', problems: [], note: 'Every paragraph says what its items say.', citations: [0], gaps: [] }
                 : { decision: 'rejected', problems: [{ text: 'Two agencies announced things: item 1 says one.', citations: [0] }], note: 'One claim goes beyond its item.', citations: [0], gaps: [] };
             return { status: 201, body: { run: { id, status: 'succeeded', workflow: { key: body.workflow, version: 1 }, synthetic: false, provenance: { model: 'gpt-test' }, output } } };
@@ -242,6 +247,49 @@ function stub(handler) {
         assert.ok(!map.includes('/desks/satire'), 'satire is never listed');
         assert.strictEqual((await t.get('/desks/hosting/2026-10-12.json')).json().post.authorship.reviewed, true);
         assert.strictEqual(await desks.editorSweep(), 0, 'nothing reviewed twice');
+    });
+
+    await check('one post\'s failed review never holds the others: asked again an hour later with a new key, rejected after three tries', async () => {
+        const db = t.ctx.store.db;
+        const ids = (await db.many("SELECT id FROM blog_desk_posts WHERE review_decision = 'approved'")).map((r) => r.id);
+        const again = () => db.query('UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL WHERE id = ANY($1::text[])', [ids]);
+        await again();
+        assert.ok(ids.length >= 1, 'an approved digest to ask again');
+        const askedFor = (from) => reviews.slice(from).map((r) => [r.target && r.target.id, r.idempotency_key]);
+        // Every first try fails for the post: the sweep goes on past each one (it used to stop at the first).
+        review = 'invalid-first';
+        let from = reviews.length;
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0);
+        assert.deepStrictEqual(askedFor(from).map((x) => x[0]).sort(), [...ids].sort(), 'each asked once in one sweep');
+        assert.ok(askedFor(from).every(([id, key]) => key === `blog.desk-review:${id}`));
+        from = reviews.length;
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0);
+        assert.strictEqual(reviews.length, from, 'not again within the hour');
+        t.clock.advance(61 * 60_000);
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), ids.length, 'an hour later, all approved');
+        assert.ok((await db.many('SELECT review_decision FROM blog_desk_posts WHERE id = ANY($1::text[])', [ids])).every((r) => r.review_decision === 'approved'));
+        assert.ok(askedFor(from).every(([id, key]) => key === `blog.desk-review:${id}:r1`), 'with a new key: the old one only ever returns the failed run');
+        // A post whose review keeps failing is recorded as the editor's rejection after three tries, and stays noindex.
+        await again();
+        review = 'invalid';
+        await desks.editorSweep({ limit: 10 });
+        t.clock.advance(61 * 60_000);
+        await desks.editorSweep({ limit: 10 });
+        t.clock.advance(61 * 60_000);
+        from = reviews.length;
+        await desks.editorSweep({ limit: 10 });
+        assert.ok(askedFor(from).every(([, key]) => /:r2$/.test(key)), 'the third try');
+        const rows = await db.many('SELECT review_decision, review_note FROM blog_desk_posts WHERE id = ANY($1::text[])', [ids]);
+        assert.ok(rows.every((r) => r.review_decision === 'rejected' && /could not finish a review of this post \(3 tries\)/.test(r.review_note)), JSON.stringify(rows));
+        // OpenVibe.AI itself down still ends the tick at its first post.
+        await again();
+        review = 'down';
+        from = reviews.length;
+        await desks.editorSweep({ limit: 10 });
+        assert.strictEqual(reviews.length - from, 1, 'one ask, then the tick ends');
+        review = 'approve';
+        t.clock.advance(61 * 60_000);
+        await desks.editorSweep({ limit: 10 });
     });
 
     await check('staff hide a post and show it again; a member cannot', async () => {

@@ -299,6 +299,15 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
     // never reviewed; stub text is never recorded. A post whose items are gone, or that the AI will not review, is
     // recorded as rejected (it stays noindex), so the sweep never sticks on it.
     const REVIEW_PER_TICK = 3;
+    // A review whose run failed for that post (its answer did not fit the editor's form, or its input was refused) is
+    // asked again an hour later with a new key, at most REVIEW_TRIES times, then recorded as the editor's rejection; the
+    // sweep goes on to the next post meanwhile (12-15: OpenVibe.AI answers a key it has seen with that same run, so one
+    // post's failed run came back every tick, and since the sweep stopped at the first AI error, 145 digests waited behind
+    // it). OpenVibe.AI itself down or refusing still ends the tick.
+    const REVIEW_TRIES = 3;
+    const REVIEW_RETRY_MS = 60 * 60 * 1000;
+    const reviewFailed = new Map();   // post id -> { n, at }
+    const failedForThePost = (err) => String(err && err.code || '') === 'ai.run_failed' && /\b(output|input)\.[a-z_]+/.test(String(err && err.message || ''));
     const satireKeys = () => catalog.ALL.filter((d) => d.satire).map((d) => d.key);
     async function recordReview(id, decision, note) {
         await db.query('UPDATE blog_desk_posts SET review_decision = $2, review_note = $3, reviewed_at = $4 WHERE id = $1 AND review_decision IS NULL',
@@ -318,6 +327,7 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
             .map((p) => ({ text: clean(p && p.text, 4000), citations: (Array.isArray(p && p.cites) ? p.cites : []).filter((n) => Number.isInteger(n) && n >= 0 && n < sources.length) })))
             .filter((p) => p.text).slice(0, 60);
         if (!paragraphs.length) return await recordReview(post.id, 'rejected', 'No paragraph to check.');
+        const tries = (reviewFailed.get(post.id) || {}).n || 0;
         let r;
         try {
             r = await ai.run('publishing.review_cited', {
@@ -326,7 +336,7 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
                     const it = byId.get(x.item_id);
                     return { source_type: 'sources.item', source_id: it.item_id, ...(it.url ? { url: it.url } : {}), ...(it.title ? { title: clean(it.title, 500) } : {}), content: snippetOf(it) };
                 }),
-            }, { target: { service: 'blog', type: 'desk_review', id: post.id }, idempotencyKey: `blog.desk-review:${post.id}` });
+            }, { target: { service: 'blog', type: 'desk_review', id: post.id }, idempotencyKey: `blog.desk-review:${post.id}${tries ? `:r${tries}` : ''}` });
         } catch (err) {
             // A policy refusal is final: recorded as the editor's rejection, never asked again.
             if (!/^policy\./.test(String(err && err.code || ''))) throw err;
@@ -342,11 +352,26 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
     /** The editor's tick: the newest published digests nobody has reviewed, at most `limit`. */
     async function editorSweep({ limit = REVIEW_PER_TICK } = {}) {
         const rows = await db.many(`SELECT * FROM blog_desk_posts WHERE status = 'published' AND NOT synthetic AND review_decision IS NULL
-            AND NOT (desk = ANY($1::text[])) ORDER BY published_at DESC LIMIT $2`, [satireKeys(), limit]);
+            AND NOT (desk = ANY($1::text[])) ORDER BY published_at DESC LIMIT $2`, [satireKeys(), limit + reviewFailed.size]);
         let done = 0;
+        let asked = 0;
         for (const row of rows) {
-            try { if (await reviewOne(row)) done += 1; } catch (err) {
+            if (asked >= limit) break;
+            const failed = reviewFailed.get(row.id);
+            if (failed && now() - failed.at < REVIEW_RETRY_MS) continue;   // its next try is later; the others go on
+            asked += 1;
+            try {
+                if (await reviewOne(row)) done += 1;
+                reviewFailed.delete(row.id);
+            } catch (err) {
                 log.warn(`[Blog] desk review ${row.id}: ${err.code || err.message}`);
+                if (failedForThePost(err)) {
+                    const n = (failed ? failed.n : 0) + 1;
+                    if (n < REVIEW_TRIES) { reviewFailed.set(row.id, { n, at: now() }); continue; }
+                    reviewFailed.delete(row.id);
+                    if (await recordReview(row.id, 'rejected', `OpenVibe's AI editor could not finish a review of this post (${REVIEW_TRIES} tries).`)) done += 1;
+                    continue;
+                }
                 if (String(err.code || '').startsWith('ai.')) break;   // AI down or refusing: the next tick tries again
             }
         }
