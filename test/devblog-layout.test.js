@@ -47,6 +47,7 @@ const rev = (fields) => ({ number: 1, fields: { title: 'One sign-in now opens Ac
     const banner = body.indexOf('class="bh-banner bh-banner-top"'), pitch = body.indexOf('Write on');
     assert.ok(banner >= 0 && banner < body.indexOf('id="posts"') && body.indexOf('id="posts"') < pitch, 'the newest post opens the page; the pitch follows the posts');
     assert.ok(body.includes("--ovdb-bg:url('/media/med_9')"), 'its picture behind its art');
+    assert.match(body, /<a class="ovdb-hero-art" href="\/@openvibe\/post-1" aria-label="Post number 1"><svg class="ovdb-art-svg"[^>]*aria-hidden="true"/, 'the hero link is named once and its decorative title art hidden');
     assert.strictEqual((body.match(/<li class="ovdb-card"/g) || []).length, 2, 'the rest as art cards');
     assert.ok(!body.includes('bh-feature'), 'no second banner under the tabs');
 }
