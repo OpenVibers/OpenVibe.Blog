@@ -277,7 +277,7 @@ ${teaser && !(heroHtml && rendered.heroProse) ? h`<p class="post-teaser">${tease
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
-${disclosure ? h`<p class="disclosure" role="note"><strong>${disclosure.short}.</strong> ${disclosure.long}</p>` : ''}
+${disclosure ? h`<p class="disclosure" role="note">${disclosure.long}</p>` : ''}
 ${raw(toc ? contentsFold(toc) : '')}
 ${raw(heroHtml ? '' : (heroArt ? `<figure class="post-hero-art" data-media-id="${esc(heroArt)}"><img src="${esc(urlFor(heroArt))}" alt="" loading="eager" decoding="async"></figure>` : cover.map((a) => figureHtml(a, { urlFor })).join('')))}
 </header>
@@ -375,7 +375,7 @@ ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
-${disclosure ? h`<p class="disclosure" role="note"><strong>${disclosure.short}.</strong> ${disclosure.long}</p>` : ''}
+${disclosure ? h`<p class="disclosure" role="note">${disclosure.long}</p>` : ''}
 ${raw(gallery.length ? `<div class="gallery">${gallery.map((a) => figureHtml(a, { urlFor })).join('')}</div>` : '')}
 ${citations.length ? h`<section class="sources"><h2>Sources</h2><ol>${citations.map((c) => h`<li>${c.url ? h`<a href="${c.url}" rel="noopener">${c.title || c.url}</a>` : (c.title || c.sourceItemId)}</li>`)}</ol></section>` : ''}
 ${series ? raw(seriesFoot(series)) : ''}

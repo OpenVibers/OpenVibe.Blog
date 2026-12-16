@@ -321,7 +321,7 @@ ${coverNow ? h`<img class="ed-cover-img" src="https://openvibe.media/o/${coverNo
 <nav class="ed-tools" aria-label="This post"><a class="ed-tool" href="${publicUrl}">${icon('eye')}<span>View</span></a><a class="ed-tool" href="/write/posts/${post.id}/preview">${icon('search')}<span>Preview</span></a><a class="ed-tool" href="/write/posts/${post.id}/revisions">${icon('history')}<span>History</span></a>${raw(kit.share({ title: head.fields.title, url: publicUrl, text: head.fields.summary || '', kind: 'post', id: post.id }))}</nav></div>
 <p class="ed-status"><span class="ed-pill is-${post.state}">${STATE_LABEL[post.state] || post.state}</span><span>${VIS_LABEL[post.visibility] || post.visibility}</span><span>Revision ${head.number}${published ? h`, readers see ${published.number}` : ''}</span>${decision ? h`<span>${gateSummary(decision)}</span>` : ''}</p>
 </header>
-${disclosure ? h`<p class="disclosure" role="note"><strong>${disclosure.short}.</strong> ${disclosure.long}</p>` : ''}
+${disclosure ? h`<p class="disclosure" role="note">${disclosure.long}</p>` : ''}
 ${needsReview ? h`<section class="ed-card ed-review"><h2>Review needed</h2><p>Revision ${head.number} was written with AI. A person reviews it before it is published or indexed.</p>
 <form method="post" action="/write/posts/${post.id}/review">${csrfField(csrf)}<input type="hidden" name="revision" value="${head.number}">
 <label for="note">Note</label><input id="note" name="note" maxlength="500">

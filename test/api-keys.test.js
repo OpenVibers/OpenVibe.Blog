@@ -56,7 +56,9 @@ const { boot, check, done } = require('./helpers/boot');
         assert.strictEqual(pub.status, 200, pub.text);
         const page = await t.get(`/@maticus/${pub.json().post.slug}`);
         assert.strictEqual(page.status, 200);
-        assert.ok(page.text.includes('Written with AI assistance'), 'readers see it');
+        assert.ok(page.text.includes('with AI assistance'), 'readers see it');
+        // Once, in one sentence (12-16, UI note #1340: the label, then the same words again in the sentence).
+        assert.strictEqual((page.text.match(/with AI assistance/g) || []).length, 1, 'said once');
     });
 
     await check('a key never approves, never makes keys, never opens pages, and never reaches another person\'s blog', async () => {
