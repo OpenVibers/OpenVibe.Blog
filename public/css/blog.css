@@ -295,3 +295,13 @@ html, body { overflow-x: clip; }
 /* The models a person writes and draws with (12-13, plan §11b B4): two of Shared's model chips under the panel's words. */
 .feed-blog-models { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0 4px; }
 .feed-blog-model { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+
+.ovdb .ovdb-sec-tag { background: hsl(var(--ovdb-h) 80% 42%); color: #fff; }
+.ovdb .ovdb-hero-sum { background: var(--bg-primary, #0d0f13); color: var(--text-primary, var(--ovdb-ink)); padding: .35em .65em; border-radius: 8px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.ovdb .ovdb-sec-panel { overflow-wrap: anywhere; }
+.ovdb .ovdb-sec-panel a { overflow-wrap: anywhere; word-break: break-word; }
+
+@media (pointer: coarse) {
+  .blog-list a { position: relative; }
+  .blog-list a::after { content: ''; position: absolute; left: 0; right: 0; top: -11px; bottom: -11px; }
+}

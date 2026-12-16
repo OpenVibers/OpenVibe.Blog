@@ -102,7 +102,7 @@ html[data-ov-motion="off"] .ed-switch input, html[data-ov-motion="off"] .ed-swit
 /* ── The Studio (12-13, plan §11b B5): one page per blog, phone first ── */
 .st-page { max-width: 980px; margin: 0 auto; }
 .st-head .ed-titlebar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 8px; }
-.ed-tool.st-new { flex: none; padding: 0 16px; background: var(--accent, #3b82f6); border-color: var(--accent, #3b82f6); color: #fff; white-space: nowrap; }
+.ed-tool.st-new { flex: none; padding: 0 16px; background: var(--accent-strong, var(--accent, #3b82f6)); border-color: var(--accent-strong, var(--accent, #3b82f6)); color: var(--on-accent-strong, #fff); white-space: nowrap; }
 .ed-tool.st-new:hover { filter: brightness(1.08); }
 .st-page .ed-tool svg, .st-tab svg { flex: none; }
 .st-tabs { position: sticky; top: var(--ovnav-h, 0px); z-index: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; margin: 4px 0 16px; padding: 4px; border-radius: 14px;
