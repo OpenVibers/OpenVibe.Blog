@@ -74,7 +74,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
             return {
                 post, rev: { ...rev, fields: { ...rev.fields, summary: rev.fields.summary || (hero ? blocks.toText(hero).replace(/^.*?\n/, '').trim().slice(0, 500) : null) } }, blog,
                 url: publication.postPath(blog, post),
-                author: person ? { name: person.name, url: urls.author(person, blog) } : null,
+                author: person ? { name: person.name, url: urls.author(person, blog), subject: post.author_subject || person.subject || null, username: person.username || null } : null,
                 tags, categories,
                 art: artId && media ? { mediaId: artId, url: media.urlFor(artId) } : null,
                 badge: { members: 'Members only', private: 'Private' }[post.visibility] || null,

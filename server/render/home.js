@@ -11,6 +11,7 @@ const catalog = require('../desks/catalog');
 const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw } = ssr;
+const { markAttr } = require('./name-mark');
 // The short home (the owner's rule, 2026-10-30): the lists of the same kind are one pick block, a row of chips picks
 // one of them, and the parts a reader rarely needs are folds.
 const { pickList, foldBlock } = require('./short');
@@ -102,7 +103,7 @@ function postCard(item) {
     const { post, rev, url, author, tags, badge } = item;
     const summary = rev.fields.summary || ssr.markdownToText(rev.content, 220);
     return h`<li class="bh-card"><h3><a href="${url}">${rev.fields.title}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h3>
-<p class="meta">${time(post.published_at)}${author ? h` · ${author.name}` : ''}</p>${summary ? h`<p class="bh-sum">${summary}</p>` : ''}
+<p class="meta">${time(post.published_at)}${author ? h` · <span${markAttr(author)}>${author.name}</span>` : ''}</p>${summary ? h`<p class="bh-sum">${summary}</p>` : ''}
 ${tags && tags.length ? h`<p class="tags">${tags.slice(0, 4).map((t) => h`<a href="${t.url}">#${t.name}</a> `)}</p>` : ''}</li>`;
 }
 
