@@ -305,3 +305,5 @@ html, body { overflow-x: clip; }
   .blog-list a { position: relative; }
   .blog-list a::after { content: ''; position: absolute; left: 0; right: 0; top: -11px; bottom: -11px; }
 }
+
+@media (max-width: 720px) { .bh-tabs { flex-wrap: wrap; overflow: visible; } }
