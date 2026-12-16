@@ -20,7 +20,7 @@ const num = (n) => Number(n || 0).toLocaleString('en-US');
 const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
 // A changelog service id as people know the site ("media-hub" is OpenVibe.Video's server, "openre" is OpenRestream).
-const SITE_NAMES = { ai: 'OpenVibe.AI', 'media-hub': 'OpenVibe.MediaHub', openre: 'OpenRestream', vip: 'OpenVibe.VIP', sdk: 'OpenVibe.SDK' };
+const SITE_NAMES = { ai: 'OpenVibe.AI', 'media-hub': 'OpenVibe.MediaHub', openre: 'OpenRe.Stream', vip: 'OpenVibe.VIP', sdk: 'OpenVibe.SDK' };
 const siteName = (id) => SITE_NAMES[id] || `OpenVibe.${String(id).charAt(0).toUpperCase()}${String(id).slice(1)}`;
 
 // The questions the home answers, on the page and as FAQPage (exactly what is shown).
