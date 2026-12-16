@@ -128,7 +128,7 @@ function dayOf(date) {
     return Number.isFinite(+d) ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` : '';
 }
 // A site's own name where plain capitals get it wrong (12-13, the owner's phone: "Ai's home").
-const NAMES = { ai: 'AI', vip: 'VIP', 'media-hub': 'Video', openre: 'OpenRestream' };
+const NAMES = { ai: 'AI', vip: 'VIP', 'media-hub': 'Video', openre: 'OpenRe.Stream' };
 const SITE = (service) => NAMES[service] || String(service || '').replace(/(^|[-_])([a-z])/g, (m, sep, c) => (sep ? ' ' : '') + c.toUpperCase());
 function placeOf(shot) {
     const m = (shot && shot.metadata) || {};

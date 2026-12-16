@@ -23,7 +23,7 @@ function siteLabel(entry = {}) {
     if (repo) {
         const m = repo.match(/^OpenVibe\.(.+)$/);
         if (m) return m[1];
-        if (repo === 'OpenRestream') return 'OpenRestream';
+        if (repo === 'OpenRestream') return 'OpenRe.Stream';
     }
     const service = String(entry.service || '');
     return service ? service.split(/[-_]/).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('') : '';
