@@ -98,14 +98,6 @@ function contentsFold(sections) {
     const list = h`<ol>${sections.map((x) => h`<li><a href="#${x.id}">${x.text || x.name}</a></li>`)}</ol>`;
     return String(h`<details class="toc-fold"><summary>On this page <span>${sections.length} sections</span></summary>${list}</details>`);
 }
-/**
- * The sections as chips: on a phone there is no room for a rail, so the reader gets the sections as
- * a row of links they can tap and jump by. On a computer the rail beside the text does the same job.
- */
-function contentsChips(sections) {
-    const chips = sections.map((x) => h`<a class="toc-chip" href="#${x.id}">${x.text || x.name}</a>`);
-    return String(h`<nav class="toc-chips" aria-label="Sections of this post">${chips}</nav>`);
-}
 /** The series: one line under the title; the previous and next parts, and the parts around this one, after the text. */
 function seriesLine(series) {
     const where = series.position && series.total ? `Part ${series.position} of ${series.total} in the series` : (series.position ? `Part ${series.position} of the series` : 'Part of the series');
@@ -266,7 +258,6 @@ function postPage(o) {
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
 <div class="post-wrap${toc ? ' has-toc' : ''}">
 ${raw(toc ? contentsHtml(toc) : '')}
-${raw(toc ? contentsChips(toc) : '')}
 <div class="post-main">
 <article class="post" data-post-id="${post.id}" data-revision="${rev.number}">
 <header class="post-header">
