@@ -26,6 +26,7 @@ function saveButton(shareUrl, post, rev) {
 const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw, escapeHtml: esc } = ssr;
+const { markAttr } = require('./name-mark');
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
 // A post may fold a block away: <details><summary>…</summary>…</details>. The package's renderer
 // escapes raw HTML on purpose, so Blog renders exactly this one shape itself — the summary as text,
@@ -125,7 +126,7 @@ function postListItem(item) {
     const { post, rev, url, author, tags, badge } = item;
     return h`<li class="post-item">
 <h2 class="post-item-title"><a href="${url}">${rev.fields.title}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h2>
-<p class="meta">${time(post.published_at)}${author ? h` · <a href="${author.url}">${author.name}</a>` : ''}</p>
+<p class="meta">${time(post.published_at)}${author ? h` · <a href="${author.url}"${markAttr(author)}>${author.name}</a>` : ''}</p>
 <p class="summary">${rev.fields.summary || ssr.markdownToText(rev.content, 220)}</p>
 ${tags && tags.length ? h`<p class="tags">${tags.map((t) => h`<a href="${t.url}">#${t.name}</a> `)}</p>` : ''}
 </li>`;
@@ -161,9 +162,9 @@ function categoryTree(nodes, blogUrl) {
 }
 
 /** Tag, category, series and author collections. */
-function collection({ heading, intro, breadcrumbs, items, pager, feeds = [], empty }) {
+function collection({ heading, intro, breadcrumbs, items, pager, feeds = [], empty, headingPerson = null }) {
     return String(h`${raw(ssr.breadcrumbsHtml(breadcrumbs || []))}
-<header class="blog-header"><h1>${heading}</h1>${intro ? h`<p class="lede">${intro}</p>` : ''}${raw(feedLinksHtml(feeds))}</header>
+<header class="blog-header"><h1${markAttr(headingPerson)}>${heading}</h1>${intro ? h`<p class="lede">${intro}</p>` : ''}${raw(feedLinksHtml(feeds))}</header>
 <section aria-label="Posts">${postList(items, empty)}</section>
 ${raw(ssr.paginationHtml(pager))}`);
 }
@@ -186,7 +187,7 @@ function commentsSection(c, { postPath, csrf, signedIn, loginUrl, viewerSubject 
     if (c.state === 'off') return `<section id="comments" class="comments">${head}<p class="empty">Comments are not connected on this server.</p></section>`;
     if (c.state === 'unavailable') return `<section id="comments" class="comments">${head}<p class="notice" role="status">Comments could not be loaded from OpenVibe.Community right now. Reload later.</p></section>`;
     const one = (m) => h`<li class="comment" id="comment-${m.id}">
-<p class="meta"><strong>${m.deleted ? '[deleted]' : (m.display_name || 'Anonymous')}</strong>${m.origin === 'ai' ? h` <span class="badge">AI</span>` : ''} · ${raw(ssr.timeTag(m.created_at, { label: dateLabel(m.created_at) }))}</p>
+<p class="meta"><strong${m.deleted ? '' : markAttr({ subject: m.author && m.author.subject, username: m.author && m.author.username, is_ai: m.origin === 'ai', is_anon: !m.author })}>${m.deleted ? '[deleted]' : (m.display_name || 'Anonymous')}</strong>${m.origin === 'ai' ? h` <span class="badge">AI</span>` : ''} · ${raw(ssr.timeTag(m.created_at, { label: dateLabel(m.created_at) }))}</p>
 ${m.deleted ? h`<p class="empty">This comment was deleted.</p>` : raw(`<p>${esc(m.message).replace(/\n/g, '<br>')}</p>`)}
 ${own(m)}
 ${m.replies && m.replies.length ? h`<ol class="replies">${m.replies.map(one)}</ol>` : ''}
@@ -264,7 +265,7 @@ ${raw(toc ? contentsHtml(toc) : '')}
 ${raw(heroHtml || '')}
 ${heroHtml && heroTitle ? '' : h`<h1 class="post-title">${rev.fields.title}</h1>`}
 ${teaser && !(heroHtml && rendered.heroProse) ? h`<p class="post-teaser">${teaser}</p>` : ''}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author">${author.name}</a> · ` : ''}${post.published_at ? h`<time datetime="${dateLabel(post.first_published_at || post.published_at)}">${time(post.first_published_at || post.published_at)}</time> · ` : ''}${updated ? h`updated ${time(Date.parse(rev.createdAt))} · ` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p>
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? h`<time datetime="${dateLabel(post.first_published_at || post.published_at)}">${time(post.first_published_at || post.published_at)}</time> · ` : ''}${updated ? h`updated ${time(Date.parse(rev.createdAt))} · ` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p>
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
@@ -362,7 +363,7 @@ ${raw(sections.map((s) => devblog.section({ heading: s.heading, id: s.id, html: 
 <div class="post-devblog-foot">
 ${badge ? h`<p class="chips"><span class="badge">${badge}</span></p>` : ''}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author">${author.name}</a> · ` : ''}${post.published_at ? time(post.first_published_at || post.published_at) : ''}${updated ? h` · Updated ${time(Date.parse(rev.createdAt))}` : ''}</p>
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? time(post.first_published_at || post.published_at) : ''}${updated ? h` · Updated ${time(Date.parse(rev.createdAt))}` : ''}</p>
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
@@ -386,7 +387,7 @@ function membersTeaser({ teaser, signedIn, loginUrl, unavailable }) {
 <header><h1>${teaser.title || 'Members-only post'}</h1><p class="byline"><span class="badge">Members only</span> · <a href="${teaser.blog.url}">${teaser.blog.title}</a></p></header>
 ${teaser.summary ? h`<p class="summary">${teaser.summary}</p>` : ''}
 <section class="message">
-<p>${owner ? h`This post is for members of ${owner} on OpenVibe.VIP.` : 'This post is for members of this blog.'}${unavailable ? ' Memberships could not be checked just now; try again in a moment.' : ''}</p>
+<p>${owner ? h`This post is for members of <span${markAttr(teaser.owner)}>${owner}</span> on OpenVibe.VIP.` : 'This post is for members of this blog.'}${unavailable ? ' Memberships could not be checked just now; try again in a moment.' : ''}</p>
 ${teaser.join_url ? h`<p><a class="button" href="${teaser.join_url}" rel="noopener">Join on OpenVibe.VIP</a></p>` : ''}
 ${signedIn ? '' : h`<p>Already a member? <a href="${loginUrl}">Sign in</a>.</p>`}
 </section>

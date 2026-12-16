@@ -308,7 +308,7 @@ function createPublicRoutes(ctx) {
 
     // ── Collections ─────────────────────────────────────────
 
-    async function collection(req, res, { blog, heading, intro, crumbs, path, filter, order, empty, hideEmpty = false }) {
+    async function collection(req, res, { blog, heading, intro, crumbs, path, filter, order, empty, hideEmpty = false, headingPerson = null }) {
         const page = pageNumber(req);
         const scope = blog ? await access.listingScope(store, req.viewer, blog) : {};
         const { total, posts: rows } = await posts.listPublished({ ...filter, blogId: blog ? blog.id : null, ...scope, limit: PER_PAGE, offset: (page - 1) * PER_PAGE, order });
@@ -330,7 +330,7 @@ function createPublicRoutes(ctx) {
             theme: blog ? { slug: blog.theme, vars: blogs.themeVars(blog) } : null,
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
             jsonLd: [seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : canonical })))],
-            body: pages.collection({ heading, intro, breadcrumbs: crumbs, items, pager, empty }),
+            body: pages.collection({ heading, intro, breadcrumbs: crumbs, items, pager, empty, headingPerson }),
         }, { cacheable: !scope.restricted && !scope.restrictedAuthor });
     }
 
@@ -379,14 +379,14 @@ function createPublicRoutes(ctx) {
         const blog = await activeBlog(req);
         const person = blog && await personFor(req.params.who);
         if (!person || !await blogs.membership(blog, person.subject) && !(await posts.listPublished({ blogId: blog.id, authorSubject: person.subject, limit: 1 })).total) return notFound(req, res);
-        return await collection(req, res, { blog, heading: person.name, intro: `Posts by ${person.name} on ${blog.title}.`, path: reading.urls.author(person, blog),
+        return await collection(req, res, { blog, heading: person.name, headingPerson: person, intro: `Posts by ${person.name} on ${blog.title}.`, path: reading.urls.author(person, blog),
             crumbs: [blogCrumb(blog), { name: person.name }], filter: { authorSubject: person.subject }, empty: 'No public posts by this author yet.' });
     }));
 
     router.get('/authors/:who', wrap(async (req, res) => {
         const person = await personFor(req.params.who);
         if (!person) return notFound(req, res);
-        return await collection(req, res, { blog: null, heading: person.name, intro: `Posts by ${person.name} across openvibe.blog.`, path: reading.urls.author(person),
+        return await collection(req, res, { blog: null, heading: person.name, headingPerson: person, intro: `Posts by ${person.name} across openvibe.blog.`, path: reading.urls.author(person),
             crumbs: [{ name: 'OpenVibe.Blog', url: '/' }, { name: person.name }], filter: { authorSubject: person.subject }, empty: 'No public posts by this author yet.' });
     }));
 
@@ -509,7 +509,7 @@ function createPublicRoutes(ctx) {
             jsonLd: preview ? [] : [reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt }), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
             body: pages.postPage({
                 blog, blogUrl: publication.blogPath(blog), post, rev,
-                author: { name: person.name, url: reading.urls.author(person, blog) },
+                author: { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null },
                 tags, categories, series: await seriesView(blog, post), attachments, citations,
                 disclosure: rec ? publication.disclosure(rec, kinds) : null,
                 decisionNote: preview ? `preview · ${decision.robots}` : null,

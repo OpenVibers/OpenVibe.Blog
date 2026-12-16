@@ -9,6 +9,7 @@ const { time } = require('./pages');
 const kit = require('openvibe-shared/kit');
 const glyphs = require('openvibe-shared/glyphs');
 const { asset } = require('./layout');
+const { markAttr } = require('./name-mark');
 
 const { html: h, raw } = ssr;
 
@@ -31,7 +32,7 @@ ${own ? '' : h`<section class="card"><h2>Start your blog</h2>
 <label for="handle">Handle</label><input id="handle" name="handle" value="${suggestedHandle || ''}" pattern="[a-z0-9][a-z0-9_-]{1,39}" required>
 <label for="title">Blog title</label><input id="title" name="title" maxlength="120" value="${suggestedHandle ? `@${suggestedHandle}` : ''}">
 <button type="submit">Start my blog</button></form></section>`}
-<p class="meta">Signed in as ${viewer.user && (viewer.user.display_name || viewer.user.username) ? (viewer.user.display_name || viewer.user.username) : viewer.subject}. · <a href="/write/voice">How I write</a> · <a href="/write/keys">Keys for your bots</a> · <a href="/docs/api">API guide</a></p>`);
+<p class="meta">Signed in as <strong${markAttr({ subject: viewer.subject, username: viewer.user && viewer.user.username })}>${viewer.user && (viewer.user.display_name || viewer.user.username) ? (viewer.user.display_name || viewer.user.username) : viewer.subject}</strong>. · <a href="/write/voice">How I write</a> · <a href="/write/keys">Keys for your bots</a> · <a href="/docs/api">API guide</a></p>`);
 }
 
 /** Blog keys (11-29): a bot posts as you. Make, list, revoke; the key itself is shown once, on keyMade. */
@@ -369,7 +370,7 @@ ${select('theme', themes.map((t) => [t.id, `${t.name} (${t.mode})`]), blog.theme
 <label><input type="checkbox" name="fullContent" value="1"${raw(feed.full_content ? ' checked' : '')}> Full text in feeds (otherwise summaries)</label>
 <button type="submit">Save settings</button></form>
 <section class="card"><h2>Members</h2>
-<ul>${members.map((m) => { const p = people.get(m.subject); return h`<li>${p ? p.name : m.subject} <span class="meta">${p && p.username ? `@${p.username}` : m.subject}</span> · ${m.role}
+<ul>${members.map((m) => { const p = people.get(m.subject); return h`<li><span${markAttr({ subject: m.subject, username: p && p.username })}>${p ? p.name : m.subject}</span> <span class="meta">${p && p.username ? `@${p.username}` : m.subject}</span> · ${m.role}
 ${m.role !== 'owner' || blog.kind === 'official' ? h`<form method="post" action="/write/@${blog.handle}/members/remove" class="inline">${csrfField(csrf)}<input type="hidden" name="subject" value="${m.subject}"><button type="submit">Remove</button></form>` : ''}</li>`; })}</ul>
 <form method="post" action="/write/@${blog.handle}/members">${csrfField(csrf)}
 <label for="member">Username (someone who has signed in to OpenVibe.Blog) or subject id (usr_…)</label><input id="member" name="member" required>
