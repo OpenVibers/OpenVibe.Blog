@@ -9,7 +9,6 @@ const showcase = require('openvibe-shared/showcase');
 const catalog = require('../desks/catalog');
 // The devblog look (openvibe-shared/devblog, 4.348.0): the same banner, cards and title art every site and bot uses.
 const devblog = require('openvibe-shared/devblog');
-const art = require('./devblog-a11y');
 
 const { html: h, raw } = ssr;
 const { markAttr } = require('./name-mark');
@@ -94,7 +93,7 @@ function indexList({ base = '/', tab = 'latest', q = '', items, pager, empty = '
     const feature = first && !bannerAbove ? items[0] : null;
     const rest = first ? items.slice(1) : items;
     return String(h`${indexTabs({ base, tab, q })}${nameFilter({ base, tab, q })}
-${feature ? raw(`<div class="bh-banner">${art.hero(asPost(feature))}</div>`) : (first && !items.length ? h`<p class="empty">${q ? `No post matches “${q}”.` : empty}</p>` : '')}
+${feature ? raw(`<div class="bh-banner">${devblog.hero(asPost(feature))}</div>`) : (first && !items.length ? h`<p class="empty">${q ? `No post matches “${q}”.` : empty}</p>` : '')}
 ${rest.length ? raw(`<ol class="ovdb ovdb-grid bh-artcards">${rest.map((i) => devblog.card(asPost(i))).join('')}</ol>`) : ''}
 ${raw(ssr.paginationHtml(pager))}
 ${pager && pager.next ? h`<p class="bh-more"><a class="bh-next" href="${pager.next.href}">Next page</a></p><script src="/js/blog-index.js" defer></script>` : ''}`);
@@ -129,7 +128,7 @@ function homeBody(o) {
         actions: [start, { label: 'Read the OpenVibe blog', href: '#posts' }],
         aside: stats ? { html: statsPanel(stats) } : undefined,
     }));
-    return String(h`${lead ? raw(`<div class="bh-banner bh-banner-top">${art.hero(asPost(lead))}</div>`) : ''}
+    return String(h`${lead ? raw(`<div class="bh-banner bh-banner-top">${devblog.hero(asPost(lead))}</div>`) : ''}
 <section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
 ${blog.description ? h`<p class="sc-lede">${blog.description}</p>` : ''}
 ${feeds.length ? h`<p class="feeds">Follow: ${feeds.map((f, i) => h`${i ? ' · ' : ''}<a href="${f.href}" type="${f.mime}">${f.label}</a>`)}</p>` : ''}
