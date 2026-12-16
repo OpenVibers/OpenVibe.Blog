@@ -1,5 +1,7 @@
 'use strict';
 
+// Shared's devblog.hero should absorb this; Blog's patch can go once it does.
+
 const devblog = require('openvibe-shared/devblog');
 
 function hero(post) {

@@ -37,7 +37,7 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
         const at = home.text.indexOf('class="bh-banner bh-banner-top"');
         assert.ok(at > 0, 'no featured hero');
         const feature = home.text.slice(at, home.text.indexOf('</section>', at));
-        assert.match(feature, /<a class="ovdb-hero-art" href="\/@openvibe\/printed-polished"><svg class="ovdb-art-svg"[^>]*aria-label="Printed &amp; Polished"/);
+        assert.match(feature, /<a class="ovdb-hero-art" href="\/@openvibe\/printed-polished" aria-label="Printed &amp; Polished"><svg class="ovdb-art-svg"[^>]*aria-hidden="true"/);
         assert.match(feature, /--ovdb-bg:url\('[^']+'\)/, 'its art behind the title');
         assert.match(feature, /Read more/);
         const cards = home.text.slice(home.text.indexOf('class="ovdb ovdb-grid bh-artcards"'));
