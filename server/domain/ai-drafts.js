@@ -3,8 +3,9 @@
  * Draft with AI (roadmap W13, proof flow 5 on Blog): a member who may write on a blog asks
  * OpenVibe.AI's blog.draft_post workflow for a draft from a topic (and optionally a brief, tone and
  * audience). The answer becomes a new post that is AI-authored (openvibe-publishing/authorship mode
- * 'ai', naming the workflow and run), a draft, and noindex until a person reviews it; the run's
- * citations are attached to its first revision. The member is the acting subject (their blog, their
+ * 'ai', naming the workflow and run), and is neither public nor indexable while it is a draft.
+ * A writer can publish eligible text without a separate review; synthetic output keeps its review hold.
+ * The run's citations are attached to revision one. The member is the acting subject (their blog, their
  * post); the text is never attributed to them as its writer.
  *
  * Uses openvibe-publishing/ai with Blog's service token (audience openvibe.ai, ai.run.create and

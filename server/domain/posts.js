@@ -203,7 +203,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         const subject = viewer.subject;
         const a = input.authorship || {};
         if (viewer.kind === 'service' && viewer.origin === 'ai') {
-            // OpenVibe.AI output (blog.draft_post): AI-generated, draft + noindex until a person reviews it.
+            // OpenVibe.AI output starts as an AI-generated draft; publication checks stub and review policy.
             return authorship.record({ mode: 'ai', workflow: a.workflow, stubProvider: Boolean(a.stubProvider || a.stub_provider), source: a.source || null });
         }
         // A person's bot with a Blog key made for an AI (11-29): AI-assisted, the person accountable, the key named.

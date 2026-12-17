@@ -20,8 +20,8 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
             if (req.method === 'POST' && req.url.startsWith('/api/v1/runs')) {
                 asked.push({ auth: req.headers.authorization || null, body: JSON.parse(b) });
                 if (mode === 'fail') return json(201, { run: { id: RUN, status: 'failed', error: { code: 'provider.unavailable', detail: 'down' } } });
-                return json(201, { run: { id: RUN, status: 'succeeded', workflow: { key: 'blog.draft_post', version: 3 }, synthetic: false, provenance: { model: 'm-1' },
-                    output: { title: 'Why we self-host', dek: 'Owning the stack', body_markdown: `## Why\n\n${LONG}`, tags: ['hosting', 'open source'], citations: [], gaps: [] } } });
+                return json(201, { run: { id: RUN, status: 'succeeded', workflow: { key: 'blog.draft_post', version: 3 }, synthetic: mode === 'stub', provenance: { model: 'm-1' },
+                    output: { title: mode === 'stub' ? 'Synthetic provider stub' : 'Why we self-host', dek: 'Owning the stack', body_markdown: `## Why\n\n${LONG}`, tags: ['hosting', 'open source'], citations: [], gaps: [] } } });
             }
             if (req.url === `/api/v1/runs/${RUN}/citations`) return json(200, { citations: [{ url: 'https://example.org/self-hosting', title: 'Self-hosting notes', snippet: 'Costs fell.' }] });
             json(404, {});
@@ -50,9 +50,35 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         assert.ok(cites.some((c) => c.url === 'https://example.org/self-hosting'), 'the run\'s citations are on revision 1');
     });
 
-    await check('it cannot be published before a person reviews it', async () => {
+    await check('the generated draft stays private until the writer publishes; eligible text needs no separate review', async () => {
+        assert.strictEqual((await t.get('/@fay/why-we-self-host')).status, 404);
         const p = await t.get(`/api/v1/posts/${draft.id}/publish`, { as: fay, json: {} });
-        assert.notStrictEqual(p.status, 200, p.text);
+        assert.strictEqual(p.status, 200, p.text);
+        const pub = p.json().post;
+        assert.strictEqual(pub.state, 'published');
+        assert.strictEqual(pub.review, null, 'publishing does not fabricate a human review');
+        assert.strictEqual(pub.authorship.mode, 'ai');
+        assert.strictEqual(pub.authorship.workflow.runId, RUN);
+        assert.strictEqual(pub.indexability.indexable, true);
+        const page = await t.get('/@fay/why-we-self-host');
+        assert.strictEqual(page.status, 200, page.text);
+        assert.match(page.text, /AI-generated[^<]*not yet reviewed by a person/);
+    });
+
+    await check('a synthetic result from the same AI workflow is still held', async () => {
+        mode = 'stub';
+        try {
+            const r = await t.get('/api/v1/blogs/fay/posts/ai-draft', { as: fay, json: { topic: 'Stub test' } });
+            assert.strictEqual(r.status, 201, r.text);
+            const stub = r.json().post;
+            assert.strictEqual(stub.state, 'draft');
+            const p = await t.get(`/api/v1/posts/${stub.id}/publish`, { as: fay, json: {} });
+            assert.strictEqual(p.status, 409, p.text);
+            assert.strictEqual(p.json().code, 'post.review_required');
+            assert.strictEqual((await t.get('/@fay/synthetic-provider-stub')).status, 404);
+        } finally {
+            mode = 'ok';
+        }
     });
 
     await check('the no-JS editor offers the form and files the draft', async () => {
