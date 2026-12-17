@@ -1,0 +1,6 @@
+'use strict';
+const assert=require('assert'),fs=require('fs'),os=require('os'),path=require('path');
+const h=require('openvibe-shared/browser-harness');
+const { boot }=require('./helpers/boot');
+if(process.env.OV_SKIP_BROWSER==='1'||!h.findChrome()){console.log('mobile-write-real-chrome: skipped');process.exit(0)}
+(async()=>{const t=await boot();const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'blog-real-'));const b=await h.launch({tmpDir:tmp});try{const p=await h.openPage(b,await b.newContext(),{width:390,height:844});await p.goto(t.base+'/',{maxMs:20000});const r=await p.evaluate(`(()=>{const a=document.querySelector('.bh-start-mobile a').getBoundingClientRect(),d=document.documentElement;return {top:a.top,bottom:a.bottom,left:a.left,right:a.right,height:a.height,doc:d.scrollWidth,client:d.clientWidth}})()`);assert.ok(r.height>=44,`height ${r.height}`);assert.ok(r.top>=0&&r.bottom<=844,`visible ${r.top}..${r.bottom}`);assert.ok(r.left>=0&&r.right<=390,'within width');assert.strictEqual(r.doc,r.client,'no horizontal overflow');console.log(`mobile-write-real-chrome: 390px real homepage /write ${r.height}px, ${r.left}..${r.right}, visible, no overflow`)}finally{await b.close();await (t.close ? t.close() : Promise.resolve());fs.rmSync(tmp,{recursive:true,force:true})}})().catch(e=>{console.error(e);process.exit(1)});
