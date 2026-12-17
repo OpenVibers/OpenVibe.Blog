@@ -64,14 +64,14 @@ function renderPage(o) {
         links: [
             { label: 'Blog', href: '/' },
             { label: 'AI desks', href: '/desks' },
-            { label: 'Write', href: '/write', icon: 'pencil' },
+            { label: signedIn ? 'Write' : 'Sign in to write', href: signedIn ? '/write' : `/auth/login?next=${encodeURIComponent('/write')}`, icon: 'pencil' },
         ],
         // The phone's bottom bar (12-09, UI note #382: Blog was one of four sites without it, so a phone reached its
         // places only through the menu).
         appBar: [
             { label: 'Blog', href: '/', icon: 'book' },
             { label: 'AI desks', href: '/desks', icon: 'robot' },
-            { label: 'Write', href: '/write', icon: 'pencil' },
+            { label: signedIn ? 'Write' : 'Sign in to write', href: signedIn ? '/write' : `/auth/login?next=${encodeURIComponent('/write')}`, icon: 'pencil' },
         ],
         history: { type: 'page', title: o.title || SITE_NAME },
         silentLogin: `${o.config.baseUrl}/auth/login?silent=1&next={url}`,
@@ -117,7 +117,7 @@ function renderPage(o) {
         next: o.next,
         navbar: nav,
         footer,
-        navLinks: [{ label: 'Blog', href: '/' }, { label: 'AI desks', href: '/desks' }, { label: 'Write', href: '/write' }],
+        navLinks: [{ label: 'Blog', href: '/' }, { label: 'AI desks', href: '/desks' }, { label: signedIn ? 'Write' : 'Sign in to write', href: signedIn ? '/write' : `/auth/login?next=${encodeURIComponent('/write')}` }],
         home: '/',
         css: asset('css/blog.css'),
         // The devblog look (openvibe-shared/devblog.css) on every page: the home's banner and cards, a post's parts.
