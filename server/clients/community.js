@@ -10,12 +10,20 @@
  * Only PUBLIC posts get threads: a Community thread is readable by anyone who has its id, so a
  * members-only or private post must not have one.
  *
- * Calls with Blog's service token (audience openvibe.community):
- *   community.comment.write     resolve a thread; comment as the signed-in member (X-OV-Subject)
+ * Calls go through openvibe-sdk/community (12-17, plan 10r step 2: every site's comment threads
+ * through the one shared client), with Blog's service token (audience openvibe.community):
+ *   community.comment.write     resolve a thread; comment, edit, delete and react as the signed-in
+ *                               member (X-OV-Subject)
  *   community.comment.moderate  (optional) hide the thread of a post that was deleted or made non-public
+ * A visitor's address rides along (forwardedFor, from the request ctx) so Community's per-address
+ * limits count people, not Blog's server address.
  */
-const { serviceAuth, http } = require('openvibe-contracts');
+const { serviceAuth } = require('openvibe-contracts');
+const { createClient } = require('openvibe-sdk/core');
+const { createCommunityClient } = require('openvibe-sdk/community');
 const { createDiscussionClient } = require('openvibe-publishing/discussion');
+
+const ADDRESS_RE = /^[0-9A-Fa-f:.]{2,45}$/;   // only an address goes in X-Forwarded-For (the SDK refuses anything else)
 
 function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
     const base = config.community.internalUrl;
@@ -30,22 +38,35 @@ function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
 
     const refFor = (post, label) => ({ service: 'blog', type: 'post', id: post.id, ...(label ? { label: String(label).slice(0, 200) } : {}) });
 
-    async function call(method, path, { tokens, subject, body, ctx, timeoutMs = 4000 } = {}) {
-        const headers = { Accept: 'application/json', ...(ctx ? http.outboundHeaders(ctx) : {}) };
-        if (tokens) Object.assign(headers, await tokens.authHeaders());
-        if (subject) headers['X-OV-Subject'] = subject;
-        if (body) headers['Content-Type'] = 'application/json';
-        const res = await fetchImpl(`${base}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs) });
-        const data = await res.json().catch(() => null);
-        if (res.status === 401 && tokens && tokens.invalidate) tokens.invalidate();
-        if (!res.ok) {
-            const err = new Error((data && (data.detail || data.error)) || `Community answered ${res.status}`);
-            err.status = res.status;
-            err.code = data && data.code;
+    // The SDK's Community client: anonymous (public reads), as Blog for its members (write), as a moderator.
+    const sdk = (tokens) => createCommunityClient(createClient({
+        baseUrls: { community: base }, autoDiscover: false, retries: 0, timeoutMs: 4000, fetch: fetchImpl,
+        getToken: tokens ? async () => String((await tokens.authHeaders()).Authorization || '').replace(/^Bearer\s+/i, '') || null : async () => null,
+        ...(tokens && tokens.invalidate ? { invalidateToken: () => tokens.invalidate() } : {}),
+    }));
+    const anon = enabled ? sdk(null) : null;
+    const writer = writeTokens ? sdk(writeTokens) : null;
+    const moderator = modTokens ? sdk(modTokens) : null;
+    /** Acting as the member, with the visitor's address forwarded where the caller has it. */
+    const acting = (subject, ctx) => {
+        const o = {};
+        if (subject) o.actingSubject = subject;
+        const ip = ctx && ctx.forwardedFor;
+        if (ip && ADDRESS_RE.test(String(ip).trim())) o.forwardedFor = String(ip).trim();
+        return o;
+    };
+    /** An SDK failure as Blog's callers read it: status, code and Community's own words (unreachable is 503). */
+    async function call(fn) {
+        try { return await fn(); }
+        catch (e) {
+            const err = new Error((e && (e.detail || e.message)) || 'Community did not answer');
+            err.status = Number(e && e.status) || 503;
+            const code = (e && e.problem && e.problem.code) || (e && e.code);
+            err.code = code && !/^(http\.\d+|sdk\.|network)/.test(String(code)) ? code : undefined;
             throw err;
         }
-        return data;
     }
+    const notConfigured = () => { const e = new Error('comments are not configured'); e.status = 503; return e; };
 
     return {
         enabled,
@@ -63,29 +84,27 @@ function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
 
         /** { thread, comments, next_cursor } read as an anonymous visitor (public data only). */
         async readThread(threadId, { after, ctx } = {}) {
-            const qs = after ? `?after=${encodeURIComponent(after)}` : '';
-            return await call('GET', `/api/v1/comments/threads/${encodeURIComponent(threadId)}${qs}`, { ctx });
+            if (!anon) throw notConfigured();
+            return await call(() => anon.comments.get(threadId, after ? { after } : {}, acting(null, ctx)));
         },
 
         /**
-         * Edit or delete one's own comment, as the signed-in member (Community checks it is theirs: PATCH and DELETE
-         * /api/v1/comments/:id with X-OV-Subject). 12-08 walk: a commenter had no way to fix or take back a comment.
+         * Edit or delete one's own comment, as the signed-in member (Community checks it is theirs).
+         * 12-08 walk: a commenter had no way to fix or take back a comment.
          */
         async editComment(commentId, subject, { message } = {}, ctx) {
-            if (!writeTokens) { const e = new Error('comments are not configured'); e.status = 503; throw e; }
-            return await call('PATCH', `/api/v1/comments/${encodeURIComponent(commentId)}`, { tokens: writeTokens, subject, body: { message }, ctx });
+            if (!writer) throw notConfigured();
+            return await call(() => writer.comments.edit(commentId, { message }, acting(subject, ctx)));
         },
         async deleteComment(commentId, subject, ctx) {
-            if (!writeTokens) { const e = new Error('comments are not configured'); e.status = 503; throw e; }
-            return await call('DELETE', `/api/v1/comments/${encodeURIComponent(commentId)}`, { tokens: writeTokens, subject, ctx });
+            if (!writer) throw notConfigured();
+            return await call(() => writer.comments.delete(commentId, acting(subject, ctx)));
         },
 
         /** Comment as the signed-in member. */
         async comment(threadId, subject, { message, parentId } = {}, ctx) {
-            if (!writeTokens) { const e = new Error('comments are not configured'); e.status = 503; throw e; }
-            return await call('POST', `/api/v1/comments/threads/${encodeURIComponent(threadId)}/comments`, {
-                tokens: writeTokens, subject, body: { message, ...(parentId ? { parent_id: parentId } : {}) }, ctx,
-            });
+            if (!writer) throw notConfigured();
+            return await call(() => writer.comments.create(threadId, { message, ...(parentId ? { parent_id: parentId } : {}) }, acting(subject, ctx)));
         },
 
         /**
@@ -96,9 +115,9 @@ function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
         async sectionReactions(post, ctx) {
             if (!post || post.visibility !== 'public') return {};
             const known = await store.discussion.get(post.id);
-            if (!known) return {};
+            if (!known || !anon) return {};
             try {
-                const data = await call('GET', `/api/v1/comments/threads/${encodeURIComponent(known.threadId)}/section-reactions`, { ctx });
+                const data = await call(() => anon.comments.sections(known.threadId, acting(null, ctx)));
                 const out = {};
                 for (const [id, c] of Object.entries((data && data.sections) || {})) {
                     out[id] = { up: Number(c.up) || 0, down: Number(c.down) || 0 };
@@ -112,12 +131,10 @@ function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
 
         /** A reader's reaction to one section of a post (👍 or 👎). */
         async reactToSection(post, threadId, subject, sectionId, value, ctx) {
-            if (!writeTokens) { const e = new Error('comments are not configured'); e.status = 503; throw e; }
+            if (!writer) throw notConfigured();
             const id = threadId || (await store.discussion.get(post.id) || {}).threadId;
             if (!id) { const e = new Error('this post has no comment thread'); e.status = 409; throw e; }
-            return await call('POST', `/api/v1/comments/threads/${encodeURIComponent(id)}/section-reactions`, {
-                tokens: writeTokens, subject, body: { section_id: sectionId, value }, ctx,
-            });
+            return await call(() => writer.comments.reactToSection(id, { section_id: sectionId, value }, acting(subject, ctx)));
         },
 
         /**
@@ -126,9 +143,9 @@ function createCommunity({ store, config, fetchImpl = globalThis.fetch }) {
          */
         async setThreadVisibility(post, visibility, ctx) {
             const known = await store.discussion.get(post.id);
-            if (!known || !modTokens) return false;
+            if (!known || !moderator) return false;
             try {
-                await call('PUT', `/api/v1/comments/threads/${encodeURIComponent(known.threadId)}/visibility`, { tokens: modTokens, body: { visibility }, ctx });
+                await call(() => moderator.comments.visibility(known.threadId, visibility));
                 return true;
             } catch (err) {
                 console.warn(`[Blog] could not set the comment thread of ${post.id} to ${visibility}: ${err.message}`);
