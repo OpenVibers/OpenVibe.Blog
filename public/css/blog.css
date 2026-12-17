@@ -319,3 +319,7 @@ html, body { overflow-x: clip; }
 /* Task 155: tag and pagination hit areas on phones */
 .tags a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
 .ov-pagination a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
+
+/* Signed-out first screen: the write action is reachable before the featured post. */
+.bh-start-mobile{display:none}
+@media (max-width:600px){.bh-start-mobile{display:block;margin:0 0 12px}.bh-start-mobile a{display:inline-flex;align-items:center;min-height:44px}}
