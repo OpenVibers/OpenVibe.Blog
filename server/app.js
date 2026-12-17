@@ -327,7 +327,7 @@ async function createApp(opts = {}) {
         });
         app.use((req, res, next) => {
             // The manifest exactly: the rest of /.well-known/ (security.txt) belongs to the app.
-            if (req.path === '/.well-known/agent.json') return agentRouter(req, res, next);
+            if (req.path === '/.well-known/agent.json' || req.path === '/.well-known/mcp.json' || req.path === '/.well-known/mcp') return agentRouter(req, res, next);
             if (String(req.path || '').endsWith('.md') || (req.query && req.query.format === 'markdown')
                 || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
             return next();
