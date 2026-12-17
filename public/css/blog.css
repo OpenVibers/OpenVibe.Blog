@@ -315,3 +315,7 @@ html, body { overflow-x: clip; }
 
 /* Task 94 (12-16): tag links on tag pages are 44 px tall at every width (#2201). */
 .bh-chips a { min-height: 44px; }
+
+/* Task 155: tag and pagination hit areas on phones */
+.tags a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
+.ov-pagination a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
