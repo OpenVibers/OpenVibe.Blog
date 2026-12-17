@@ -128,7 +128,7 @@ function homeBody(o) {
         actions: [start, { label: 'Read the OpenVibe blog', href: '#posts' }],
         aside: stats ? { html: statsPanel(stats) } : undefined,
     }));
-    return String(h`${lead ? raw(`<div class="bh-banner bh-banner-top">${devblog.hero(asPost(lead))}</div>`) : ''}
+    return String(h`${!signedIn && lead ? h`<p class="bh-start-mobile"><a class="ovk-btn" href="/write">Sign in to write</a></p>` : ''}${lead ? raw(`<div class="bh-banner bh-banner-top">${devblog.hero(asPost(lead))}</div>`) : ''}
 <section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
 ${blog.description ? h`<p class="sc-lede">${blog.description}</p>` : ''}
 ${feeds.length ? h`<p class="feeds">Follow: ${feeds.map((f, i) => h`${i ? ' · ' : ''}<a href="${f.href}" type="${f.mime}">${f.label}</a>`)}</p>` : ''}
