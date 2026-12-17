@@ -50,7 +50,7 @@ const split = (html) => ({ head: html.slice(0, html.indexOf('</head>')), body: h
         assert.ok(/<meta name="ov-boost" content="blog@[^"]+">/.test(head), 'the boost marker');
         assert.ok(body.includes('<div id="navbar-mount"><nav class="openvibe-navbar" aria-label="Site"'), 'the server navbar mount');
         assert.ok(body.includes('data-ov-nav-link="true" href="/desks">AI desks</a>'), 'the blog places are in server HTML');
-        assert.ok(body.includes('data-ov-nav-link="true" href="/write">Write</a>'), 'the writer link is in server HTML');
+        assert.ok(body.includes('data-ov-nav-link="true" href="/auth/login?next=%2Fwrite">Sign in to write</a>'), 'the signed-out writer gate is in server HTML');
         assert.ok(body.includes('id="ov-footer"'), 'the server-rendered footer');
         assert.ok(body.includes('OpenVibeFooter.init(window.__OV_PAGE.footer)'), 'the footer is initialised');
         assert.ok(/<main id="main" class="page blog-surface" style="--[^"]+" data-blog-theme="paper">/.test(body), 'the theme preset stays on the content surface');
@@ -80,6 +80,12 @@ const split = (html) => ({ head: html.slice(0, html.indexOf('</head>')), body: h
         assert.ok(/<link rel="stylesheet" href="\/shared\/showcase\.css\?v=[0-9a-f]+">/.test(home), 'the showcase kit stylesheet on the home');
     });
 
+    await check('signed-out Write nav says it signs in and goes to /write', async () => {
+        const r = await t.get('/');
+        assert.strictEqual(r.status, 200, r.text);
+        assert.ok(r.text.includes('Sign in to write'), 'the Write nav names the sign-in gate');
+        assert.ok(r.text.includes('/auth/login?next=%2Fwrite'), 'the Write nav returns to /write');
+    });
     await t.close();
     done();
 })();
