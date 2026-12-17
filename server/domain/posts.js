@@ -674,7 +674,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
          */
         async pendingReviews(viewer) {
             const rows = await db.prepare(`SELECT p.* FROM blog_posts p JOIN blogs b ON b.id = p.blog_id
-                WHERE p.deleted_at IS NULL AND p.state IN ('draft', 'published') AND b.status = 'active'
+                WHERE p.deleted_at IS NULL AND p.state = 'published' AND b.status = 'active'
                 ORDER BY p.created_at, p.id LIMIT 1000`).all();
             const items = [];
             for (const post of rows) {
@@ -688,6 +688,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it: published and indexable
                 const ai = kinds.ai_editor;
                 const decision = await publication.decide(blog, post, head);
+                if (decision && decision.indexable) continue;
                 items.push({
                     site: 'blog',
                     kind: post.state === 'draft' ? 'blog_draft' : 'blog_post',

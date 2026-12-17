@@ -92,10 +92,7 @@ const AI_ON_PAGE = /Checked by OpenVibe(?:&#39;|')s AI editor/;
             const pub = await t.get(`/api/v1/posts/${third.id}/publish`, { as: admin, json: { revision: 1 } });
             assert.notStrictEqual(pub.status, 200, 'a rejected revision cannot be published');
             const q = await t.get('/api/v1/review-queue', { as: admin });
-            const item = q.json().items.find((i) => i.id === third.id);
-            assert.ok(item, 'the AI editor\'s rejection leaves the draft in the person\'s queue');
-            assert.deepStrictEqual([item.reviewed.kind, item.reviewed.decision, item.reviewed.by], ['ai_editor', 'rejected', 'svc:orchestrator']);
-            assert.ok(item.reviewed.label.startsWith('Kept hidden by OpenVibe\'s AI editor'), item.reviewed.label);
+            assert.ok(!q.json().items.some((i) => i.id === third.id), 'a rejected draft is never listed in the review queue');
         });
     } finally {
         await t.close();
