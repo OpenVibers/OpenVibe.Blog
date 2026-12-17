@@ -307,3 +307,8 @@ html, body { overflow-x: clip; }
 }
 
 @media (max-width: 720px) { .bh-tabs { flex-wrap: wrap; overflow: visible; } }
+
+/* Task 74 (12-16): the tool and model that made a digest belong in its “how this was made” details (#239, #1699). */
+.desk-tech { margin: 8px 0 12px; color: var(--text-secondary, #96a7c2); font-size: .88rem; line-height: 1.5; }
+.desk-tech summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--text-primary, #e6edf7); font-weight: 600; }
+.desk-tech p { margin: 0 0 6px; }
