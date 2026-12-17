@@ -33,10 +33,10 @@ function gateFacts(rec, review) {
     return out;
 }
 
-/** May this revision be published? AI-generated text needs an approval from a person or the AI editor. */
+/** Eligible AI text needs no separate review; a stub or explicit rejection still needs approval. */
 function canPublish(rec, review) {
-    if (authorship.needsReview(rec) && !reviewKind.approved(review)) {
-        return { ok: false, reason: rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider' };
+    if (authorship.needsReview(rec, { requireAiReview: review?.decision === 'rejected' }) && !reviewKind.approved(review)) {
+        return { ok: false, reason: rec.stubProvider ? 'stub_provider' : 'ai_generated_unreviewed' };
     }
     return { ok: true, reason: null };
 }
@@ -104,7 +104,8 @@ function createPublication({ store, config, outbox, indexnow }) {
         };
         const rv = review !== undefined ? review : await reviewOf(post, rev);
         if (rec) Object.assign(facts, gateFacts(rec, rv));
-        return seo.evaluate(facts, { policy: POLICY, now: store.now() });
+        const policy = rv?.decision === 'rejected' ? { ...POLICY, requireAiReview: true } : POLICY;
+        return seo.evaluate(facts, { policy, now: store.now() });
     }
 
     /** The revision readers see (published) or, for a never-published post, the head. */
