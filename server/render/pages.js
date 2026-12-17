@@ -125,12 +125,14 @@ function renderBody(content, attachments, options = {}) {
 function postListItem(item) {
     const { post, rev, url, author, tags, badge } = item;
     return h`<li class="post-item">
-<h2 class="post-item-title"><a href="${url}">${rev.fields.title}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h2>
+<h2 class="post-item-title"><a href="${url}">${archiveLabel(rev.fields.title)}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h2>
 <p class="meta">${time(post.published_at)}${author ? h` · <a href="${author.url}"${markAttr(author)}>${author.name}</a>` : ''}</p>
 <p class="summary">${rev.fields.summary || ssr.markdownToText(rev.content, 220)}</p>
 ${tags && tags.length ? h`<p class="tags">${tags.map((t) => h`<a href="${t.url}">#${t.name}</a> `)}</p>` : ''}
 </li>`;
 }
+
+const archiveLabel = (text) => String(text || '').replace(/\bOpenRestream\b/g, 'OpenRe.Stream');
 
 function postList(items, empty = 'Nothing published here yet.') {
     if (!items.length) return h`<p class="empty">${empty}</p>`;
