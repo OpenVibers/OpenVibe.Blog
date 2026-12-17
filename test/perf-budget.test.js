@@ -55,8 +55,10 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer(); 
         assert.ok(up, `the server did not start:\n${stderr}`);
         assert.ok(fs.existsSync(pgliteDir), 'the server did not use the isolated database (BLOG_PGLITE_DIR)');
         const home = await fetch(`${base}/`).then((r) => r.text());
+        const footer = (home.match(/<footer[^>]*id="ov-footer"[\s\S]*?<\/footer>/) || [''])[0];
+        assert.ok(footer, 'the rendered home has footer#ov-footer');
         for (const href of ['/openapi.json', '/llms.txt', '/llms-full.txt']) {
-            assert.ok(home.includes(`href="${href}"`), `rendered Blog footer is missing ${href}`);
+            assert.ok(footer.includes(`href="${href}"`), `rendered Blog footer#ov-footer is missing ${href}`);
         }
         const m = await measure({ base });
         const over = check(m, BUDGETS);
