@@ -74,3 +74,7 @@ const archive = String(pages.postList([{
 }]));
 assert.ok(archive.includes('OpenRe.Stream launch'), 'archive displays modern name');
 assert.ok(!archive.includes('OpenRestream'), 'historical spelling normalized');
+assert.ok(archive.includes('href="/@a/t"'), 'renamed archive title still links to the same post');
+const article = String(pages.postPage({ ...base, rev: { ...base.rev, fields: { ...base.rev.fields, title: 'OpenRestream launch' } } }));
+assert.ok(article.includes('OpenRestream launch'), 'article heading keeps the historical title');
+assert.ok(!article.includes('OpenRe.Stream launch'), 'article heading is not rewritten');
