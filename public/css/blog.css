@@ -323,3 +323,6 @@ html, body { overflow-x: clip; }
 /* Signed-out first screen: the write action is reachable before the featured post. */
 .bh-start-mobile{display:none}
 @media (max-width:600px){.bh-start-mobile{display:block;margin:0 0 12px}.bh-start-mobile a{display:inline-flex;align-items:center;min-height:44px}}
+
+/* Task 230: inline source citations keep a 44 px touch target without stretching the prose line. */
+.desk-cites a { display: inline-block; padding: 12px 10px; margin: -12px -10px; line-height: 1; text-align: center; }
