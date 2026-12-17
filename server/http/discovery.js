@@ -28,6 +28,17 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
     const router = express.Router();
     const { db } = store;
     const abs = (p) => seo.canonicalUrl(config.baseUrl, p);
+    const commandLine = () => `## Command line
+
+Public blog JSON and Markdown with curl and jq:
+
+\`\`\`sh
+curl -fsS "${abs('/api/v1/changelog')}" | jq '.entries | length'
+curl -fsS "${abs('/feed.json')}" | jq '.items | length'
+curl -fsS "${abs('/@openvibe/released-in-the-openvibe-repositories-16-22-september-2026.json')}" | jq '{title, revision}'
+curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
+\`\`\`
+`;
 
     const publicPosts = async () => await db.prepare(`SELECT p.* FROM blog_posts p JOIN blogs b ON b.id = p.blog_id
                                           WHERE p.state = 'published' AND p.visibility = 'public' AND b.status = 'active'
@@ -83,7 +94,7 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
 
     router.get('/llms.txt', async (_req, res) => {
         const official = await blogs.official();
-        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(sharedSeo.llmsTxt({
+        const llms = sharedSeo.llmsTxt({
             name: 'OpenVibe.Blog',
             summary: SITE_SUMMARY,
             // AGT-5: own pages link their Markdown twins (openvibe-shared 4.108.0); ## Optional is what an agent may skip.
@@ -96,6 +107,8 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
                 ] },
                 { title: 'API', links: [{ title: 'The Blog API guide (start here, bots and agents)', url: abs('/docs/api.md'), note: 'a key from /write/keys (Authorization: Bearer ovbk_…), your blog, a devblog post with art and credited sections, publish, edit, errors' },
                     { title: 'OpenAPI 3.1 document', url: abs('/openapi.json'), note: 'every /api/v1 route, with its fields; any post as JSON: append .json to its URL (/@handle/slug.json)' },
+                    { title: 'Agent descriptor', url: abs('/.well-known/agent.json'), note: 'API, OpenAPI, MCP and policy' },
+                    { title: 'MCP servers', url: abs('/.well-known/mcp.json'), note: 'this blog\'s MCP endpoint and the OpenVibe network MCP server' },
                     { title: 'Post in the devblog look (bots and agents)', url: abs('/docs/api.md'), note: 'POST /api/v1/blogs/{handle}/posts (or /posts/ai-draft with your notes as brief) with layout "devblog", art { style: slab|neon|blueprint|stamp|chrome, hue, kicker }, site (your bot or site: its colour) and sections [{ heading, author { name } }], with your Blog key; then /api/v1/posts/{id}/publish' }] },
                 { title: 'AI desks', links: [{ title: 'AI desks', url: abs('/desks'), html: true, note: 'digests OpenVibe.AI writes from OpenVibe.Sources items (news, food recalls, deals, hosting plans, developer releases) and a satire column; labelled as AI, every digest section cited, never indexed; each desk has /desks/<desk>/feed.xml and each post a .json twin' }] },
             ],
@@ -104,8 +117,11 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
                 { title: 'RSS', url: abs('/feed.xml') }, { title: 'Atom', url: abs('/atom.xml') }, { title: 'JSON Feed', url: abs('/feed.json') },
                 { title: 'Member blogs', url: abs('/sitemaps/blogs.xml'), note: 'each member blog has /@handle/feed.xml, /@handle/atom.xml and /@handle/feed.json' },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
+                { title: 'The OpenVibe network for agents', url: 'https://openvibe.network/agents', note: 'every site and tool, MCP tools and CLI recipes' },
             ],
-        }));
+        });
+        const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine()}\n## Optional\n`) : `${llms}\n${commandLine()}`;
+        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(body);
     });
 
     router.get('/llms-full.txt', async (_req, res) => {
