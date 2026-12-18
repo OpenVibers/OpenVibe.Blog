@@ -326,6 +326,7 @@ function createEditorRoutes(ctx) {
             disclosure: rec ? publication.disclosure(rec, kinds) : null,
             needsReview: rec ? authorship.needsReview(rec) && !publication.approvedReview(kinds) : false,
             publicUrl: publication.postPath(blog, post),
+            shortLink: access.isStaff(req.viewer) && ctx.shortLinks ? await ctx.shortLinks.forPost(post.id) : undefined,
             canDelete: await access.canWrite(store, req.viewer, blog, 'delete', post),
             coverStyles: blog.kind === 'official' && ctx.covers && ctx.covers.enabled && await access.canWrite(store, req.viewer, blog, 'edit', post) ? COVER_STYLES : null,
             form: editor.postForm({ blog, post, head, terms, series: await blogs.seriesById(post.series_id), csrf: csrf(req), message: flashOf(req), action: `/write/posts/${post.id}`, split: true }),
@@ -380,6 +381,9 @@ function createEditorRoutes(ctx) {
     }, (out) => `Checks run: ${((out && out.blocking) || []).length} blocking, ${((out && out.warnings) || []).length} warnings.`);
     action('revert', async (req, post, b) => await posts.revert(req.viewer, post, { toRevision: b.toRevision, expectedRevision: b.expectedRevision }), (out) => `Restored as revision ${out.revision.number}.`);
     action('media', async (req, post, b) => await posts.attach(req.viewer, post, { mediaId: b.mediaId, role: b.role, alt: b.alt, caption: b.caption }), 'Media attached.');
+    // Short link (12-17): staff set or remove openvibe.blog/<slug> for this post (server/domain/short-links.js).
+    action('short-link', async (req, post, b) => (b.remove ? await ctx.shortLinks.clear(req.viewer, post) : await ctx.shortLinks.set(req.viewer, post, b.slug)),
+        (out) => (out && out.slug ? `Short link saved: openvibe.blog/${out.slug}` : 'Short link removed.'));
     router.post('/posts/:id/media/:aid/remove', wrap(async (req, res) => {
         const found = await postFor(req);
         if (!found) return notFound(req, res);

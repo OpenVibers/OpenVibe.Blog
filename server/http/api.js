@@ -406,6 +406,21 @@ function createApi(ctx) {
         attachment: await posts.attach(req.viewer, post, { mediaId: b.media_id ?? b.mediaId, role: b.role, alt: b.alt, caption: b.caption, position: b.position }),
     }), 201);
     write('delete', '/posts/:id/attachments/:aid', guard('blog.post.update'), B('blog.post.media'), async (req, post) => ({ removed: await posts.detach(req.viewer, post, req.params.aid) }));
+    // Short links (12-17): openvibe.blog/<slug> → this post. OpenVibe admins (viewer.staff) only; the domain refuses others.
+    router.get('/posts/:id/short-link', run(async (req) => {
+        const { post } = await mustPost(req);
+        if (!access.isStaff(req.viewer)) throw new ApiError(403, 'short_link.staff_only', 'Only OpenVibe admins can see short links');
+        const slug = await ctx.shortLinks.forPost(post.id);
+        return { short_link: slug ? { slug, url: ctx.publication.abs(`/${slug}`) } : null };
+    }));
+    router.put('/posts/:id/short-link', B('blog.post.update'), jsonBody, run(async (req) => {
+        const { post } = await mustPost(req);
+        return { short_link: await ctx.shortLinks.set(req.viewer, post, (req.body || {}).slug) };
+    }));
+    router.delete('/posts/:id/short-link', B('blog.post.update'), run(async (req) => {
+        const { post } = await mustPost(req);
+        return await ctx.shortLinks.clear(req.viewer, post);
+    }));
 
     async function readable(req) {
         const { post, blog } = await mustPost(req);

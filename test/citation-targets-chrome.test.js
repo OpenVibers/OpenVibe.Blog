@@ -7,7 +7,7 @@ if (process.env.OV_SKIP_BROWSER === '1' || !h.findChrome()) { console.log('citat
     const desk = { key: 'food', title: 'Food recall desk', about: 'Recalls' };
     const post = { title: 'Recalls', dek: 'A digest', published_at: 1700000000000, sources: [{ url: 'https://example.org/a', title: 'A', source_key: 'food' }, { url: 'https://example.org/b', title: 'B', source_key: 'food' }, { url: 'https://example.org/c', title: 'C', source_key: 'food' }],
         body: { sections: [{ heading: 'News', paragraphs: [{ text: 'Several notices were published this week.', cites: [0, 1, 2] }] }], gaps: [] } };
-    const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/css/blog.css"></head><body><article class="post desk-post"><div class="post-body">${articleBody(desk, post)}</div></article></body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/blog.css"></head><body><article class="post desk-post"><div class="post-body">${articleBody(desk, post)}</div></article></body></html>`;
     const server = http.createServer((req, res) => {
         if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(html); }
         if (req.url === '/css/blog.css') { res.writeHead(200, { 'content-type': 'text/css' }); return res.end(fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'blog.css'))); }
