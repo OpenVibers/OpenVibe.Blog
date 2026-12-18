@@ -325,4 +325,5 @@ html, body { overflow-x: clip; }
 @media (max-width:600px){.bh-start-mobile{display:block;margin:0 0 12px}.bh-start-mobile a{display:inline-flex;align-items:center;min-height:44px}}
 
 /* Task 230: inline source citations keep a 44 px touch target without stretching the prose line. */
-.desk-cites a { display: inline-block; padding: 12px 10px; margin: -12px -10px; line-height: 1; text-align: center; }
+.desk-cites { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; vertical-align: middle; }
+.desk-cites a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 6px; margin: 0; line-height: 1; text-align: center; }
