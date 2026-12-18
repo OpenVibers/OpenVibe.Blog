@@ -436,7 +436,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!await access.canWrite(store, viewer, blog, 'edit', post)) throw new ApiError(403, 'post.forbidden', 'You cannot edit this post');
             if (post.state === 'deleted') throw new ApiError(404, 'post.not_found', 'No such post');
             return await store.tx(async () => {
-                const before = publication.snapshot(blog, post);
+                const before = await publication.beforeChange(blog, post);
                 const head = await store.revisions.head(post.id);
                 let revision = head;
                 let created = false;
@@ -510,7 +510,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                         throw new ApiError(409, 'post.patch_notes_blocked', `This Patch notes draft has ${gate.blocking.length} blocking problem${gate.blocking.length === 1 ? '' : 's'} (${codes}). Fix them, or have the editor override a banned phrase with a reason, then publish.`);
                     }
                 }
-                const before = publication.snapshot(await blogOf(post), post);
+                const before = await publication.beforeChange(await blogOf(post), post);
                 const now = store.now();
                 const when = Number.isFinite(at) && at > 0 && at < now ? at : now;
                 await db.prepare(`UPDATE blog_posts SET state = 'published', published_revision = ?, first_published_at = COALESCE(first_published_at, ?),
@@ -528,7 +528,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 const post = await q.byId.get(postId);
                 if (!post || post.state === 'deleted') throw new ApiError(409, 'post.deleted', 'The post was deleted');
                 if (post.state !== 'published') return { changed: false, post };
-                const before = publication.snapshot(await blogOf(post), post);
+                const before = await publication.beforeChange(await blogOf(post), post);
                 await db.prepare("UPDATE blog_posts SET state = 'unpublished', updated_at = ? WHERE id = ?").run(store.now(), post.id);
                 // Unpublishing takes it back to Only me: the share row must not keep a public door open.
                 if (sharing) await sharing.syncAudience(post.id, 'private');
@@ -640,7 +640,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             return await store.tx(async () => {
                 await store.scheduler.cancelPending(post.id);
                 const cur = await q.byId.get(post.id);
-                const before = publication.snapshot(blog, cur);
+                const before = await publication.beforeChange(blog, cur);
                 const now = store.now();
                 await db.prepare("UPDATE blog_posts SET state = 'deleted', deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, post.id);
                 if (moderation && cur.state !== 'deleted') await moderated('post.deleted', cur, viewer, ctx, { previous: cur.state });
@@ -721,7 +721,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const n = parseInt(revision, 10);
             if (!await store.revisions.get(post.id, n)) throw new ApiError(404, 'revision.not_found', `No revision ${revision}`);
             return await store.tx(async () => {
-                const before = publication.snapshot(blog, post);
+                const before = await publication.beforeChange(blog, post);
                 const row = aiEditor
                     ? await store.reviews.recordAiEditor({ entityId: post.id, revision: n, principal: viewer.service, decision, note })
                     : await store.reviews.record({ entityId: post.id, revision: n, reviewer: viewer.subject, decision, note });
@@ -740,7 +740,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!await store.revisions.get(post.id, n)) throw new ApiError(404, 'revision.not_found', `No revision ${revision}`);
             const blog = await blogOf(post);
             return await store.tx(async () => {
-                const before = publication.snapshot(blog, post);
+                const before = await publication.beforeChange(blog, post);
                 const row = await store.reviews.recordAiEditor({ entityId: post.id, revision: n, principal: 'svc:blog-editor', decision, note });
                 await publication.afterChange(before, post.id, { actor: { kind: 'service', service: 'svc:blog-editor' }, ...ctx });
                 return row;

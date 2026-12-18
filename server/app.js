@@ -121,7 +121,8 @@ async function createApp(opts = {}) {
     posts.setPublishGate(patchNotes.gate);
     // The AI desks (server/desks/): digests from Sources' items and the satire desk, beside the blogs.
     const desks = opts.desks || require('./desks/desks').createDesks({ config, store, fetchImpl, log });
-    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes };
+    const shortLinks = require('./domain/short-links').createShortLinks({ store, posts, publication, sharing });
+    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks };
 
     const app = express();
     app.disable('x-powered-by');
@@ -326,8 +327,8 @@ async function createApp(opts = {}) {
             render: require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname }).renderPublicPage,
         });
         app.use((req, res, next) => {
-            // The manifest exactly: the rest of /.well-known/ (security.txt) belongs to the app.
-            if (req.path === '/.well-known/agent.json') return agentRouter(req, res, next);
+            // The manifest and MCP card exactly: the rest of /.well-known/ (security.txt) belongs to the app.
+            if (['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp'].includes(req.path)) return agentRouter(req, res, next);
             if (String(req.path || '').endsWith('.md') || (req.query && req.query.format === 'markdown')
                 || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
             return next();
@@ -335,6 +336,14 @@ async function createApp(opts = {}) {
     }
     app.use('/write', rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHeaders: false }), createEditorRoutes({ ...ctx, publicRoutes }));
     app.use(publicRoutes.router);
+    // A short link (12-17): /<slug> an admin set on a post, answered only after every real route above has passed.
+    app.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/, async (req, res, next) => {
+        let to = null;
+        try { to = await shortLinks.resolve(req.params[0]); } catch { to = null; }
+        if (!to) return next();
+        res.set('Cache-Control', 'private, no-store');
+        return res.redirect(302, to);
+    });
     app.use((req, res) => publicRoutes.notFound(req, res));
 
     // eslint-disable-next-line no-unused-vars

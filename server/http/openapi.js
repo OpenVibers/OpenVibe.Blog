@@ -248,6 +248,25 @@ route('patch', '/posts/{id}', {
     } }),
     responses: { 200: json('The post, the revision and whether one was created', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' }, created: { type: 'boolean' } } }), ...errors([412]) },
 });
+const shortLinkFields = { slug: str({ pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }), url: str({ format: 'uri' }) };
+const shortLinkResult = (type) => ({ type: 'object', required: ['short_link'], properties: {
+    short_link: { type, required: ['slug', 'url'], properties: shortLinkFields },
+} });
+route('get', '/posts/{id}/short-link', {
+    operationId: 'getPostShortLink', summary: 'Read a post’s short link (staff only)', tags: ['posts'], security: PERSON, parameters: [POST],
+    responses: { 200: json('The short link, or null when unset', shortLinkResult(['object', 'null'])), ...errors([403, 404, 429]) },
+});
+route('put', '/posts/{id}/short-link', {
+    operationId: 'setPostShortLink', summary: 'Set or replace a post’s short link (staff only)', tags: ['posts'], security: PERSON, parameters: [POST],
+    description: 'blog.post.update. The shortcut redirects only while the destination is published and public. Site route names and slugs used by another post are refused.',
+    requestBody: body({ type: 'object', required: ['slug'], properties: { slug: str({ description: 'One segment; case and surrounding slashes are normalized before validation.' }) } }),
+    responses: { 200: json('The saved short link', shortLinkResult('object')), ...errors() },
+});
+route('delete', '/posts/{id}/short-link', {
+    operationId: 'deletePostShortLink', summary: 'Remove a post’s short link (staff only)', tags: ['posts'], security: PERSON, parameters: [POST],
+    description: 'blog.post.update.',
+    responses: { 200: json('Whether a link was removed', { type: 'object', required: ['removed'], properties: { removed: { type: 'boolean' } } }), ...errors([401, 403, 404, 429]) },
+});
 route('post', '/posts/{id}/publish', {
     operationId: 'publishPost', summary: 'Publish a post (its head, or a named revision)', tags: ['posts'], security: PERSON, parameters: [POST],
     description: 'blog.post.publish. An AI-authored revision needs a person\'s review first (409 post.review_required).',

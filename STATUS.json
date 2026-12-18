@@ -8,13 +8,13 @@
   "port": 4810,
   "domain": "openvibe.blog",
   "contracts": "openvibe-contracts v0.467.0",
-  "sdk": "openvibe-sdk v0.216.0",
-  "shared": "openvibe-shared v4.462.0",
+  "sdk": "openvibe-sdk v0.219.0",
+  "shared": "openvibe-shared v4.466.0",
   "packages": [
     "openvibe-publishing v1.10.1",
     "openvibe-contracts v0.467.0",
-    "openvibe-shared v4.462.0",
-    "openvibe-sdk v0.216.0"
+    "openvibe-shared v4.466.0",
+    "openvibe-sdk v0.219.0"
   ],
   "capabilities": [
     "blog.blog.create",
@@ -46,7 +46,7 @@
     "Media-backed covers, inline figures and galleries",
     "six theme presets",
     "Community comment threads",
-    "AI drafts that need a person's review",
+    "AI-authored drafts with visible provenance; stub text still needs review",
     "members-only posts gated by OpenVibe.VIP (fails closed)",
     "network changelog feed and Patch notes posts",
     "feeds, sitemaps and server-rendered pages useful without JavaScript",
@@ -55,5 +55,5 @@
     "per-actor limits (openvibe-sdk/limits)"
   ],
   "database": "PostgreSQL ov_blog (ADR-035), schema migrations/0001_initial.sql applied at boot",
-  "updated": "2026-12-17"
+  "updated": "2026-12-18"
 }

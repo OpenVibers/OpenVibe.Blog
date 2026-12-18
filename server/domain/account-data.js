@@ -27,6 +27,8 @@ const TABLES = [
     { table: 'blog_memberships', subject: 'added_by', file: null, erase: anonymize },
     { table: 'blog_post_revision_purges', subject: 'purged_by', file: null, erase: anonymize },
     { table: 'blog_post_citation_purges', subject: 'purged_by', file: null, erase: anonymize },
+    // Remove staff attribution without breaking a still-public shortcut.
+    { table: 'blog_short_links', subject: 'created_by', file: 'short-links.json', columns: ['slug', 'post_id', 'created_at'], order: 'created_at', erase: anonymize },
     // Blog keys (11-29): the export lists them by name and start, never the hash; deletion removes them, so a deleted
     // account's bots stop at once.
     // Feed your blog (12-13): what a person fed a blog, with the post it went into; deletion removes it.

@@ -64,6 +64,42 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         assert.ok(pings.includes('https://openvibe.blog/@alice/first-light'), JSON.stringify(pings));
         assert.ok(pings.includes('https://openvibe.blog/sitemap.xml'), JSON.stringify(pings));
     });
+    await check('a published but thin post never pings, including withdrawal', async () => {
+        pings.length = 0;
+        const created = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: { title: 'Short line', body: 'Only a few words.' } });
+        assert.strictEqual(created.status, 201, created.text);
+        const id = created.json().post.id;
+        for (const action of ['publish', 'unpublish']) {
+            const r = await t.get(`/api/v1/posts/${id}/${action}`, { as: alice, json: {} });
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(pings, [], `a held post was not announced on ${action}`);
+        }
+    });
+
+    await check('a publication that rolls back never queues IndexNow', async () => {
+        pings.length = 0;
+        const created = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: { title: 'Rollback fixture', body: LONG } });
+        assert.strictEqual(created.status, 201, created.text);
+        const id = created.json().post.id;
+        await assert.rejects(t.ctx.store.tx(async () => {
+            await t.ctx.posts.applyPublish(id, 1, { kind: 'user', subject: alice.subject });
+            assert.deepStrictEqual(pings, [], 'the inner publication has not committed');
+            throw new Error('fixture aborts the outer transaction');
+        }), /fixture aborts the outer transaction/);
+        assert.strictEqual((await t.ctx.posts.get(id)).state, 'draft');
+        assert.deepStrictEqual(pings, []);
+        const ok = await t.get(`/api/v1/posts/${id}/publish`, { as: alice, json: {} });
+        assert.strictEqual(ok.status, 200, ok.text);
+        assert.deepStrictEqual(pings, ['https://openvibe.blog/@alice/rollback-fixture', 'https://openvibe.blog/sitemap.xml']);
+
+        pings.length = 0;
+        const privateMove = await t.get(`/api/v1/posts/${id}`, {
+            as: alice, method: 'PATCH', json: { slug: 'private-place', visibility: 'private' },
+        });
+        assert.strictEqual(privateMove.status, 200, privateMove.text);
+        assert.deepStrictEqual(pings, ['https://openvibe.blog/@alice/rollback-fixture', 'https://openvibe.blog/sitemap.xml'],
+            'withdraw only the formerly public address');
+    });
     await t.close();
 
     done();
