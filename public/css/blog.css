@@ -324,3 +324,6 @@ html, body { overflow-x: clip; }
 /* Signed-out first screen: the write action is reachable before the featured post. */
 .bh-start-mobile{display:none}
 @media (max-width:600px){.bh-start-mobile{display:block;margin:0 0 12px}.bh-start-mobile a{display:inline-flex;align-items:center;min-height:44px}}
+
+/* Task 94/155: real archive chips and next-page control are 44 px targets. */
+.bh-chips a, a.bh-next { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px !important; padding: 0 10px; }
