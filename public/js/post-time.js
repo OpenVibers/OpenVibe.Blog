@@ -1,30 +1,33 @@
 /*
- * A post's time, the way people read it (12-18, the owner: "add nice timestamp"): the date the server wrote stays, the
- * hover shows the exact time in the reader's own time zone, and within a week a small chip says how long ago ("2 h ago",
- * "Yesterday", "3 days ago"), kept current while the page is open.
+ * The server's UTC date stays as printed. Hover shows the reader's exact local time;
+ * the age chip uses local calendar days so "Yesterday" also works over DST or midnight.
  */
 (function () {
     'use strict';
-    if (window.__ovPostTime) return;   // the page may name the script twice (top and footer bylines)
+    if (window.__ovPostTime) return;
     window.__ovPostTime = true;
-    const stamps = document.querySelectorAll('time.ov-ts[datetime]');
-    if (!stamps.length) return;
     const DAY = 86400000;
     let full = null;
-    try { full = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' }); } catch { full = null; }
+    try { full = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' }); } catch { /* keep the SSR title */ }
+    // Using UTC to number the reader's local dates keeps 23h and 25h days one day long.
+    function localDay(ms) {
+        const d = new Date(ms);
+        return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY;
+    }
     function ago(t, now) {
-        const s = Math.max(0, Math.round((now - t) / 1000));
+        if (t > now) return '';
+        const days = localDay(now) - localDay(t);
+        if (days >= 7) return '';
+        if (days === 1) return 'Yesterday';
+        if (days > 1) return `${days} days ago`;
+        const s = Math.floor((now - t) / 1000);
         if (s < 60) return 'just now';
         if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-        if (s < DAY / 1000) return `${Math.floor(s / 3600)} h ago`;
-        const days = Math.floor((now - t) / DAY);
-        if (days < 2) return 'Yesterday';
-        if (days < 7) return `${days} days ago`;
-        return '';
+        return `${Math.floor(s / 3600)} h ago`;
     }
     function paint() {
         const now = Date.now();
-        stamps.forEach((el) => {
+        document.querySelectorAll('time.ov-ts[datetime]').forEach((el) => {
             const t = Date.parse(el.getAttribute('datetime'));
             if (!Number.isFinite(t)) return;
             if (full && !el.dataset.local) { el.title = full.format(new Date(t)); el.dataset.local = '1'; }
@@ -36,5 +39,6 @@
         });
     }
     paint();
+    document.addEventListener('ov:boost:load', paint);
     setInterval(paint, 60000);
 })();

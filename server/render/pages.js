@@ -122,8 +122,17 @@ const stamp = (v, { quiet = false } = {}) => {
     const d = new Date(v);
     return raw(`<time class="ov-ts${quiet ? ' ov-ts-quiet' : ''}" datetime="${d.toISOString()}" title="${esc(FULL_TIME.format(d))} UTC">${quiet ? '' : CAL}${esc(LONG_DATE.format(d))}</time>`);
 };
-// "Updated" only when the update fell on a later day than the post (the same day said the date twice: the owner, 12-18).
-const sameDay = (a, b) => new Date(a).toISOString().slice(0, 10) === new Date(b).toISOString().slice(0, 10);
+// Compare the publication dates readers see (UTC). Draft saves never change this date. Publishing
+// the same already-public revision is a no-op; restoring an unpublished post publishes it again.
+function publicUpdate(post) {
+    const day = (v) => v == null || !Number.isFinite(+new Date(v)) ? '' : new Date(v).toISOString().slice(0, 10);
+    const first = day(post.first_published_at || post.published_at);
+    const last = day(post.published_at);
+    return first && last > first ? stamp(post.published_at, { quiet: true }) : '';
+}
+
+// Boost does a full load when the script set changes, and a post-to-post swap reuses this script.
+const postTimeAssets = () => h`<link rel="stylesheet" href="${asset('css/post-time.css')}"><script src="${asset('js/post-time.js')}" defer></script>`;
 
 /**
  * Markdown body with media: a line `[[media:med_…]]` places that attachment's <figure> there.
@@ -252,7 +261,7 @@ function postPage(o) {
     const shareImage = shareArt ? urlFor(shareArt) : null;
     const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
     const badge = { members: 'Members only', private: 'Private', unlisted: 'Unlisted' }[post.visibility];
-    const updated = rev.number > 1 && post.first_published_at && Date.parse(rev.createdAt) > post.first_published_at + 60000;
+    const updated = publicUpdate(post);
     // The contents: the sections of the body. A block's section keeps its own id and heading; a Markdown
     // heading gets one, as it always did. The ids on the Markdown headings are added to the rendered
     // HTML, so a link into a section lands on it.
@@ -279,7 +288,8 @@ ${raw(toc ? contentsHtml(toc) : '')}
 ${raw(heroHtml || '')}
 ${heroHtml && heroTitle ? '' : h`<h1 class="post-title">${rev.fields.title}</h1>`}
 ${teaser && !(heroHtml && rendered.heroProse) ? h`<p class="post-teaser">${teaser}</p>` : ''}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? h`${stamp(post.first_published_at || post.published_at)} · ` : ''}${updated && !sameDay(Date.parse(rev.createdAt), post.first_published_at || post.published_at) ? h`updated ${stamp(Date.parse(rev.createdAt), { quiet: true })} · ` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p><script src="/js/post-time.js" defer></script>
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? h`${stamp(post.first_published_at || post.published_at)} · ` : ''}${updated ? h`Updated ${updated} · ` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p>
+${postTimeAssets()}
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
@@ -366,19 +376,24 @@ function devblogPostPage(o, parts) {
     const fields = rev.fields || {};
     const writer = author ? { name: author.name, url: author.url, avatar: author.avatar || null } : null;
     const card = { title: fields.title, summary: teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art: fields.art || null };
+    // Keep the date in the devblog hero's metadata row, but use only our timestamp there.
+    const meta = '<p class="ovdb-hero-meta">';
+    const header = devblog.postHead({ ...card, date: null, image: leadCover ? null : card.image });
+    const firstStamp = post.published_at ? stamp(card.date) : '';
+    const headerHasDate = Boolean(firstStamp) && header.includes(meta);
     const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">
 <article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
-${raw(devblog.postHead(leadCover ? { ...card, image: null } : card))}
+${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp)) : header)}
 ${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}
 ${intro && intro.html ? raw(`<section class="ovdb ovdb-sec ovdb-intro" style="--ovdb-h:${card.art && card.art.hue != null ? Number(card.art.hue) : devblog.hueFor(card.site || card.title)}"><div class="ovdb-sec-in"><div class="ovdb-sec-panel">${intro.html}</div></div></section>`) : ''}
 ${raw(sections.map((s) => devblog.section({ heading: s.heading, id: s.id, html: s.html, image: s.image || image, author: sectionAuthor(s) }, card)).join(''))}
 <div class="post-devblog-foot">
 ${badge ? h`<p class="chips"><span class="badge">${badge}</span></p>` : ''}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? stamp(post.first_published_at || post.published_at) : ''}${updated && !sameDay(Date.parse(rev.createdAt), post.first_published_at || post.published_at) ? h` · Updated ${stamp(Date.parse(rev.createdAt), { quiet: true })}` : ''}</p>
-<script src="/js/post-time.js" defer></script>
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a>` : ''}${firstStamp && !headerHasDate ? h`${author ? ' · ' : ''}${firstStamp}` : ''}${updated ? h`${author || (firstStamp && !headerHasDate) ? ' · ' : ''}Updated ${updated}` : ''}</p>
+${postTimeAssets()}
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
