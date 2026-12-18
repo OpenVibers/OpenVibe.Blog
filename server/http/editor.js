@@ -17,7 +17,6 @@
  */
 const express = require('express');
 const { ids } = require('openvibe-contracts');
-const authorship = require('openvibe-publishing/authorship');
 const { escapeHtml: esc } = require('openvibe-publishing/ssr');
 const { renderPage } = require('../render/layout');
 const editor = require('../render/editor');
@@ -324,7 +323,7 @@ function createEditorRoutes(ctx) {
         const body = editor.editPage({
             blog, post, head, published, decision, patchNotes, jobs: await posts.pendingJobs(post), attachments: await posts.attachments(post), csrf: csrf(req),
             disclosure: rec ? publication.disclosure(rec, kinds) : null,
-            needsReview: rec ? authorship.needsReview(rec) && !publication.approvedReview(kinds) : false,
+            needsReview: rec ? !publication.canPublish(rec, kinds.person || kinds.ai_editor).ok : false,
             publicUrl: publication.postPath(blog, post),
             shortLink: access.isStaff(req.viewer) && ctx.shortLinks ? await ctx.shortLinks.forPost(post.id) : undefined,
             canDelete: await access.canWrite(store, req.viewer, blog, 'delete', post),

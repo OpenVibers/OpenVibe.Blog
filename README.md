@@ -337,7 +337,7 @@ receipt per export and deletion in `account_data_events`.
   and citations are append-only, so only the erasure transaction may clear a revision's author (and their id in
   `meta.authorship.authors`) or a citation's `attached_by` (`blog.account_erasure`, migration
   `0002_account_erasure.sql`); the text never changes.
-- **Kept:** post reviews, since a person's approval is what lets reviewed text stay published.
+- **Kept:** post reviews to retain the editorial record, including explicit holds and their resolution.
 
 ## Capabilities (released in openvibe-contracts v0.97.0)
 
@@ -367,9 +367,9 @@ Called elsewhere, as the service principal `blog`: `identity.subject.resolve` an
 
 - **PostgreSQL 18 and Valkey 9** (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-actor limit counters (optional: without `VALKEY_URL` they count per process).
-- **Packages** (all pinned by release tarball): `openvibe-publishing` v1.9.0 (async PostgreSQL stores: revisions,
+- **Packages** (all pinned by release tarball): `openvibe-publishing` v1.10.1 (async PostgreSQL stores: revisions,
   schedule, taxonomy, citations, media, discussion, seo, authorship, index-hooks, ssr, layout), `openvibe-contracts`
-  v0.97.0, `openvibe-shared` v4.183.0 (Frame, app icon, footer, legal, release, metrics, ready, theme presets),
+  v0.467.0, `openvibe-shared` v4.466.0 (Frame, app icon, footer, legal, release, metrics, ready, theme presets),
   `openvibe-sdk` v0.219.0 (sso, db, PostgreSQL events outbox, service tokens, per-actor limits, testing).
 - **OpenVibe.Network:**
   - SSO: the OAuth client `blog` is already seeded with redirect
@@ -420,7 +420,7 @@ Each grant is `[client, capability, audience]`:
 | Members-only posts through OpenVibe.VIP: the owner, resource and default gate are sent; members read; strangers, signed-out readers and a VIP outage get the teaser and join link, and the body is absent from pages, `.json`, API, feeds, sitemaps, Search and product events; a cached yes ends within the TTL and at once on `vip.membership.changed`. | `test/members-vip.test.js` |
 | A deleted Media object yields an explicit broken-asset state in the page, JSON, feed and editor, and an outage is not a deletion. | `test/slug-media.test.js` |
 | Useful without JavaScript: write, edit, publish, comment and configure with forms only. Form tokens, the 412 message and Community threads referenced, never copied. | `test/nojs-editor.test.js` |
-| Capability-guarded service tokens, X-OV-Subject membership, AI drafts that need a person's review, and problem+json with request ids. | `test/api-ai.test.js` |
+| Capability-guarded service tokens, X-OV-Subject membership, explicit publication of eligible AI drafts, and held stub text. | `test/api-ai.test.js` |
 | The seed post, readiness, release, robots, llms.txt and the sitemap index. | `test/seed-ops.test.js` |
 | The contract proposals are valid against the released schemas and match the code. | `test/contracts.test.js` |
 | Capability guards delegate to the released contracts: every guarded id is defined, and grants follow the library's rule (exact, prefix, denied, unknown). | `test/capabilities.test.js` |
@@ -581,5 +581,5 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 - openvibe-contracts: v0.467.0
 - openvibe-sdk: v0.219.0
 - openvibe-shared: v4.466.0
-- openvibe-publishing: v1.9.0
+- openvibe-publishing: v1.10.1
 <!-- versions:end -->

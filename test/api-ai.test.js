@@ -1,8 +1,8 @@
 'use strict';
 /**
  * Service tokens: one capability per route (3-segment ids), the acting person in X-OV-Subject,
- * membership still applies. OpenVibe.AI's blog.draft_post arrives as an AI-generated draft that is
- * noindex and cannot be published or scheduled until a person reviews it.
+ * membership still applies. An AI delivery creates a draft. An authorized writer can publish
+ * eligible AI text without a separate review; unpublished text and stub output stay out of Search.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
@@ -62,16 +62,38 @@ const WORKFLOW = { id: 'blog.draft_post', version: 1, runId: 'run_01J8Z3K4M5N6P7
         assert.strictEqual(noWorkflow.json().code, 'authorship.workflow_required');
     });
 
-    await check('it cannot be published or scheduled before a person reviews it', async () => {
-        const p = await t.get(`/api/v1/posts/${draft.id}/publish`, { as: fay, json: {} });
-        assert.strictEqual(p.status, 409);
-        assert.strictEqual(p.json().code, 'post.review_required');
-        const s = await t.get(`/api/v1/posts/${draft.id}/schedule`, { as: fay, json: { at: new Date(t.clock.now() + 3600e3).toISOString() } });
-        assert.strictEqual(s.status, 409);
+    await check('the draft is private until an authorized writer publishes it, without a separate review', async () => {
+        assert.strictEqual((await t.get('/@fay/an-ai-draft')).status, 404);
+        const denied = await t.get(`/api/v1/posts/${draft.id}/publish`, { as: ai, headers: { 'X-OV-Subject': fay.subject }, json: {} });
+        assert.strictEqual(denied.status, 403, 'draft credentials cannot publish');
         const editor = await t.get(`/write/posts/${draft.id}`, { as: fay });
         assert.match(editor.text, /AI-generated/);
-        assert.match(editor.text, /Review needed/);
-        assert.match(editor.text, /Hidden from search engines \([^)]*written with AI and not reviewed by a person yet/, 'the reason in plain words (12-10 editor redesign)');
+        assert.doesNotMatch(editor.text, /Review needed/);
+        const pub = await t.get(`/api/v1/posts/${draft.id}/publish`, { as: fay, json: {} });
+        assert.strictEqual(pub.status, 200, pub.text);
+        const page = await t.get('/@fay/an-ai-draft');
+        assert.match(page.text, /AI-generated[^<]*not yet reviewed by a person/);
+        const doc = (await t.events('blog.index_document.upserted')).pop().payload;
+        assert.strictEqual(doc.indexability.decision, 'index');
+        const rejected = await t.get(`/api/v1/posts/${draft.id}/reviews`, { as: fay, json: { revision: 1, decision: 'rejected' } });
+        assert.strictEqual(rejected.status, 201, rejected.text);
+        assert.ok((await t.events('blog.index_document.deleted')).some((event) => event.subject.id === draft.id), 'explicit rejection still removes it from Search');
+        assert.strictEqual((await t.get(`/api/v1/posts/${draft.id}/unpublish`, { as: fay, json: {} })).status, 200);
+    });
+
+    await check('stub output still cannot be published or scheduled without its own review', async () => {
+        const s = await t.get('/api/v1/blogs/fay/posts', {
+            as: ai, headers: { 'X-OV-Origin': 'ai', 'X-OV-Subject': fay.subject },
+            json: { title: 'Stub draft', body: LONG, authorship: { workflow: WORKFLOW, stubProvider: true } },
+        });
+        assert.strictEqual(s.status, 201, s.text);
+        const id = s.json().post.id;
+        const r = await t.get(`/api/v1/posts/${id}/publish`, { as: fay, json: {} });
+        assert.strictEqual(r.status, 409, r.text);
+        assert.strictEqual(r.json().code, 'post.review_required');
+        const job = await t.get(`/api/v1/posts/${id}/schedule`, { as: fay, json: { at: new Date(t.clock.now() + 3600e3).toISOString() } });
+        assert.strictEqual(job.status, 409, job.text);
+        assert.strictEqual((await t.get('/@fay/stub-draft')).status, 404);
     });
 
     await check('a service cannot review; the member can, then publish; the page discloses it', async () => {

@@ -203,7 +203,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         const subject = viewer.subject;
         const a = input.authorship || {};
         if (viewer.kind === 'service' && viewer.origin === 'ai') {
-            // OpenVibe.AI output (blog.draft_post): AI-generated, draft + noindex until a person reviews it.
+            // OpenVibe.AI output starts as an AI-generated draft; publication checks stub and review policy.
             return authorship.record({ mode: 'ai', workflow: a.workflow, stubProvider: Boolean(a.stubProvider || a.stub_provider), source: a.source || null });
         }
         // A person's bot with a Blog key made for an AI (11-29): AI-assisted, the person accountable, the key named.
@@ -682,13 +682,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 if (!blog || !await access.canWrite(store, viewer, blog, 'publish', post)) continue;
                 const head = await store.revisions.head(post.id);
                 const rec = publication.authorshipOf(head);
-                if (!head || !rec || !authorship.needsReview(rec)) continue;
+                if (!head || !rec || !(rec.mode === 'ai' || rec.stubProvider)) continue;
                 const kinds = await store.reviews.latestByKind(post.id, head.number);
                 if (kinds.person) continue;   // a person's decision, approved or rejected, has been made for this revision
                 if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it: published and indexable
                 const ai = kinds.ai_editor;
                 const decision = await publication.decide(blog, post, head);
-                if (decision && decision.indexable) continue;
+                if (!decision?.codes.some((code) => code === 'ai_generated_unreviewed' || code === 'stub_provider')) continue;
                 items.push({
                     site: 'blog',
                     kind: post.state === 'draft' ? 'blog_draft' : 'blog_post',
