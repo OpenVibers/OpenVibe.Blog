@@ -315,6 +315,14 @@ ${coverNow ? h`<img class="ed-cover-img" src="https://openvibe.media/o/${coverNo
 <form method="post" action="/write/posts/${post.id}/delete">${csrfField(csrf)}<p class="ed-help">Deleting removes the post and its history for good.</p>
 <label class="ed-check"><input type="checkbox" name="confirm" value="1" required><span>I want to delete this post</span></label><button type="submit" class="danger">Delete</button></form>
 </details>` : '';
+    // Short link (12-17): staff only (o.shortLink is undefined for everyone else); openvibe.blog/<slug> → this post.
+    const shortLinkCard = o.shortLink === undefined ? '' : h`<section class="ed-card ed-short"><h2>Short link</h2>
+<p class="meta">${o.shortLink ? h`<a href="/${o.shortLink}">openvibe.blog/${o.shortLink}</a> sends people straight here.` : 'A short address on openvibe.blog that sends people straight to this post.'}</p>
+<form method="post" action="/write/posts/${post.id}/short-link">${csrfField(csrf)}
+<label for="short-slug">Address</label>
+<div class="ed-row"><span class="meta">openvibe.blog/</span><input id="short-slug" name="slug" value="${o.shortLink || ''}" pattern="[a-z0-9][a-z0-9\-]{0,79}" maxlength="80" placeholder="example123" autocomplete="off" spellcheck="false" required></div>
+<div class="ed-row"><button type="submit" class="ed-primary">Save</button>${o.shortLink ? h`<button type="submit" name="remove" value="1" class="ed-quiet" formnovalidate>Remove</button>` : ''}</div>
+</form></section>`;
     return String(h`<div class="ed-page">
 <header class="ed-head">
 <a class="ed-back" href="/write/@${blog.handle}">${raw(glyphs.svg('arrow-left', { size: 14 }))} ${blog.title}</a>
@@ -332,6 +340,7 @@ ${patchNotes ? raw(patchNotesPanel({ post, draft: patchNotes, csrf })) : ''}
 <div class="ed-main">${raw(parts.main)}</div>
 <aside class="ed-rail" aria-label="Publishing and settings">
 ${publishCard}
+${shortLinkCard}
 ${raw(parts.side)}
 ${coverCard}
 ${mediaCard}
