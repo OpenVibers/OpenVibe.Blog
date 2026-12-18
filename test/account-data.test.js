@@ -74,6 +74,7 @@ async function startNetworkStub() {
             assert.strictEqual((await t.get(`/api/v1/blogs/bob/members/${alice.subject}`, { method: 'PUT', as: bob, json: { role: 'author' } })).status, 200);
             mine = await post(alice, 'alice', 'Alice at home');
             onBobs = await post(alice, 'bob', 'Alice visiting');
+            await t.ctx.shortLinks.set({ subject: alice.subject, staff: true }, onBobs, 'alice-visiting');
         });
 
         await check('the export carries her blog, memberships, posts and revisions, and nothing of bob\'s', async () => {
@@ -82,9 +83,11 @@ async function startNetworkStub() {
             const part = stub.calls.find((c) => c.url === '/internal/account-exports/exp_01JZ0000000000000000000EX1/parts');
             assert.strictEqual(part.auth, 'Bearer tok_blog');
             const names = part.body.files.map((f) => f.name);
-            for (const f of ['blogs.json', 'memberships.json', 'posts.json', 'revisions.json']) assert.ok(names.includes(f), `${f} in ${names}`);
+            for (const f of ['blogs.json', 'memberships.json', 'posts.json', 'revisions.json', 'short-links.json']) assert.ok(names.includes(f), `${f} in ${names}`);
             assert.strictEqual(part.body.files.find((f) => f.name === 'posts.json').content.length, 2);
             assert.ok(!JSON.stringify(part.body).includes(bob.subject));
+            const links = part.body.files.find((f) => f.name === 'short-links.json').content;
+            assert.deepStrictEqual(links.map(({ slug, post_id }) => ({ slug, post_id })), [{ slug: 'alice-visiting', post_id: onBobs.id }]);
         });
 
         await check('the deletion closes her blog, removes its posts and her memberships, leaves her post on bob\'s blog authorless; once', async () => {
@@ -99,6 +102,8 @@ async function startNetworkStub() {
             assert.deepStrictEqual([visiting.state, visiting.author_subject], ['published', 'deleted'], 'her post on bob\'s blog stays, authorless');
             assert.strictEqual(await count('SELECT count(*) FROM blog_memberships WHERE subject = $1', [alice.subject]), 0);
             assert.strictEqual(await count('SELECT count(*) FROM blog_post_revisions WHERE author = $1', [alice.subject]), 0);
+            assert.strictEqual(await db.value('SELECT created_by FROM blog_short_links WHERE slug = $1', ['alice-visiting']), null);
+            assert.strictEqual((await t.get('/alice-visiting')).status, 302, 'erasure keeps a still-public shortcut');
             assert.ok((await db.value('SELECT content FROM blog_post_revisions WHERE entity_id = $1 ORDER BY number DESC LIMIT 1', [onBobs.id])).includes('Alice visiting'), 'the text never changes');
             assert.strictEqual(await count("SELECT count(*) FROM blogs WHERE handle = 'bob' AND status = 'active' AND owner_subject = $1", [bob.subject]), 1);
             const conf = stub.calls.filter((c) => c.url === '/internal/account-deletions/del_01JZ0000000000000000000DE1/confirmations');

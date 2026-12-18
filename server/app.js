@@ -121,7 +121,7 @@ async function createApp(opts = {}) {
     posts.setPublishGate(patchNotes.gate);
     // The AI desks (server/desks/): digests from Sources' items and the satire desk, beside the blogs.
     const desks = opts.desks || require('./desks/desks').createDesks({ config, store, fetchImpl, log });
-    const shortLinks = require('./domain/short-links').createShortLinks({ store, posts, publication });
+    const shortLinks = require('./domain/short-links').createShortLinks({ store, posts, publication, sharing });
     const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks };
 
     const app = express();
@@ -341,7 +341,7 @@ async function createApp(opts = {}) {
         let to = null;
         try { to = await shortLinks.resolve(req.params[0]); } catch { to = null; }
         if (!to) return next();
-        res.set('Cache-Control', 'public, max-age=300');
+        res.set('Cache-Control', 'private, no-store');
         return res.redirect(302, to);
     });
     app.use((req, res) => publicRoutes.notFound(req, res));

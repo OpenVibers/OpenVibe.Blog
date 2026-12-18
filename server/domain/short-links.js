@@ -5,7 +5,7 @@
  * viewer.staff). The site answers /<slug> only after every real route has passed, so a short link can never shadow a page,
  * and a slug that names one of the site's own top-level addresses is refused when it is set.
  *
- *   createShortLinks({ store, posts, publication })
+ *   createShortLinks({ store, posts, publication, sharing })
  *     set(viewer, post, slug)  → { slug, url }          staff only; replaces the post's previous short link
  *     clear(viewer, post)      → { removed: bool }
  *     forPost(postId)          → slug | null
@@ -19,7 +19,7 @@ const RESERVED = new Set(['write', 'api', 'auth', 'shared', 'mcp', 'docs', 'skil
     'login', 'logout', 'signin', 'signout', 'settings', 'admin', 'staff', 'notes', 'share', 'embed', 'media', 'css', 'js', 'img',
     'images', 'fonts', 'favicon', 'well-known', 'p', 'post', 'posts', 'blog', 'blogs', 'u', 'user', 'users']);
 
-function createShortLinks({ store, posts, publication }) {
+function createShortLinks({ store, posts, publication, sharing }) {
     const { db } = store;
     const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
     const clean = (s) => String(s == null ? '' : s).trim().replace(/^\/+|\/+$/g, '').toLowerCase();
@@ -60,9 +60,14 @@ function createShortLinks({ store, posts, publication }) {
         const row = await db.prepare('SELECT post_id FROM blog_short_links WHERE slug = ?').get(slug);
         if (!row) return null;
         const post = await posts.get(row.post_id);
-        if (!post || post.state !== 'published' || (post.visibility && post.visibility !== 'public') || post.deleted_at) return null;
+        if (!post || post.state !== 'published' || post.visibility !== 'public' || post.deleted_at) return null;
         const blog = await posts.blogOf(post);
-        return blog ? publication.postPath(blog, post) : null;
+        if (!blog || blog.status !== 'active') return null;
+        // The share row, when present, is the current audience authority. A short link
+        // must never disclose a destination that is not public to an anonymous visitor.
+        const share = await sharing.shareOf(post.id);
+        if (share && share.audience !== 'public') return null;
+        return publication.postPath(blog, post);
     }
 
     return { set, clear, forPost, resolve };
