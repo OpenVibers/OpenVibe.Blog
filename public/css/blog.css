@@ -327,3 +327,9 @@ html, body { overflow-x: clip; }
 
 /* Task 94/155: real archive chips and next-page control are 44 px targets. */
 .bh-chips a, a.bh-next { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px !important; padding: 0 10px; }
+
+/* A post's time (12-18): a calendar glyph, the date, and a small "2 h ago" chip (public/js/post-time.js). */
+.ov-ts { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: inherit; }
+.ov-ts-ic { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.ov-ts-ago { display: inline-flex; align-items: center; margin-left: 8px; padding: 1px 9px; border-radius: 999px; font-size: .86em; font-weight: 600; white-space: nowrap;
+    color: var(--accent-light, var(--accent, #60a5fa)); background: color-mix(in srgb, var(--accent, #60a5fa) 13%, transparent); }

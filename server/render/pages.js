@@ -112,6 +112,18 @@ function seriesFoot(series) {
     return String(h`${nav}${more}`);
 }
 const time = (v) => raw(ssr.timeTag(v == null ? null : new Date(v).toISOString(), { label: dateLabel(v) || undefined }));
+// A post's time, readable (12-18, the owner: "add nice timestamp"): a calendar glyph and "December 18, 2026", the exact time
+// on hover, and public/js/post-time.js adds "2 h ago" within a week in the reader's own time zone. `quiet` drops that chip.
+const LONG_DATE = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+const FULL_TIME = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC' });
+const CAL = '<svg class="ov-ts-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>';
+const stamp = (v, { quiet = false } = {}) => {
+    if (v == null || !Number.isFinite(Number(new Date(v)))) return '';
+    const d = new Date(v);
+    return raw(`<time class="ov-ts${quiet ? ' ov-ts-quiet' : ''}" datetime="${d.toISOString()}" title="${esc(FULL_TIME.format(d))} UTC">${quiet ? '' : CAL}${esc(LONG_DATE.format(d))}</time>`);
+};
+// "Updated" only when the update fell on a later day than the post (the same day said the date twice: the owner, 12-18).
+const sameDay = (a, b) => new Date(a).toISOString().slice(0, 10) === new Date(b).toISOString().slice(0, 10);
 
 /**
  * Markdown body with media: a line `[[media:med_…]]` places that attachment's <figure> there.
@@ -267,7 +279,7 @@ ${raw(toc ? contentsHtml(toc) : '')}
 ${raw(heroHtml || '')}
 ${heroHtml && heroTitle ? '' : h`<h1 class="post-title">${rev.fields.title}</h1>`}
 ${teaser && !(heroHtml && rendered.heroProse) ? h`<p class="post-teaser">${teaser}</p>` : ''}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? h`<time datetime="${dateLabel(post.first_published_at || post.published_at)}">${time(post.first_published_at || post.published_at)}</time> · ` : ''}${updated ? h`updated ${time(Date.parse(rev.createdAt))} · ` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p>
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? h`${stamp(post.first_published_at || post.published_at)} · ` : ''}${updated && !sameDay(Date.parse(rev.createdAt), post.first_published_at || post.published_at) ? h`updated ${stamp(Date.parse(rev.createdAt), { quiet: true })} · ` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p><script src="/js/post-time.js" defer></script>
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
@@ -365,7 +377,8 @@ ${raw(sections.map((s) => devblog.section({ heading: s.heading, id: s.id, html: 
 <div class="post-devblog-foot">
 ${badge ? h`<p class="chips"><span class="badge">${badge}</span></p>` : ''}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? time(post.first_published_at || post.published_at) : ''}${updated ? h` · Updated ${time(Date.parse(rev.createdAt))}` : ''}</p>
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? stamp(post.first_published_at || post.published_at) : ''}${updated && !sameDay(Date.parse(rev.createdAt), post.first_published_at || post.published_at) ? h` · Updated ${stamp(Date.parse(rev.createdAt), { quiet: true })}` : ''}</p>
+<script src="/js/post-time.js" defer></script>
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
