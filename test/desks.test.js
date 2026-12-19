@@ -251,6 +251,8 @@ function stub(handler) {
 
     await check('one post\'s failed review never holds the others: asked again an hour later with a new key, rejected after three tries', async () => {
         const db = t.ctx.store.db;
+        // Each sweep gets a new worker backed by the same database.
+        const restart = () => require('../server/desks/desks').createDesks({ config: t.ctx.config, store: t.ctx.store });
         const ids = (await db.many("SELECT id FROM blog_desk_posts WHERE review_decision = 'approved'")).map((r) => r.id);
         const again = () => db.query('UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL WHERE id = ANY($1::text[])', [ids]);
         await again();
@@ -259,25 +261,30 @@ function stub(handler) {
         // Every first try fails for the post: the sweep goes on past each one (it used to stop at the first).
         review = 'invalid-first';
         let from = reviews.length;
-        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0);
+        const parallel = await Promise.all([restart().editorSweep({ limit: 10 }), restart().editorSweep({ limit: 10 })]);
+        assert.deepStrictEqual(parallel, [0, 0]);
         assert.deepStrictEqual(askedFor(from).map((x) => x[0]).sort(), [...ids].sort(), 'each asked once in one sweep');
         assert.ok(askedFor(from).every(([id, key]) => key === `blog.desk-review:${id}`));
         from = reviews.length;
-        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0);
+        assert.strictEqual(await restart().editorSweep({ limit: 10 }), 0);
         assert.strictEqual(reviews.length, from, 'not again within the hour');
         t.clock.advance(61 * 60_000);
-        assert.strictEqual(await desks.editorSweep({ limit: 10 }), ids.length, 'an hour later, all approved');
+        await db.query("UPDATE blog_desk_posts SET review_claim_id = 'crashed', review_not_before = $2 WHERE id = $1", [ids[0], t.ctx.store.now() + 5 * 60_000]);
+        assert.strictEqual(await restart().editorSweep({ limit: 10 }), ids.length - 1, 'others proceed while a claim is live');
+        t.clock.advance(6 * 60_000);
+        assert.strictEqual(await restart().editorSweep({ limit: 10 }), 1, 'a crashed worker’s lease expires without consuming a try');
+        assert.strictEqual(askedFor(from).length, ids.length);
         assert.ok((await db.many('SELECT review_decision FROM blog_desk_posts WHERE id = ANY($1::text[])', [ids])).every((r) => r.review_decision === 'approved'));
         assert.ok(askedFor(from).every(([id, key]) => key === `blog.desk-review:${id}:r1`), 'with a new key: the old one only ever returns the failed run');
         // A post whose review keeps failing is recorded as the editor's rejection after three tries, and stays noindex.
         await again();
         review = 'invalid';
-        await desks.editorSweep({ limit: 10 });
+        await restart().editorSweep({ limit: 10 });
         t.clock.advance(61 * 60_000);
-        await desks.editorSweep({ limit: 10 });
+        await restart().editorSweep({ limit: 10 });
         t.clock.advance(61 * 60_000);
         from = reviews.length;
-        await desks.editorSweep({ limit: 10 });
+        await restart().editorSweep({ limit: 10 });
         assert.ok(askedFor(from).every(([, key]) => /:r2$/.test(key)), 'the third try');
         const rows = await db.many('SELECT review_decision, review_note FROM blog_desk_posts WHERE id = ANY($1::text[])', [ids]);
         assert.ok(rows.every((r) => r.review_decision === 'rejected' && /could not finish a review of this post \(3 tries\)/.test(r.review_note)), JSON.stringify(rows));

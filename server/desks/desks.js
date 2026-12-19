@@ -176,10 +176,18 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
 
     // ── Posts ───────────────────────────────────────────────
 
-    const shape = (r) => (r ? {
-        ...r, body: parse(r.body, {}), sources: parse(r.sources, []),
-        period_from: num(r.period_from), period_to: num(r.period_to), created_at: num(r.created_at), published_at: num(r.published_at), updated_at: num(r.updated_at),
-    } : null);
+    function shape(r) {
+        if (!r) return null;
+        const post = { ...r };
+        // Review scheduling is worker state, not part of the post API.
+        delete post.review_claim_id;
+        delete post.review_failures;
+        delete post.review_not_before;
+        return {
+            ...post, body: parse(r.body, {}), sources: parse(r.sources, []),
+            period_from: num(r.period_from), period_to: num(r.period_to), created_at: num(r.created_at), published_at: num(r.published_at), updated_at: num(r.updated_at),
+        };
+    }
 
     /** The row for a desk's period, created (status writing) or claimed for another attempt; null when there is nothing to do. */
     async function claim(desk, period, slug) {
@@ -306,28 +314,35 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
     // it). OpenVibe.AI itself down or refusing still ends the tick.
     const REVIEW_TRIES = 3;
     const REVIEW_RETRY_MS = 60 * 60 * 1000;
-    const reviewFailed = new Map();   // post id -> { n, at }
+    const REVIEW_LEASE_MS = 5 * 60_000;
     const failedForThePost = (err) => String(err && err.code || '') === 'ai.run_failed' && /\b(output|input)\.[a-z_]+/.test(String(err && err.message || ''));
     const satireKeys = () => catalog.ALL.filter((d) => d.satire).map((d) => d.key);
-    async function recordReview(id, decision, note) {
-        await db.query('UPDATE blog_desk_posts SET review_decision = $2, review_note = $3, reviewed_at = $4 WHERE id = $1 AND review_decision IS NULL',
-            [id, decision, note ? String(note).slice(0, 2000) : null, now()]);
-        return decision;
+    async function recordReview(id, claimId, decision, note) {
+        const changed = await db.exec(`UPDATE blog_desk_posts SET review_decision = $2, review_note = $3, reviewed_at = $4,
+            review_failures = 0, review_not_before = 0, review_claim_id = NULL
+            WHERE id = $1 AND review_decision IS NULL AND review_claim_id IS NOT DISTINCT FROM $5`,
+            [id, decision, note ? String(note).slice(0, 2000) : null, now(), claimId]);
+        return changed ? decision : null;
+    }
+    async function deferReview(post, failures, delay) {
+        await db.query(`UPDATE blog_desk_posts SET review_failures = $3, review_not_before = $4, review_claim_id = NULL
+            WHERE id = $1 AND review_claim_id = $2`, [post.id, post.review_claim_id, failures, now() + delay]);
     }
     async function reviewOne(post) {
+        const record = (decision, note) => recordReview(post.id, post.review_claim_id || null, decision, note);
         const desk = catalog.byKey(post.desk);
         if (!desk || desk.satire || post.synthetic || post.status !== 'published' || post.review_decision) return null;
         const sources = parse(post.sources, []);
         const ids = sources.map((x) => x && x.item_id).filter(Boolean);
         const rows = ids.length ? await db.many('SELECT * FROM blog_desk_items WHERE item_id = ANY($1::text[])', [ids]) : [];
         const byId = new Map(rows.map((r) => [r.item_id, r]));
-        if (!ids.length || byId.size < new Set(ids).size) return await recordReview(post.id, 'rejected', 'The items it cites are no longer kept, so nothing could be checked.');
+        if (!ids.length || byId.size < new Set(ids).size) return await record('rejected', 'The items it cites are no longer kept, so nothing could be checked.');
         const body = parse(post.body, {});
         const paragraphs = (Array.isArray(body.sections) ? body.sections : []).flatMap((s) => (s && Array.isArray(s.paragraphs) ? s.paragraphs : (s && s.body ? [{ text: s.body, cites: s.cites }] : []))
             .map((p) => ({ text: clean(p && p.text, 4000), citations: (Array.isArray(p && p.cites) ? p.cites : []).filter((n) => Number.isInteger(n) && n >= 0 && n < sources.length) })))
             .filter((p) => p.text).slice(0, 60);
-        if (!paragraphs.length) return await recordReview(post.id, 'rejected', 'No paragraph to check.');
-        const tries = (reviewFailed.get(post.id) || {}).n || 0;
+        if (!paragraphs.length) return await record('rejected', 'No paragraph to check.');
+        const tries = post.review_failures || 0;
         let r;
         try {
             r = await ai.run('publishing.review_cited', {
@@ -340,38 +355,40 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
         } catch (err) {
             // A policy refusal is final: recorded as the editor's rejection, never asked again.
             if (!/^policy\./.test(String(err && err.code || ''))) throw err;
-            return await recordReview(post.id, 'rejected', `OpenVibe's AI editor would not review this post (${String(err.code)}).`);
+            return await record('rejected', `OpenVibe's AI editor would not review this post (${String(err.code)}).`);
         }
         if (r.synthetic) return null;   // the stub provider's verdict is never recorded
         const out = r.output || {};
         const problems = (Array.isArray(out.problems) ? out.problems : []).filter((p) => p && clean(p.text, 300));
         const decision = out.decision === 'approved' && !problems.length ? 'approved' : 'rejected';
         const note = [clean(out.note, 600), ...problems.slice(0, 5).map((p) => `- ${clean(p.text, 300)}`)].filter(Boolean).join('\n') || null;
-        return await recordReview(post.id, decision, note);
+        return await record(decision, note);
     }
     /** The editor's tick: the newest published digests nobody has reviewed, at most `limit`. */
     async function editorSweep({ limit = REVIEW_PER_TICK } = {}) {
-        const rows = await db.many(`SELECT * FROM blog_desk_posts WHERE status = 'published' AND NOT synthetic AND review_decision IS NULL
-            AND NOT (desk = ANY($1::text[])) ORDER BY published_at DESC LIMIT $2`, [satireKeys(), limit + reviewFailed.size]);
+        const rows = await db.many(`SELECT id FROM blog_desk_posts WHERE status = 'published' AND NOT synthetic AND review_decision IS NULL
+            AND NOT (desk = ANY($1::text[])) AND review_not_before <= $3 ORDER BY published_at DESC LIMIT $2`, [satireKeys(), limit, now()]);
         let done = 0;
-        let asked = 0;
         for (const row of rows) {
-            if (asked >= limit) break;
-            const failed = reviewFailed.get(row.id);
-            if (failed && now() - failed.at < REVIEW_RETRY_MS) continue;   // its next try is later; the others go on
-            asked += 1;
+            // Claim only when ready to call AI. Expiry allows a restart to replay the same key;
+            // only the current claim may advance the counter or publish a verdict.
+            const at = now();
+            const post = await db.maybe(`UPDATE blog_desk_posts SET review_claim_id = $2, review_not_before = $3
+                WHERE id = $1 AND status = 'published' AND NOT synthetic AND review_decision IS NULL
+                AND review_not_before <= $4 RETURNING *`, [row.id, crypto.randomUUID(), at + REVIEW_LEASE_MS, at]);
+            if (!post) continue;
             try {
-                if (await reviewOne(row)) done += 1;
-                reviewFailed.delete(row.id);
+                if (await reviewOne(post)) done += 1;
+                else await deferReview(post, post.review_failures, 0);
             } catch (err) {
                 log.warn(`[Blog] desk review ${row.id}: ${err.code || err.message}`);
                 if (failedForThePost(err)) {
-                    const n = (failed ? failed.n : 0) + 1;
-                    if (n < REVIEW_TRIES) { reviewFailed.set(row.id, { n, at: now() }); continue; }
-                    reviewFailed.delete(row.id);
-                    if (await recordReview(row.id, 'rejected', `OpenVibe's AI editor could not finish a review of this post (${REVIEW_TRIES} tries).`)) done += 1;
+                    const n = post.review_failures + 1;
+                    if (n < REVIEW_TRIES) await deferReview(post, n, REVIEW_RETRY_MS);
+                    else if (await recordReview(row.id, post.review_claim_id, 'rejected', `OpenVibe's AI editor could not finish a review of this post (${REVIEW_TRIES} tries).`)) done += 1;
                     continue;
                 }
+                await deferReview(post, post.review_failures, 0);
                 if (String(err.code || '').startsWith('ai.')) break;   // AI down or refusing: the next tick tries again
             }
         }
