@@ -9,14 +9,18 @@ if (!h.findChrome()) throw new Error('archive-targets-chrome requires Chrome');
 const LONG = 'The quick brown fox jumps over the lazy dog while the network ships. '.repeat(12);
 (async () => {
     const t = await boot();
-    const publish = async (title, tags) => {
-        const r = await t.get('/api/v1/blogs/openvibe/posts', { as: t.official, json: { title, tags, body: `${title}.\n\n${LONG}` } });
+    // Creates in parallel; publishes stay sequential with the minute advance between them, so each
+    // publish still lands in its own rate-limit window exactly as before.
+    const created = await Promise.all(Array.from({ length: 16 }, async (_, i) => {
+        const r = await t.get('/api/v1/blogs/openvibe/posts', { as: t.official, json: { title: `Archive target ${i}`, tags: i === 0 ? 'ai, open source' : i === 1 ? 'ai' : 'notes', body: `Archive target ${i}.\n\n${LONG}` } });
         assert.strictEqual(r.status, 201, r.text);
-        const p = await t.get(`/api/v1/posts/${r.json().post.id}/publish`, { as: t.official, json: {} });
+        return r.json().post.id;
+    }));
+    for (const id of created) {
+        const p = await t.get(`/api/v1/posts/${id}/publish`, { as: t.official, json: {} });
         assert.strictEqual(p.status, 200, p.text);
         t.clock.advance(60_000);
-    };
-    for (let i = 0; i < 16; i++) await publish(`Archive target ${i}`, i === 0 ? 'ai, open source' : i === 1 ? 'ai' : 'notes');
+    }
     const page = await t.get('/');
     assert.strictEqual(page.status, 200);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-targets-'));
