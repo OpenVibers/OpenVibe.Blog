@@ -48,7 +48,8 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer(); 
     const base = `http://127.0.0.1:${port}`;
     try {
         let up = false;
-        for (let i = 0; i < 150 && !up; i++) {
+        // 45 s, not 15 (12-18: a loaded forge runner took longer than 15 s to boot the server with PGlite: a red with no bug)
+        for (let i = 0; i < 450 && !up; i++) {
             up = await fetch(`${base}/api/health`).then((r) => r.ok).catch(() => false);
             if (!up) await new Promise((r) => setTimeout(r, 100));
         }
