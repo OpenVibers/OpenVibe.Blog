@@ -122,7 +122,8 @@ async function createApp(opts = {}) {
     // The AI desks (server/desks/): digests from Sources' items and the satire desk, beside the blogs.
     const desks = opts.desks || require('./desks/desks').createDesks({ config, store, fetchImpl, log });
     const shortLinks = require('./domain/short-links').createShortLinks({ store, posts, publication, sharing });
-    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks };
+    const terms = opts.terms || require('./domain/terms').createTermsLinker({ config, fetchImpl, now: store.now, log });
+    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks, terms };
 
     const app = express();
     app.disable('x-powered-by');
