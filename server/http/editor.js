@@ -328,7 +328,7 @@ function createEditorRoutes(ctx) {
             shortLink: access.isStaff(req.viewer) && ctx.shortLinks ? await ctx.shortLinks.forPost(post.id) : undefined,
             canDelete: await access.canWrite(store, req.viewer, blog, 'delete', post),
             coverStyles: blog.kind === 'official' && ctx.covers && ctx.covers.enabled && await access.canWrite(store, req.viewer, blog, 'edit', post) ? COVER_STYLES : null,
-            form: editor.postForm({ blog, post, head, terms, series: await blogs.seriesById(post.series_id), csrf: csrf(req), message: flashOf(req), action: `/write/posts/${post.id}`, split: true }),
+            form: editor.postForm({ blog, post, head, terms, series: await blogs.seriesById(post.series_id), csrf: csrf(req), message: flashOf(req), action: `/write/posts/${post.id}`, baseUrl: config.baseUrl, split: true }),
         });
         page(req, res, `Edit: ${head.fields.title}`, body);
     }));

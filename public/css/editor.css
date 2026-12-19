@@ -64,8 +64,12 @@ html[data-ov-motion="off"] .ed-switch input, html[data-ov-motion="off"] .ed-swit
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
   background-position: calc(100% - 18px) 55%, calc(100% - 13px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
 .ed-slug { display: flex; align-items: stretch; border: 1px solid var(--border-light, #2c3d5c); border-radius: 6px; background: var(--bg-input, #0d1424); overflow: hidden; }
-.ed-slug-base { display: flex; align-items: center; padding: 0 8px; font-size: .82rem; color: var(--text-muted, #7386a3); background: var(--bg-card, #131c2e); white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
-.ed-slug input { border: 0; border-radius: 0; min-width: 0; }
+.ed-slug:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
+.ed-slug-base { display: flex; align-items: center; padding: 0 8px; box-sizing: border-box; font-size: .82rem; color: var(--text-muted, #7386a3); background: var(--bg-card, #131c2e); min-width: 0; max-width: 40%; }
+/* Overflow at the start of the prefix, but keep the address itself in left-to-right order. */
+.ed-slug-base-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.ed-slug input { flex: 1 0 60%; box-sizing: border-box; width: 0; min-width: 0; border: 0; border-radius: 0; }
+.ed-full-address { margin: 6px 0 0; font-size: .85rem; line-height: 1.45; color: var(--text-secondary, #96a7c2); overflow-wrap: anywhere; }
 /* 12-18: when the title and the address disagree, one press makes them match (the old address redirects) */
 .ed-slug-match { justify-self: start; align-self: flex-start; margin-top: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--border-light, #2c3d5c); border-radius: 8px; background: none; color: var(--accent, #3b82f6); font: inherit; font-size: .85rem; font-weight: 700; cursor: pointer; }
 .ed-slug-match:hover { background: color-mix(in srgb, var(--accent, #3b82f6) 10%, transparent); }
