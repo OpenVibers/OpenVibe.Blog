@@ -19,8 +19,9 @@ const authorship = require('openvibe-publishing/authorship');
 const reviewKind = require('./review-kind');
 
 // Blog's editorial policy for the gate: sources are optional on a blog; a very short post is
-// served and listed in feeds but not offered to search engines (reason "thin").
-const POLICY = Object.freeze({ minWords: 80, requireSources: false });
+// served and listed in feeds but not offered to search engines (reason "thin"). Blog keeps
+// review for AI-generated text even though Publishing no longer requires it by default.
+const POLICY = Object.freeze({ minWords: 80, requireSources: false, requireAiReview: true });
 const OWNER = 'blog';
 
 /** Blog visibility → the gate's vocabulary (members = entitlement-gated). */
@@ -33,9 +34,14 @@ function gateFacts(rec, review) {
     return out;
 }
 
+/** Apply the same editorial policy on writes, in the editor, and in the review queue. */
+function needsReview(rec) {
+    return Boolean(rec && authorship.needsReview(rec, POLICY));
+}
+
 /** May this revision be published? AI-generated text needs an approval from a person or the AI editor. */
 function canPublish(rec, review) {
-    if (authorship.needsReview(rec) && !reviewKind.approved(review)) {
+    if (needsReview(rec) && !reviewKind.approved(review)) {
         return { ok: false, reason: rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider' };
     }
     return { ok: true, reason: null };
@@ -237,7 +243,7 @@ function createPublication({ store, config, outbox, indexnow }) {
     return {
         POLICY, OWNER, GATE_VISIBILITY,
         blogPath, postPath, postUrl, abs, feedId,
-        gateFacts, canPublish, approvedReview, disclosure,
+        gateFacts, needsReview, canPublish, approvedReview, disclosure,
         decide, visibleRevision, documentFor, syncIndex, beforeChange, afterChange, authorshipOf, reviewOf, reviewsOf, termsOf,
     };
 }
