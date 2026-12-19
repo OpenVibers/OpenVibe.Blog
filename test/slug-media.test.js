@@ -120,6 +120,27 @@ const MED_B = 'med_01J8Z3K4M5N6P7Q8R9S0T1V2W4';
         assert.match((await t.get('/@dan/dangling')).text, /data-state="not_attached"/);
     });
 
+    await check('a draft follows its title; a published post keeps its address until someone changes it', async () => {
+        const d = (await t.get('/api/v1/blogs/dan/posts', { as: dan, json: { title: 'First try', body: LONG } })).json().post;
+        assert.strictEqual(d.slug, 'first-try');
+        const head = (await t.get(`/api/v1/posts/${d.id}`, { as: dan })).json().post.revision;
+        // the editor's form sends the address it showed: unchanged, so the draft follows the new title
+        const r = await t.get(`/api/v1/posts/${d.id}`, { as: dan, method: 'PATCH', json: { title: 'A better title', slug: 'first-try', expectedRevision: head } });
+        assert.strictEqual(r.status, 200, r.text);
+        assert.strictEqual(r.json().post.slug, 'a-better-title');
+        await t.get(`/api/v1/posts/${d.id}/publish`, { as: dan, json: {} });
+        const head2 = (await t.get(`/api/v1/posts/${d.id}`, { as: dan })).json().post.revision;
+        const r2 = await t.get(`/api/v1/posts/${d.id}`, { as: dan, method: 'PATCH', json: { title: 'Renamed after publishing', slug: 'a-better-title', expectedRevision: head2 } });
+        assert.strictEqual(r2.json().post.slug, 'a-better-title', 'a published link never moves by itself');
+    });
+
+    await check('the editor offers "Match the title" beside the address', async () => {
+        const page = await t.get(`/write/posts/${post.id}`, { as: dan });
+        assert.strictEqual(page.status, 200);
+        assert.match(page.text, /<button type="button" class="ed-slug-match" data-slug-match hidden>Match the title<\/button>/);
+        assert.match(page.text, /data-published="1"/);
+    });
+
     await t.close();
     done();
 })();

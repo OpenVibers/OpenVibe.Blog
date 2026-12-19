@@ -66,6 +66,10 @@ html[data-ov-motion="off"] .ed-switch input, html[data-ov-motion="off"] .ed-swit
 .ed-slug { display: flex; align-items: stretch; border: 1px solid var(--border-light, #2c3d5c); border-radius: 6px; background: var(--bg-input, #0d1424); overflow: hidden; }
 .ed-slug-base { display: flex; align-items: center; padding: 0 8px; font-size: .82rem; color: var(--text-muted, #7386a3); background: var(--bg-card, #131c2e); white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .ed-slug input { border: 0; border-radius: 0; min-width: 0; }
+/* 12-18: when the title and the address disagree, one press makes them match (the old address redirects) */
+.ed-slug-match { justify-self: start; align-self: flex-start; margin-top: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--border-light, #2c3d5c); border-radius: 8px; background: none; color: var(--accent, #3b82f6); font: inherit; font-size: .85rem; font-weight: 700; cursor: pointer; }
+.ed-slug-match:hover { background: color-mix(in srgb, var(--accent, #3b82f6) 10%, transparent); }
+@media (pointer: coarse) { .ed-slug-match { min-height: 44px; } }
 .ed-pair { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 10px; }
 .ed-media { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .ed-media li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

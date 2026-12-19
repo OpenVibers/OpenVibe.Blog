@@ -466,8 +466,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     }
                 }
                 const sets = {};
-                if (input.slug !== undefined && input.slug !== '' && input.slug !== post.slug) {
-                    const slug = await slugFor(blog, input.slug, post.id);
+                let wantSlug = input.slug !== undefined && input.slug !== '' && input.slug !== post.slug ? input.slug : null;
+                // 12-18 (the owner: a renamed post kept its old title in the link): a post that was never published has no
+                // link out in the world yet, so it follows its title unless the edit chose an address of its own.
+                if (!wantSlug && !post.first_published_at && input.title !== undefined && title(input.title) !== head.fields.title) wantSlug = title(input.title);
+                if (wantSlug) {
+                    const slug = await slugFor(blog, wantSlug, post.id);
                     if (slug !== post.slug) {
                         await store.redirects.recordMove(post.id, publication.postPath(blog, post), publication.postPath(blog, { ...post, slug }), { reason: 'slug_changed' });
                         sets.slug = slug;
