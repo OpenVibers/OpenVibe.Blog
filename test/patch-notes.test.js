@@ -245,7 +245,9 @@ const entry = (service, sha, subject, body = null) => ({
     });
 
     // ── the service: a draft, the gates, a person ───────────
-    const t = await boot();
+    // Covers off: this file never asserts them (they have their own tests), and each draft otherwise
+    // spends ~2 s generating art and uploading it to the mock media, which answers 404.
+    const t = await boot({ env: { BLOG_COVERS: '0' } });
     const owner = { kind: 'user', subject: t.official.subject, staff: false };
     const entries = [
         entry('design', 'd'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#24)'),
