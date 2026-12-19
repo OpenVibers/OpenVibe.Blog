@@ -427,6 +427,7 @@
     var slug = document.getElementById('slug');
     var title = document.getElementById('title');
     var btn = document.querySelector('[data-slug-match]');
+    var address = document.querySelector('[data-slug-address]');
     if (!slug || !title || !btn) return;
     function slugify(text) {
         return String(text || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['\u2019]/g, '')
@@ -435,6 +436,7 @@
     function sync() {
         var want = slugify(title.value);
         btn.hidden = !want || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(want) || want === slug.value.trim();
+        if (address) address.textContent = address.dataset.slugAddress + slug.value.trim();
     }
     btn.addEventListener('click', function () {
         slug.value = slugify(title.value);

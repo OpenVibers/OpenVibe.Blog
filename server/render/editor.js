@@ -199,7 +199,7 @@ function aiDraftForm({ blog, csrf }) {
  * (HTML form="post-form" ties them to it), so the page works without JavaScript.
  * (12-10, the owner: "this interface is garbage and needs a complete overhaul redesign".)
  */
-function postForm({ blog, post, head, terms, series, csrf, message, action, defaultVisibility = 'public', split = false }) {
+function postForm({ blog, post, head, terms, series, csrf, message, action, baseUrl = 'https://openvibe.blog', defaultVisibility = 'public', split = false }) {
     const f = head ? head.fields : {};
     const vis = post ? post.visibility : defaultVisibility;
     const owned = split ? ' form="post-form"' : '';
@@ -223,7 +223,7 @@ ${head ? h`<input type="hidden" name="expectedRevision" value="${head.number}">`
 <div class="ov-editor-outline" data-ov-outline-panel hidden></div>
 <textarea id="body" name="body" rows="22">${head ? head.content : ''}</textarea>
 </div>
-<script src="/js/blog-editor.js" defer></script>
+<script src="${asset('js/blog-editor.js')}" defer></script>
 ${split ? '' : raw(settingsFields())}
 <div class="ed-save">
 <label for="message" class="ed-save-note"><span class="sr-only">What changed</span><input id="message" name="message" maxlength="200" placeholder="What changed? (optional)"></label>
@@ -232,6 +232,8 @@ ${split ? '' : raw(settingsFields())}
 </form>`;
 
     function settingsFields() {
+        const addressPath = `/@${blog.handle}/`;
+        const addressBase = baseUrl.replace(/^https?:\/\//i, '') + addressPath;
         return String(h`<section class="ed-card" aria-labelledby="ed-read-h"><h2 id="ed-read-h">Who can read it</h2>
 <label for="visibility" class="sr-only">Who can read it</label>
 <select id="visibility" name="visibility"${own}>${[['public', 'Everyone'], ['unlisted', 'Anyone with the link'], ['members', 'Members only'], ['private', 'Only me']].map(([v, label]) => (v === vis ? h`<option value="${v}" selected>${label}</option>` : h`<option value="${v}">${label}</option>`))}</select>
@@ -245,7 +247,10 @@ ${split ? '' : raw(settingsFields())}
 </details>
 </section>
 <section class="ed-card" aria-labelledby="ed-details-h"><h2 id="ed-details-h">Details</h2>
-${post ? h`<label for="slug">Address</label><div class="ed-slug"><span class="ed-slug-base">/@${blog.handle}/</span><input id="slug" name="slug"${own} value="${post.slug}" pattern="[a-z0-9][a-z0-9-]{0,79}" data-published="${post.first_published_at ? '1' : ''}"></div><button type="button" class="ed-slug-match" data-slug-match hidden>Match the title</button><p class="ed-help">The old address keeps working: it sends people here.${post.first_published_at ? '' : ' Until the post is published, the address follows the title.'}</p>` : ''}
+${post ? h`<label for="slug">Address</label>
+<div class="ed-slug"><span class="ed-slug-base" title="${addressPath}" aria-hidden="true"><span class="ed-slug-base-text"><bdi dir="ltr">${addressPath}</bdi></span></span><input id="slug" name="slug"${own} value="${post.slug}" pattern="[a-z0-9][a-z0-9-]{0,79}" data-published="${post.first_published_at ? '1' : ''}" aria-describedby="ed-full-address"></div>
+<p class="ed-full-address" id="ed-full-address"><span class="sr-only">Full address: </span><span data-slug-address="${addressBase}">${addressBase}${post.slug}</span></p>
+<button type="button" class="ed-slug-match" data-slug-match hidden>Match the title</button><p class="ed-help">The old address keeps working: it sends people here.${post.first_published_at ? '' : ' Until the post is published, the address follows the title.'}</p>` : ''}
 <label for="tags">Tags</label><input id="tags" name="tags"${own} value="${(terms.tags || []).join(', ')}" placeholder="streaming, release notes">
 <label for="categories">Categories</label><input id="categories" name="categories"${own} value="${(terms.categories || []).join(', ')}" placeholder="Devblog, Live > Playback">
 <div class="ed-pair">
