@@ -682,7 +682,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 if (!blog || !await access.canWrite(store, viewer, blog, 'publish', post)) continue;
                 const head = await store.revisions.head(post.id);
                 const rec = publication.authorshipOf(head);
-                if (!head || !rec || !authorship.needsReview(rec)) continue;
+                if (!head || !publication.needsReview(rec)) continue;
                 const kinds = await store.reviews.latestByKind(post.id, head.number);
                 if (kinds.person) continue;   // a person's decision, approved or rejected, has been made for this revision
                 if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it: published and indexable
