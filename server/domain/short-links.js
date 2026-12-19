@@ -9,7 +9,7 @@
  *     set(viewer, post, slug)  → { slug, url }          staff only; replaces the post's previous short link
  *     clear(viewer, post)      → { removed: bool }
  *     forPost(postId)          → slug | null
- *     resolve(slug)            → the post's path when it is published and public, else null
+ *     resolve(slug)            → { slug, post, blog } when it is published and public, else null
  */
 const SLUG = /^[a-z0-9][a-z0-9-]{0,79}$/;
 // The site's own first path segments (server/app.js, http/public.js, http/discovery.js, desks): never a short link.
@@ -33,13 +33,14 @@ function createShortLinks({ store, posts, publication, sharing }) {
         const slug = clean(raw);
         if (!SLUG.test(slug)) throw fail(422, 'short_link.invalid', 'Use lowercase letters, digits and hyphens, starting with a letter or digit (up to 80)');
         if (RESERVED.has(slug)) throw fail(409, 'short_link.reserved', `openvibe.blog/${slug} is one of the site's own addresses`);
-        const taken = await db.prepare('SELECT post_id FROM blog_short_links WHERE slug = ?').get(slug);
-        if (taken && taken.post_id !== post.id) throw fail(409, 'short_link.taken', `openvibe.blog/${slug} already points to another post`);
-        await store.tx(async () => {
-            await db.prepare('DELETE FROM blog_short_links WHERE post_id = ?').run(post.id);
-            await db.prepare('INSERT INTO blog_short_links (slug, post_id, created_by, created_at) VALUES (?, ?, ?, ?)')
+        try {
+            await db.prepare(`INSERT INTO blog_short_links (slug, post_id, created_by, created_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT (post_id) DO UPDATE SET slug = excluded.slug, created_by = excluded.created_by, created_at = excluded.created_at`)
                 .run(slug, post.id, viewer.subject || null, store.now());
-        });
+        } catch (err) {
+            if (err.code !== '23505' || err.constraint !== 'blog_short_links_pkey') throw err;
+            throw fail(409, 'short_link.taken', `openvibe.blog/${slug} already points to another post. Choose another address.`);
+        }
         return { slug, url: publication.abs(`/${slug}`) };
     }
 
@@ -57,7 +58,7 @@ function createShortLinks({ store, posts, publication, sharing }) {
     async function resolve(raw) {
         const slug = clean(raw);
         if (!SLUG.test(slug) || RESERVED.has(slug)) return null;
-        const row = await db.prepare('SELECT post_id FROM blog_short_links WHERE slug = ?').get(slug);
+        const row = await db.prepare('SELECT slug, post_id FROM blog_short_links WHERE slug = ?').get(slug);
         if (!row) return null;
         const post = await posts.get(row.post_id);
         if (!post || post.state !== 'published' || post.visibility !== 'public' || post.deleted_at) return null;
@@ -67,7 +68,7 @@ function createShortLinks({ store, posts, publication, sharing }) {
         // must never disclose a destination that is not public to an anonymous visitor.
         const share = await sharing.shareOf(post.id);
         if (share && share.audience !== 'public') return null;
-        return publication.postPath(blog, post);
+        return { slug: row.slug, post, blog };
     }
 
     return { set, clear, forPost, resolve };

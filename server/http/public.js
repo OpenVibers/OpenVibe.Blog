@@ -39,7 +39,7 @@ const { csrfToken, checkCsrf } = require('../auth/forms');
 const PER_PAGE = 15;
 
 function createPublicRoutes(ctx) {
-    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing } = ctx;
+    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing, shortLinks } = ctx;
     const changelog = ctx.changelog || null;
     const homeData = ctx.home || createHome({ store });
     const router = express.Router();
@@ -458,7 +458,7 @@ function createPublicRoutes(ctx) {
     }
 
     /** Render one post (also used by the editor's preview with a chosen revision). */
-    async function renderPost(req, res, { blog, post, rev, preview = false, status = 200 }) {
+    async function renderPost(req, res, { blog, post, rev, preview = false, shortLink = false, status = 200 }) {
         const decision = preview ? await publication.decide(blog, post, rev, { state: 'draft' }) : await publication.decide(blog, post, rev);
         const person = await people.one(post.author_subject);
         const { tags, categories } = await reading.termsView(post, blog);
@@ -470,7 +470,7 @@ function createPublicRoutes(ctx) {
         const firstCategory = categories[0];
         const crumbs = [blogCrumb(blog), ...(firstCategory ? (await store.taxonomy.ancestors(firstCategory.id)).map((t) => ({ name: t.name, url: reading.urls.category(blog, t) })) : []), { name: rev.fields.title }];
         const comments = preview ? null : await commentsFor(req, blog, post, rev);
-        const cacheable = !preview && post.state === 'published' && post.visibility === 'public';
+        const cacheable = !preview && !shortLink && post.state === 'published' && post.visibility === 'public';
         // The sections and the hero art of the body: the contents rail, the JSON-LD parts and the
         // picture a reader sees when the post is shared.
         const bodyTree = blockRender.bodyBlocks(rev.content);
@@ -542,7 +542,7 @@ function createPublicRoutes(ctx) {
      */
     async function membersOnly(req, res, blog, post, decision) {
         const teaser = await reading.teaser(blog, post, { reason: decision.vip || null });
-        if (req.path.endsWith('.json')) {
+        if (/\.json$/i.test(req.path)) {
             cacheHeaders(res, { cacheable: false, robots: 'noindex, nofollow' });
             return res.status(403).json({ code: 'post.members_only', detail: 'Members only', teaser });
         }
@@ -556,23 +556,27 @@ function createPublicRoutes(ctx) {
     }
 
     /** Resolve /@handle/:slug to a readable post, or answer (301 / 404 / 403 / 410) and return null. */
-    async function resolvePost(req, res, blog, slug) {
-        const post = await posts.bySlug(blog, slug);
+    async function resolvePost(req, res, blog, slug, suffix) {
+        const { post, history, gone } = await posts.readAddress(blog, slug);
         if (!post) {
-            const path = `/@${blog.handle}/${slug}`;
-            const r = await store.redirects.resolve(path, {
-                currentPath: async (id) => { const p = await posts.get(id); return p && p.state !== 'deleted' ? publication.postPath(await blogs.get(p.blog_id), p) : null; },
+            let target, targetBlog;
+            const r = history && await store.redirects.resolve(history, {
+                currentPath: async (id) => {
+                    target = await posts.get(id);
+                    if (!target || target.state === 'deleted') return null;
+                    targetBlog = target.blog_id === blog.id ? blog : await blogs.get(target.blog_id);
+                    return targetBlog ? publication.postPath(targetBlog, target) : null;
+                },
             });
-            if (r && r.status === 301) {
-                const target = await posts.get(r.entityId);
-                const decision = await access.canReadPost(store, req.viewer, await blogs.get(target.blog_id), target, entitlements, sharing);
+            if (r && r.status === 301 && target && targetBlog) {
+                const decision = await access.canReadPost(store, req.viewer, targetBlog, target, entitlements, sharing);
                 if (decision.allowed) {
-                    cacheHeaders(res, { cacheable: target.state === 'published' && target.visibility === 'public' && req.viewer.kind === 'anonymous' });
-                    res.redirect(301, r.location + (req.path.endsWith('.json') ? '.json' : ''));
+                    cacheHeaders(res, { cacheable: false });
+                    res.redirect(301, r.location + suffix);
                     return null;
                 }
             }
-            if ((r && r.status === 410) || await posts.deletedBySlug(blog, slug)) {
+            if ((r && r.status === 410) || gone) {
                 messagePage(req, res, 410, 'Gone', 'This post was deleted.', { href: publication.blogPath(blog), label: `More from ${blog.title}` });
                 return null;
             }
@@ -605,10 +609,17 @@ function createPublicRoutes(ctx) {
     router.get('/@:handle/:slug', wrap(async (req, res) => {
         const blog = await activeBlog(req);
         if (!blog) return notFound(req, res);
-        const asJson = req.params.slug.endsWith('.json');
+        const asJson = /\.json$/i.test(req.params.slug);
+        const suffix = asJson ? '.json' : '';
         const slug = asJson ? req.params.slug.slice(0, -5) : req.params.slug;
-        const post = await resolvePost(req, res, blog, slug);
+        const post = await resolvePost(req, res, blog, slug, suffix);
         if (!post) return;
+        const canonical = publication.postPath(blog, post) + suffix;
+        if (req.path !== canonical) {
+            // The access decision above is required before we disclose the stored address.
+            cacheHeaders(res, { cacheable: false });
+            return res.redirect(301, canonical);
+        }
         // Readers see the published revision; members looking at an unpublished post see its head.
         const rev = post.state === 'published' ? await store.revisions.get(post.id, post.published_revision) : await store.revisions.head(post.id);
         if (asJson) {
@@ -683,6 +694,24 @@ function createPublicRoutes(ctx) {
             return messagePage(req, res, status, req.params.action === 'delete' ? 'Comment not deleted' : 'Comment not changed', status === 403 ? 'Only the person who wrote a comment can change it.' : `OpenVibe.Community did not accept it: ${err.message}`);
         }
         return res.redirect(303, back);
+    }));
+
+    // Staff short links are matched last, so they never shadow a real route. A correctly spelled
+    // alias serves the same published article, with the author URL as its search canonical.
+    if (shortLinks) router.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/i, wrap(async (req, res, next) => {
+        const link = await shortLinks.resolve(req.params[0]).catch(() => null);
+        if (!link) return next();
+        const { blog, post, slug } = link;
+        const decision = await access.canReadPost(store, req.viewer, blog, post, entitlements, sharing);
+        if (!decision.allowed) return notFound(req, res);
+        const canonicalAlias = `/${slug}`;
+        if (req.path !== canonicalAlias) {
+            cacheHeaders(res, { cacheable: false });
+            return res.redirect(301, canonicalAlias);
+        }
+        const rev = await store.revisions.get(post.id, post.published_revision);
+        if (!rev) return notFound(req, res);
+        return await renderPost(req, res, { blog, post, rev, shortLink: true });
     }));
 
     return { router, renderPost, notFound, messagePage, pageDecision, send };

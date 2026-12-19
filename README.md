@@ -145,7 +145,8 @@ Other tables in the same database:
 |---|---|
 | `/` | the official blog |
 | `/@:handle` | a member's blog |
-| `/@:handle/:slug`, `/@:handle/:slug.json` | a post, and the same post as data |
+| `/@:handle/:slug`, `/@:handle/:slug.json` | a post, and the same post as data (case variants redirect to the stored address) |
+| `/:short-link` | a staff-set address for a public published post; the author URL stays canonical |
 | `/@:handle/tags/:tag` · `/tags/:tag` | tag pages, per blog and network-wide |
 | `/@:handle/categories/:category` | category pages; a parent includes its children, with breadcrumbs |
 | `/@:handle/series/:series` | series pages, in order |
