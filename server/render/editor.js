@@ -245,7 +245,7 @@ ${split ? '' : raw(settingsFields())}
 </details>
 </section>
 <section class="ed-card" aria-labelledby="ed-details-h"><h2 id="ed-details-h">Details</h2>
-${post ? h`<label for="slug">Address</label><div class="ed-slug"><span class="ed-slug-base">/@${blog.handle}/</span><input id="slug" name="slug"${own} value="${post.slug}" pattern="[a-z0-9][a-z0-9-]{0,79}"></div><p class="ed-help">The old address keeps working when you change it.</p>` : ''}
+${post ? h`<label for="slug">Address</label><div class="ed-slug"><span class="ed-slug-base">/@${blog.handle}/</span><input id="slug" name="slug"${own} value="${post.slug}" pattern="[a-z0-9][a-z0-9-]{0,79}" data-published="${post.first_published_at ? '1' : ''}"></div><button type="button" class="ed-slug-match" data-slug-match hidden>Match the title</button><p class="ed-help">The old address keeps working: it sends people here.${post.first_published_at ? '' : ' Until the post is published, the address follows the title.'}</p>` : ''}
 <label for="tags">Tags</label><input id="tags" name="tags"${own} value="${(terms.tags || []).join(', ')}" placeholder="streaming, release notes">
 <label for="categories">Categories</label><input id="categories" name="categories"${own} value="${(terms.categories || []).join(', ')}" placeholder="Devblog, Live > Playback">
 <div class="ed-pair">
