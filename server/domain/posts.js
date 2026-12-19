@@ -27,7 +27,6 @@ const blocks = require('openvibe-publishing/blocks');
 const { ApiError } = require('../http/errors');
 const { actorRef, canPublish } = require('./publication');
 const reviewKind = require('./review-kind');
-const aiActivity = require('./ai-activity');
 const { checkCapability, CAPABILITIES } = require('../auth/capabilities');
 
 /**
@@ -523,10 +522,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 // Publishing a draft that was never shared widens it to the visibility the author chose.
                 if (sharing) await sharing.syncAudience(post.id, post.visibility);
                 // Dated more than two days back: published quietly (no product event; publication.afterChange).
-                const quiet = now - when > 2 * 86400000;
-                const out = await publication.afterChange(before, post.id, { actor, traceparent, quiet });
-                const activity = aiActivity.publishedDraft({ post: out.post, revision: rev, action: out.action, quiet, at: when });
-                if (activity) await outbox.emit(activity, { traceparent });
+                const out = await publication.afterChange(before, post.id, { actor, traceparent, quiet: now - when > 2 * 86400000 });
                 return { changed: true, post: out.post };
             });
         },
