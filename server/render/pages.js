@@ -140,7 +140,12 @@ const postTimeAssets = () => h`<link rel="stylesheet" href="${asset('css/post-ti
  * rendered by the caller. A referenced id that is not attached renders an explicit notice.
  */
 function renderBody(content, attachments, options = {}) {
-    return blockRender.renderBody(content, attachments, options);
+    const rendered = blockRender.renderBody(content, attachments, options);
+    if (typeof options.linkTerms === 'function' && rendered && typeof rendered.html === 'string') {
+        const linked = options.linkTerms(rendered.html);
+        if (linked && typeof linked === 'string') rendered.html = linked;
+    }
+    return rendered;
 }
 
 function postListItem(item) {

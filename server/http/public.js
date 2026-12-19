@@ -21,6 +21,7 @@ const express = require('express');
 const ovServe = require('openvibe-shared/serve');
 const frame = require('openvibe-shared/frame');
 const seo = require('openvibe-publishing/seo');
+const OVTerms = require('openvibe-shared/ov-terms');
 const ssr = require('openvibe-publishing/ssr');
 const cache = require('openvibe-shared/cache-policy');
 const { renderPage, SITE_SUMMARY } = require('../render/layout');
@@ -40,6 +41,7 @@ const PER_PAGE = 15;
 
 function createPublicRoutes(ctx) {
     const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing } = ctx;
+    const terms = ctx.terms || null;
     const changelog = ctx.changelog || null;
     const homeData = ctx.home || createHome({ store });
     const router = express.Router();
@@ -492,6 +494,44 @@ function createPublicRoutes(ctx) {
             if (!windows.has(key)) windows.set(key, await patchNotesFor(blog, post, w.from, w.to));
         }
         const csrf = req.viewer.kind === 'user' ? csrfToken(config, req.viewer) : '';
+        const termsMatcher = rev.fields.autolink === false || !terms ? null : await terms.matcher();
+        const bodyMentions = [];
+        const bodyOptions = {
+            urlFor: media.urlFor, rel: blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener',
+            reactions: await community.sectionReactions(post, { ...req.ov, forwardedFor: req.ip }),
+            reactionAction: path + '/react',
+            csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
+            loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
+            path,
+            person: (subject) => {
+                const p = byPeople.get(subject);
+                return p && p.known ? { name: p.name, url: reading.urls.author(p, blog) } : null;
+            },
+            patchNotes: (from, to) => windows.get(`${from || ''}..${to || ''}`) || [],
+        };
+        if (termsMatcher) {
+            bodyOptions.linkTerms = (html) => {
+                const linked = terms.linkHtml(html, { matcher: termsMatcher, self: publication.postUrl(blog, post), density: 60 });
+                bodyMentions.push(...linked.mentions);
+                return linked.html;
+            };
+        }
+        const postBody = pages.postPage({
+            blog, blogUrl: publication.blogPath(blog), post, rev,
+            author: { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null },
+            tags, categories, series: await seriesView(blog, post), attachments, citations,
+            disclosure: rec ? publication.disclosure(rec, kinds) : null,
+            decisionNote: preview ? `preview · ${decision.robots}` : null,
+            comments, canEdit: await access.canWrite(store, req.viewer, blog, 'edit', post),
+            urlFor: media.urlFor, shareUrl: publication.postUrl(blog, post), breadcrumbs: crumbs, jsonUrl: `${path}.json`,
+            postPath: path, csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
+            viewerSubject: req.viewer.kind === 'user' ? req.viewer.subject || null : null,
+            loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
+            bodyOptions,
+        });
+        const uniqueMentions = [...new Map(bodyMentions.map((m) => [m.id || m.url, m])).values()];
+        const articleLd = preview ? null : reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt });
+        if (articleLd && uniqueMentions.length) articleLd.mentions = OVTerms.jsonLd(uniqueMentions);
         send(req, res, status, {
             title: rev.fields.title,
             bodyClass: 'post-page',
@@ -506,32 +546,8 @@ function createPublicRoutes(ctx) {
             feeds: await reading.feedsOf(blog),
             theme: { slug: blog.theme, vars: blogs.themeVars(blog) },
             lang: blog.language,
-            jsonLd: preview ? [] : [reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt }), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
-            body: pages.postPage({
-                blog, blogUrl: publication.blogPath(blog), post, rev,
-                author: { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null },
-                tags, categories, series: await seriesView(blog, post), attachments, citations,
-                disclosure: rec ? publication.disclosure(rec, kinds) : null,
-                decisionNote: preview ? `preview · ${decision.robots}` : null,
-                comments, canEdit: await access.canWrite(store, req.viewer, blog, 'edit', post),
-                urlFor: media.urlFor, shareUrl: publication.postUrl(blog, post), breadcrumbs: crumbs, jsonUrl: `${path}.json`,
-                postPath: path, csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
-                viewerSubject: req.viewer.kind === 'user' ? req.viewer.subject || null : null,
-                loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
-                bodyOptions: {
-                    urlFor: media.urlFor, rel: blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener',
-                    reactions: await community.sectionReactions(post, { ...req.ov, forwardedFor: req.ip }),
-                    reactionAction: path + '/react',
-                    csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
-                    loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
-                    path,
-                    person: (subject) => {
-                        const p = byPeople.get(subject);
-                        return p && p.known ? { name: p.name, url: reading.urls.author(p, blog) } : null;
-                    },
-                    patchNotes: (from, to) => windows.get(`${from || ''}..${to || ''}`) || [],
-                },
-            }),
+            jsonLd: preview ? [] : [...(articleLd ? [articleLd] : []), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
+            body: postBody,
             styles: ['kit.css'],
         }, { cacheable });
     }

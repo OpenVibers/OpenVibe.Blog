@@ -33,6 +33,7 @@ async function startNetwork() {
     const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' });
     const directory = new Map();   // subject → { username, display_name }
     const grants = [];
+    let terms = { version: 'test-1', terms: [] };
     let issuer = null;
     const srv = await listen((req, raw, json) => {
         if (req.url === '/api/.well-known/jwks') return json(200, { public_key: publicPem, algorithm: 'RS256' });
@@ -72,6 +73,7 @@ async function startNetwork() {
             }
             return json(404, { error: 'no such person' });
         }
+        if (req.url === '/api/v1/terms' && req.method === 'GET') return json(200, terms);
         if (req.url === '/internal/notifications/push' && req.method === 'POST') return json(202, { queued: true });
         return json(404, { error: 'not found' });
     });
@@ -101,7 +103,7 @@ async function startNetwork() {
         const claims = delegatedClaims({ user: { id: 1, subject_id: u.subject, username: u.username, display_name: u.display_name }, by, services, scope, issuer });
         return jwt.sign(claims, privatePem, { algorithm: 'RS256' });
     }
-    return { ...srv, publicPem, grants, directory, addUser, userToken, serviceToken, signService, delegatedToken };
+    return { ...srv, publicPem, grants, directory, addUser, userToken, serviceToken, signService, delegatedToken, setTerms: (next) => { terms = next; } };
 }
 
 async function startCommunity({ network }) {
