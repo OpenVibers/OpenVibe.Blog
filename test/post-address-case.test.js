@@ -1,0 +1,146 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { boot, check, done } = require('./helpers/boot');
+
+(async () => {
+    const t = await boot();
+    const author = t.network.addUser('alex');
+    const admin = t.network.addUser('administrator', { role: 'admin' });
+    const blogApi = '/api/v1/blogs/alex/posts';
+    const postApi = (post) => `/api/v1/posts/${post.id}`;
+    const create = (title, slug, visibility) => t.get(blogApi, { as: author, json: { title, body: title + ' body', slug, visibility } });
+    const publish = (post) => t.get(`${postApi(post)}/publish`, { as: author, json: {} });
+    const rename = (post, slug) => t.get(postApi(post), { as: author, method: 'PATCH', json: { slug } });
+    const alias = (post, slug) => t.get(`${postApi(post)}/short-link`, { as: admin, method: 'PUT', json: { slug } });
+    async function published(title, slug, visibility) {
+        const response = await create(title, slug, visibility);
+        assert.equal(response.status, 201, response.text);
+        const post = response.json().post;
+        const live = await publish(post);
+        assert.equal(live.status, 200, live.text);
+        return post;
+    }
+    async function redirect(path, to, opts) {
+        const response = await t.get(path, opts);
+        assert.equal(response.status, 301, path);
+        assert.equal(response.headers.get('location'), to, path);
+        assert.match(response.headers.get('cache-control'), /no-store/, path);
+    }
+    async function hidden(path) {
+        const response = await t.get(path);
+        assert.equal(response.status, 404, path);
+        assert.equal(response.headers.get('location'), null, path);
+        assert.doesNotMatch(response.text, /Never show this secret/);
+    }
+    async function serves(path, title) {
+        const response = await t.get(path);
+        assert.equal(response.status, 200, path);
+        assert.ok(response.text.includes(title), path);
+        return response;
+    }
+
+    try {
+        const created = await t.get('/api/v1/blogs', { as: author, json: { handle: 'alex' } });
+        assert.ok([200, 201].includes(created.status), created.text);
+        const first = await published('Supreme misinformation', 'Supreme-MisInforMATION');
+        const second = await published('Another public post', 'another-public');
+        const originalPath = '/@alex/supreme-misinformation';
+
+        await check('a stored lowercase slug is 200 and mixed-case slug/author/JSON send one 301 to it', async () => {
+            assert.equal(first.slug, 'supreme-misinformation');
+            await redirect('/@alex/supreme-mIsiNformation', originalPath);
+            await redirect('/@ALeX/supreme-misinformation', originalPath);
+            await redirect('/@ALeX/supreme-mIsiNformation/', originalPath);
+            await redirect('/@ALeX/supreme-mIsiNformation.JSoN', originalPath + '.json');
+            await serves(originalPath, 'Supreme misinformation');
+            const json = await t.get(originalPath + '.json');
+            assert.equal(json.status, 200, json.text);
+            assert.equal(json.json().url, 'https://openvibe.blog' + originalPath);
+        });
+
+        await check('creation and editing refuse a case-only clash with a plain 409 instead of appending a suffix', async () => {
+            for (const response of [await create('Duplicate', 'SuPrEmE-MiSiNfOrMaTiOn'), await rename(second, 'SUPREME-misinformation')]) {
+                assert.equal(response.status, 409, response.text);
+                assert.match(response.text, /already in use\. Choose another address/);
+            }
+            await serves('/@alex/another-public', 'Another public post');
+            const auto = await create('Supreme misinformation');
+            assert.equal(auto.status, 201, auto.text);
+            assert.equal(auto.json().post.slug, 'supreme-misinformation-2', 'automatic title suffix is unchanged');
+        });
+
+        await check('both mixed and stored historical paths go directly to the current stored address', async () => {
+            const r = await rename(first, 'Updated-STORY');
+            assert.equal(r.status, 200, r.text);
+            assert.equal(r.json().post.slug, 'updated-story');
+            const canonical = '/@alex/updated-story';
+            await redirect('/@AlEX/Supreme-MISINFORMATION', canonical);
+            await redirect(originalPath, canonical);
+            await redirect('/@alEX/supreme-MISINFORMATION.JSON', canonical + '.json');
+            await serves(canonical, 'Supreme misinformation');
+        });
+
+        await check('the public custom address is stored lowercase, redirects mixed case, and serves the canonical article', async () => {
+            const saved = await alias(first, 'Supreme-MisInforMATION');
+            assert.equal(saved.status, 200, saved.text);
+            assert.equal(saved.json().short_link.slug, 'supreme-misinformation');
+            await redirect('/supreme-mIsiNformation', '/supreme-misinformation');
+            const page = await serves('/supreme-misinformation', 'Supreme misinformation');
+            assert.match(page.text, /<link rel="canonical" href="https:\/\/openvibe\.blog\/@alex\/updated-story">/);
+            assert.match(page.headers.get('cache-control'), /no-store/);
+            const taken = await alias(second, 'SUPREME-misinformation');
+            assert.equal(taken.status, 409, taken.text);
+            assert.match(taken.text, /already points to another post\. Choose another address/);
+        });
+
+        await check('making a post private leaves no address redirect through alias, current slug, or history', async () => {
+            const cutoff = await t.get(postApi(first), { as: author, method: 'PATCH', json: { visibility: 'private' } });
+            assert.equal(cutoff.status, 200, cutoff.text);
+            for (const path of ['/supreme-misinformation', '/SuPrEmE-MiSiNfOrMaTiOn', originalPath, '/@AlEX/Supreme-MISINFORMATION', '/@ALEx/Updated-STORY', '/@ALEx/Updated-STORY.JSON']) {
+                await hidden(path);
+            }
+            await serves('/@alex/another-public', 'Another public post');
+        });
+
+        await check('concurrent writes cannot claim the same normalized post or short address', async () => {
+            const race = await Promise.all([create('Racer A', 'SaMe'), create('Racer B', 'SAME')]);
+            assert.deepEqual(race.map(({ status }) => status).sort(), [201, 409]);
+            assert.match(race.find(({ status }) => status === 409).text, /already in use/);
+            const winner = race.find(({ status }) => status === 201).json().post;
+            assert.equal(winner.slug, 'same');
+            const shortRace = await Promise.all([alias(second, 'NeW-Alias'), alias(winner, 'NEW-ALIAS')]);
+            assert.deepEqual(shortRace.map(({ status }) => status).sort(), [200, 409]);
+            assert.match(shortRace.find(({ status }) => status === 409).text, /already points to another post/);
+        });
+
+        await check('pre-migration case collisions preserve exact and stable folded choices without revealing private destinations', async () => {
+            const secret = await published('Never show this secret', 'legacy-collision', 'private');
+            const legacy = await published('The legacy spelling', 'legacy-seed');
+            const legacyAlone = await published('Only legacy', 'legacy-alone-seed');
+            const db = t.ctx.store.db;
+            await db.exec('ALTER TABLE blog_posts DISABLE TRIGGER blog_posts_new_address');
+            try {
+                await db.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('Legacy-Collision', legacy.id);
+                await db.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('Legacy-Alone', legacyAlone.id);
+            } finally {
+                await db.exec('ALTER TABLE blog_posts ENABLE TRIGGER blog_posts_new_address');
+            }
+            await serves('/@alex/Legacy-Collision', 'The legacy spelling');
+            await hidden('/@alex/Legacy-COLLISION');
+            await hidden('/@alex/legacy-collision');
+            await redirect('/@AlEX/LEGACY-ALONE', '/@alex/Legacy-Alone');
+            await serves('/@alex/Legacy-Alone', 'Only legacy');
+            assert.equal((await t.ctx.posts.get(secret.id)).slug, 'legacy-collision');
+            assert.equal((await create('Colliding legacy address', 'legacy-alone')).status, 409);
+            // Writers outside the HTTP process must honor the same lower-case ownership rule.
+            await assert.rejects(db.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('legacy-alone', second.id),
+                (err) => err.code === '23505' && err.constraint === 'blog_posts_slug');
+            await assert.rejects(db.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('Brand-New', second.id),
+                (err) => err.code === '23514');
+            assert.equal((await t.ctx.posts.get(second.id)).slug, 'another-public');
+        });
+    } finally {
+        await t.close();
+    }
+    done();
+})().catch((err) => { console.error(err); process.exit(1); });

@@ -86,8 +86,14 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
     const q = {
         byId: db.prepare('SELECT * FROM blog_posts WHERE id = ?'),
         bySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state <> 'deleted'"),
-        deletedBySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state = 'deleted' ORDER BY deleted_at DESC LIMIT 1"),
-        slugTaken: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND slug = ? AND state <> 'deleted'"),
+        foldedSlug: db.prepare(`SELECT * FROM blog_posts WHERE blog_id = ? AND lower(slug) = lower(?) AND state <> 'deleted'
+                                ORDER BY (slug = lower(slug)) DESC, created_at, id LIMIT 1`),
+        deletedBySlug: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND slug = ? AND state = 'deleted' LIMIT 1"),
+        deletedByFold: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND lower(slug) = lower(?) AND state = 'deleted' LIMIT 1"),
+        redirectPath: db.prepare('SELECT from_path FROM blog_redirects WHERE from_path = ?'),
+        foldedRedirectPath: db.prepare(`SELECT from_path FROM blog_redirects WHERE lower(from_path) = lower(?)
+                                        ORDER BY (from_path = lower(from_path)) DESC, created_at, from_path LIMIT 1`),
+        slugTaken: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND lower(slug) = ? AND id <> COALESCE(?, '') AND state <> 'deleted' LIMIT 1"),
         insert: db.prepare(`INSERT INTO blog_posts (id, blog_id, slug, state, visibility, entitlement_key, author_subject, series_id, series_position,
                             allow_comments, noindex, created_at, updated_at)
                             VALUES (@id, @blog_id, @slug, 'draft', @visibility, @entitlement_key, @author_subject, @series_id, @series_position,
@@ -180,16 +186,25 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         if (!KEY_RE.test(k)) throw new ApiError(422, 'post.invalid_entitlement', 'entitlement key must match ^[a-z][a-z0-9_.:-]{0,127}$');
         return { visibility: vis, entitlement_key: k };
     }
-    async function slugFor(blog, wanted, postId = null) {
+    const addressTaken = () => new ApiError(409, 'post.slug_taken', 'That post address is already in use. Choose another address.');
+    async function addressWrite(fn) {
+        try { return await store.tx(fn); } catch (err) {
+            // A check in slugFor gives quick feedback; the database wins when two edits race.
+            if (err.code === '23505' && err.constraint === 'blog_posts_slug') throw addressTaken();
+            throw err;
+        }
+    }
+
+    async function slugFor(blog, wanted, { postId = null, explicit = false } = {}) {
         let base;
         try { base = slugify(wanted); } catch { throw new ApiError(422, 'post.invalid_slug', 'That title or slug has no letters or digits to make a URL from'); }
         if (!SLUG_RE.test(base)) throw new ApiError(422, 'post.invalid_slug', 'slug must be lowercase letters, digits and dashes');
-        for (let i = 1; i < 1000; i++) {
+        // An explicitly chosen address is never silently changed; titles still get a free suffix.
+        for (let i = 1; i < (explicit ? 2 : 1000); i++) {
             const s = i === 1 ? base : `${base.slice(0, 75)}-${i}`;
-            const hit = await q.slugTaken.get(blog.id, s);
-            if (!hit || hit.id === postId) return s;
+            if (!await q.slugTaken.get(blog.id, s, postId)) return s;
         }
-        throw new ApiError(409, 'post.slug_taken', 'No free slug for that title');
+        throw addressTaken();
     }
 
     /** The acting person (usr_) or refuse. */
@@ -298,7 +313,22 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
 
         get: async (id) => await q.byId.get(String(id || '')) || null,
         bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '')) || null,
-        deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '')) || null,
+        // Preserve an exact old spelling before falling back to a folded one. Do not choose a
+        // different post if the selected one is unreadable. For old case-colliding rows, the
+        // lowercase spelling wins a folded match, then the oldest row with a stable ID tie-break.
+        async readAddress(blog, slug) {
+            const path = publication.postPath(blog, { slug });
+            const exact = await q.bySlug.get(blog.id, slug);
+            if (exact) return { post: exact };
+            const history = await q.redirectPath.get(path);
+            if (history) return { history: history.from_path };
+            if (await q.deletedBySlug.get(blog.id, slug)) return { gone: true };
+            const folded = await q.foldedSlug.get(blog.id, slug);
+            if (folded) return { post: folded };
+            const old = await q.foldedRedirectPath.get(path);
+            if (old) return { history: old.from_path };
+            return { gone: Boolean(await q.deletedByFold.get(blog.id, slug)) };
+        },
         blogOf,
 
         /** Must exist and not be deleted, else 404. */
@@ -386,10 +416,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if ((wanted === undefined || wanted === null || wanted === '') && sharing) wanted = await sharing.defaultOf(subject, 'post');
             const vis = visibilityOf(blog, wanted, input.entitlementKey ?? input.entitlement_key);
             const rec = authorshipFor(viewer, input, null);
-            return await store.tx(async () => {
+            return await addressWrite(async () => {
                 const now = store.now();
                 const id = newPostId(now);
-                const slug = await slugFor(blog, input.slug || t);
+                const slug = await slugFor(blog, input.slug || t, { explicit: Boolean(input.slug) });
                 await store.redirects.release(publication.postPath(blog, { slug }));   // a live post owns its path
                 const ser = await seriesOf(blog, input, { series_id: null, series_position: null });
                 await q.insert.run({
@@ -435,7 +465,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const blog = await blogOf(post);
             if (!await access.canWrite(store, viewer, blog, 'edit', post)) throw new ApiError(403, 'post.forbidden', 'You cannot edit this post');
             if (post.state === 'deleted') throw new ApiError(404, 'post.not_found', 'No such post');
-            return await store.tx(async () => {
+            return await addressWrite(async () => {
                 const before = await publication.beforeChange(blog, post);
                 const head = await store.revisions.head(post.id);
                 let revision = head;
@@ -466,12 +496,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     }
                 }
                 const sets = {};
-                let wantSlug = input.slug !== undefined && input.slug !== '' && input.slug !== post.slug ? input.slug : null;
+                const explicit = Boolean(input.slug && input.slug !== post.slug);
+                let wantSlug = explicit ? input.slug : null;
                 // 12-18 (the owner: a renamed post kept its old title in the link): a post that was never published has no
                 // link out in the world yet, so it follows its title unless the edit chose an address of its own.
                 if (!wantSlug && !post.first_published_at && input.title !== undefined && title(input.title) !== head.fields.title) wantSlug = title(input.title);
                 if (wantSlug) {
-                    const slug = await slugFor(blog, wantSlug, post.id);
+                    const slug = await slugFor(blog, wantSlug, { postId: post.id, explicit });
                     if (slug !== post.slug) {
                         await store.redirects.recordMove(post.id, publication.postPath(blog, post), publication.postPath(blog, { ...post, slug }), { reason: 'slug_changed' });
                         sets.slug = slug;
