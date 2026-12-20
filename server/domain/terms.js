@@ -20,8 +20,13 @@ function createTermsLinker({ config, fetchImpl = globalThis.fetch, now = () => D
         const doc = await res.json();
         if (!doc || !Array.isArray(doc.terms)) throw new Error('terms registry answer has no terms list');
         const version = doc.version == null ? '' : String(doc.version);
+        const key = version || JSON.stringify(doc.terms);
+        if (current && current.key === key) {
+            fetchedAt = now();
+            return current.matcher;
+        }
         const matcher = OVTerms.compile(doc.terms, { version });
-        current = { matcher, version };
+        current = { matcher, version, key };
         fetchedAt = now();
         return matcher;
     }

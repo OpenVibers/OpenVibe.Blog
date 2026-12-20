@@ -140,34 +140,7 @@ const postTimeAssets = () => h`<link rel="stylesheet" href="${asset('css/post-ti
  * rendered by the caller. A referenced id that is not attached renders an explicit notice.
  */
 function renderBody(content, attachments, options = {}) {
-    const rendered = blockRender.renderBody(content, attachments, options);
-    if (typeof options.linkTerms === 'function' && rendered) {
-        const hero = typeof rendered.heroHtml === 'string' ? rendered.heroHtml : null;
-        const body = typeof rendered.html === 'string' ? rendered.html : null;
-        if (options.linkHero !== false && hero !== null && body !== null) {
-            // One call keeps the 60-word spacing, seen-term set and mention list shared between the hero
-            // prose and the article body instead of resetting at the boundary.
-            const SPLIT = '<div data-ov-terms-split="1"></div>';
-            const linked = options.linkTerms(`${hero}${SPLIT}${body}`);
-            if (typeof linked === 'string' && linked.includes(SPLIT)) {
-                const at = linked.indexOf(SPLIT);
-                rendered.heroHtml = linked.slice(0, at);
-                rendered.html = linked.slice(at + SPLIT.length);
-            } else if (typeof linked === 'string') {
-                rendered.heroHtml = '';
-                rendered.html = linked;
-            }
-        } else {
-            const fields = options.linkHero === false ? ['html'] : ['heroHtml', 'html'];
-            for (const field of fields) {
-                if (typeof rendered[field] === 'string') {
-                    const linked = options.linkTerms(rendered[field]);
-                    if (linked && typeof linked === 'string') rendered[field] = linked;
-                }
-            }
-        }
-    }
-    return rendered;
+    return blockRender.renderBody(content, attachments, options);
 }
 
 function postListItem(item) {
@@ -284,7 +257,23 @@ function postPage(o) {
     const gallery = attachments.filter((a) => a.role === 'gallery');
     const devblog = isDevblogPost(o);
     const authorSummary = String(rev.fields.summary || '').trim();
-    const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true, linkHero: !devblog || !authorSummary });
+    const bodyOptions = o.bodyOptions || { urlFor, rel };
+    const linkTerms = typeof bodyOptions.linkTerms === 'function' ? bodyOptions.linkTerms : null;
+    const rendered = blockRender.renderBody(rev.content, attachments, { ...bodyOptions, separateHero: true });
+    // Devblog draws the hero's visible prose as its banner summary (unless the author wrote a summary);
+    // the hero block's other content never renders there. Link only what the page draws, so text that is
+    // left off neither spends the shared 60-word budget nor enters the mentions JSON-LD.
+    let summaryHtml = devblog && !authorSummary ? summaryProseHtml(rendered.heroHtml) : null;
+    if (linkTerms) {
+        const hero = devblog ? (summaryHtml || '') : (rendered.heroHtml || '');
+        const out = linkBodyHero(linkTerms, hero, rendered.html || '');
+        if (devblog) {
+            if (summaryHtml) summaryHtml = out.hero || null;
+        } else if (rendered.heroHtml) {
+            rendered.heroHtml = out.hero;
+        }
+        rendered.html = out.body;
+    }
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
     const shareArt = cover[0]?.mediaId || heroArt;
     const shareImage = shareArt ? urlFor(shareArt) : null;
@@ -303,9 +292,8 @@ function postPage(o) {
     // summary only shows when the hero has no prose of its own.
     const heroHtml = rendered.heroHtml || null;
     const heroTitle = rendered.heroHeading || null;
-    const heroSummaryHtml = devblog && !authorSummary && rendered.heroProse ? summaryProseHtml(heroHtml) : null;
     if (devblog) {
-        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : ''), summaryHtml: heroSummaryHtml });
+        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : ''), summaryHtml });
     }
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">
@@ -393,13 +381,79 @@ function placeShots(sections, attachments, urlFor) {
     }
     return sections;
 }
+const TERMS_SPLIT = '<div data-ov-terms-split="1"></div>';
+/** Link the hero and body the page draws together, sharing one 60-word spacing budget and mention list. */
+function linkBodyHero(linkTerms, heroHtml, bodyHtml) {
+    if (typeof linkTerms !== 'function') return { hero: heroHtml, body: bodyHtml };
+    if (heroHtml) {
+        const linked = linkTerms(`${heroHtml}${TERMS_SPLIT}${bodyHtml}`);
+        if (typeof linked === 'string' && linked.includes(TERMS_SPLIT)) {
+            const at = linked.indexOf(TERMS_SPLIT);
+            return { hero: linked.slice(0, at), body: linked.slice(at + TERMS_SPLIT.length) };
+        }
+        if (typeof linked === 'string') return { hero: '', body: linked };
+        return { hero: heroHtml, body: bodyHtml };
+    }
+    const linked = linkTerms(bodyHtml);
+    return { hero: heroHtml, body: typeof linked === 'string' ? linked : bodyHtml };
+}
+const VOID_HTML = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+/** The inside of the hero's `<div class="ov-hero-body">`, with nested divs (a broken figure, a stat) balanced. */
+function heroBodyInner(heroHtml) {
+    const src = String(heroHtml || '');
+    const open = '<div class="ov-hero-body">';
+    const at = src.indexOf(open);
+    if (at < 0) return null;
+    const re = /<\/?div\b[^>]*>/gi;
+    re.lastIndex = at + open.length;
+    let depth = 1;
+    let m;
+    while ((m = re.exec(src))) {
+        depth += m[0][1] === '/' ? -1 : 1;
+        if (depth === 0) return src.slice(at + open.length, m.index);
+    }
+    return src.slice(at + open.length);
+}
+/**
+ * The hero prose a Devblog banner shows: the top-level paragraphs inside the hero body. Headings, lists,
+ * figures and folded <details> text are not drawn in the banner, so they stay out of it — and out of the
+ * term linker's word count and mentions.
+ */
 function summaryProseHtml(heroHtml) {
-    const body = /<div class="ov-hero-body">([\s\S]*?)<\/div>/.exec(String(heroHtml || ''));
-    if (!body) return null;
-    const html = body[1].replace(/<h1\b[^>]*>[\s\S]*?<\/h1>/i, '').trim();
-    const parts = [...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1].trim()).filter(Boolean);
-    const inline = (parts.length ? parts.join(' ') : html.replace(/<[^>]+>/g, '')).trim();
-    return inline || null;
+    const inner = heroBodyInner(heroHtml);
+    if (inner == null) return null;
+    const parts = [];
+    const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>/g;
+    let depth = 0;
+    let capturing = false;
+    let buf = '';
+    let capturedTo = 0;
+    let m;
+    while ((m = tagRe.exec(inner))) {
+        const closing = m[1] === '/';
+        const tag = m[2].toLowerCase();
+        if (capturing) {
+            if (!closing && !VOID_HTML.has(tag)) { depth++; continue; }
+            if (closing && depth > 0) { depth--; continue; }
+            if (closing) {
+                buf += inner.slice(capturedTo, m.index);
+                const text = buf.trim();
+                if (text) parts.push(text);
+                capturing = false;
+                buf = '';
+            }
+            continue;
+        }
+        if (!closing && tag === 'p' && depth === 0) {
+            capturing = true;
+            buf = '';
+            capturedTo = tagRe.lastIndex;
+            continue;
+        }
+        if (closing) { if (depth > 0) depth--; continue; }
+        if (!VOID_HTML.has(tag)) depth++;
+    }
+    return parts.length ? parts.join(' ') : null;
 }
 
 function devblogPostPage(o, parts) {

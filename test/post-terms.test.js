@@ -9,6 +9,7 @@ const { createTermsLinker } = require('../server/domain/terms');
     const terms = [
         { id: 'connect', label: 'OpenVibe Connect', aliases: ['Connect'], url: 'https://connect.openvibe.link/', summary: 'Your computer, on the web', site: 'connect' },
         { id: 'cloudflare', label: 'Cloudflare Tunnel', url: 'https://openvibe.wiki/glossary/cloudflare-tunnel', summary: 'A tunnel from a machine', sameAs: 'https://www.wikidata.org/wiki/Q0' },
+        { id: 'whip', label: 'WHIP', url: 'https://openvibe.live/docs/whip', summary: 'WebRTC ingest' },
     ];
     // Unit: the linker caches by registry version, keeps a stale answer when the registry fails, and bounds retries.
     let calls = 0, clock = 1000;
@@ -25,6 +26,25 @@ const { createTermsLinker } = require('../server/domain/terms');
         assert.strictEqual(out.mentions.length, 2, 'one link per term');
         await fake.matcher();
         assert.strictEqual(calls, 1, 'second read inside the TTL is cached');
+    });
+    await check('an unchanged registry version reuses the compiled matcher on refresh', async () => {
+        let at = 1000, fetches = 0, version = 'v1';
+        const linker = createTermsLinker({
+            config: { networkUrl: 'http://terms.test' }, now: () => at,
+            fetchImpl: async () => { fetches++; return { ok: true, status: 200, json: async () => ({ version, terms }) }; },
+        });
+        const first = await linker.matcher();
+        assert.ok(first);
+        assert.strictEqual(fetches, 1);
+        at += 6 * 60_000;
+        const same = await linker.matcher();
+        assert.strictEqual(fetches, 2, 'the TTL refresh asks the registry again');
+        assert.strictEqual(same, first, 'the same registry version is not compiled again');
+        version = 'v2';
+        at += 6 * 60_000;
+        const next = await linker.matcher();
+        assert.strictEqual(fetches, 3);
+        assert.notStrictEqual(next, first, 'a new version compiles a new matcher');
     });
     await check('a failed refresh keeps the last good matcher and a missing first answer is null', async () => {
         clock += 10 * 60_000;
@@ -147,6 +167,65 @@ const { createTermsLinker } = require('../server/domain/terms');
             assert.match(page.text, /data-ov-term="cloudflare"/, 'a term after the shared 60-word spacing budget links in the body');
             assert.ok(page.text.includes('connect.openvibe.link') && page.text.includes('"DefinedTerm"'), 'rendered hero mention is in JSON-LD');
             assert.strictEqual((page.text.match(/data-ov-term="connect"/g) || []).length, 1, 'hero term linked once');
+        });
+        const summaryOf = (html) => (html.match(/<p class="ovdb-hero-sum">([\s\S]*?)<\/p>/) || [])[1] || '';
+        await check('devblog hero: a paragraph after a nested block stays in the banner and links; a list in the hero is not linked, claimed or counted', async () => {
+            const stat = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
+                title: 'Hero after stat', layout: 'devblog', visibility: 'public',
+                body: `:::hero{kicker="Terms"}\n# Hero after stat\n\nWe use Connect here.\n\n:::stat{value="2" label="facts"}\n:::\n\n${'filler '.repeat(65)}WHIP links after the nested block.\n:::\n\n## Body\n\nBody text.\n`,
+            } });
+            assert.strictEqual(stat.status, 201, stat.text);
+            const sp = stat.json().post;
+            assert.strictEqual((await t.get(`/api/v1/posts/${sp.id}/publish`, { as: alice, json: {} })).status, 200);
+            const statPage = await t.get('/@alice/hero-after-stat');
+            assert.strictEqual(statPage.status, 200, statPage.text);
+            const statSummary = summaryOf(statPage.text);
+            assert.match(statSummary, /data-ov-term="connect"[^>]*>Connect<\/a>/, 'the first hero paragraph links in the banner');
+            assert.match(statSummary, /data-ov-term="whip"[^>]*>WHIP<\/a>/, 'the paragraph after the nested block is in the banner and links');
+            assert.match(statPage.text, /"https:\/\/openvibe\.live\/docs\/whip"/, 'the rendered WHIP link is in the JSON-LD mentions');
+
+            const list = await t.get('/api/v1/blogs/openvibe/posts', { as: t.official, json: {
+                title: 'Official hero list', visibility: 'public',
+                body: `:::hero{kicker="Terms"}\n# Official hero list\n\nWe use Connect here.\n\n- ${'filler '.repeat(65)}Cloudflare Tunnel in a list\n:::\n\n## Body\n\nCloudflare Tunnel right after the list in the body.\n`,
+            } });
+            assert.strictEqual(list.status, 201, list.text);
+            const lp = list.json().post;
+            assert.strictEqual((await t.get(`/api/v1/posts/${lp.id}/publish`, { as: t.official, json: {} })).status, 200);
+            const listPage = await t.get('/@openvibe/official-hero-list');
+            assert.strictEqual(listPage.status, 200, listPage.text);
+            const listSummary = summaryOf(listPage.text);
+            assert.match(listSummary, /data-ov-term="connect"[^>]*>Connect<\/a>/, 'the visible hero paragraph links on the official devblog too');
+            assert.ok(!listSummary.includes('in a list'), 'the hero list does not spill into the banner');
+            assert.ok(!listPage.text.includes('data-ov-term="cloudflare"'), 'a term in the unrendered list is not linked');
+            assert.ok(!listPage.text.includes('cloudflare-tunnel'), 'the unrendered list term is not claimed in JSON-LD');
+            assert.ok(listPage.text.includes('<p>Cloudflare Tunnel right after the list in the body.</p>'), 'the near body term stays plain: the list spent no spacing budget');
+        });
+        await check('devblog hero: folded text stays out of the banner and links, with autolink on and off', async () => {
+            const made = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
+                title: 'Hero fold', layout: 'devblog', visibility: 'public',
+                body: `:::hero{kicker="Terms"}\n# Hero fold\n\nWe use Connect here.\n\n<details>\n<summary>More</summary>\n\nCloudflare Tunnel lives in the fold.\n\n</details>\n\n${'filler '.repeat(65)}WHIP follows the fold.\n:::\n\n## Body\n\nBody text.\n`,
+            } });
+            assert.strictEqual(made.status, 201, made.text);
+            const p = made.json().post;
+            assert.strictEqual((await t.get(`/api/v1/posts/${p.id}/publish`, { as: alice, json: {} })).status, 200);
+            const page = await t.get('/@alice/hero-fold');
+            assert.strictEqual(page.status, 200, page.text);
+            const summary = summaryOf(page.text);
+            assert.match(summary, /data-ov-term="connect"[^>]*>Connect<\/a>/, 'visible hero prose still links');
+            assert.match(summary, /data-ov-term="whip"[^>]*>WHIP<\/a>/, 'the paragraph after the fold is visible and links');
+            assert.ok(!summary.includes('lives in the fold'), 'folded hero text does not spill into the banner');
+            assert.ok(!page.text.includes('data-ov-term="cloudflare"'), 'folded text is not linked');
+            assert.ok(!page.text.includes('cloudflare-tunnel'), 'folded text is not claimed in JSON-LD');
+
+            const edit = await t.get(`/api/v1/posts/${p.id}`, { as: alice, method: 'PATCH', json: { expected_revision: 1, autolink: false } });
+            assert.strictEqual(edit.status, 200, edit.text);
+            assert.strictEqual((await t.get(`/api/v1/posts/${p.id}/publish`, { as: alice, json: {} })).status, 200);
+            const plain = await t.get('/@alice/hero-fold', { as: alice });
+            assert.strictEqual(plain.status, 200, plain.text);
+            const plainSummary = summaryOf(plain.text);
+            assert.ok(!plainSummary.includes('lives in the fold'), 'folded hero text does not spill into the banner with autolink off');
+            assert.ok(plainSummary.includes('We use Connect here.'), 'visible hero prose stays in the banner');
+            assert.ok(!plain.text.includes('class="ov-term"'), 'autolink:false keeps the text plain');
         });
         await check('devblog layout shares one spacing budget across the visible hero summary and body; an author summary hides the hero term', async () => {
             const shared = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
