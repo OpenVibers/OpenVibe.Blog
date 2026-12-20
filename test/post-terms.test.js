@@ -49,13 +49,14 @@ const { createTermsLinker } = require('../server/domain/terms');
         t.network.setTerms({ version: 'v1', terms });
         const alice = t.network.addUser('alice', { display_name: 'Alice Writer' });
         await t.get('/api/v1/blogs', { as: alice, json: {} });
+        let post = null;
         await check('a public post gets linked terms and DefinedTerm mentions JSON-LD, quotes/code untouched', async () => {
             const r = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
                 title: 'Terms in a post',
                 body: `We use Connect ${'helps people reach their machines every day and keep the network open for everyone. '.repeat(7)}and Cloudflare Tunnel stays linked after enough words.\n\n> Cloudflare Tunnel stays verbatim in a quote.\n\n\`Cloudflare Tunnel\` stays code.`,
             } });
             assert.strictEqual(r.status, 201, r.text);
-            const post = r.json().post;
+            post = r.json().post;
             const pub = await t.get(`/api/v1/posts/${post.id}/publish`, { as: alice, json: {} });
             assert.strictEqual(pub.status, 200, pub.text);
             const page = await t.get('/@alice/terms-in-a-post');
@@ -66,6 +67,34 @@ const { createTermsLinker } = require('../server/domain/terms');
             assert.match(page.text, /<code>Cloudflare Tunnel<\/code>/);
             assert.ok(page.text.includes('"mentions"') && page.text.includes('"DefinedTerm"'), 'mentions JSON-LD');
             assert.ok(page.text.includes('https://openvibe.wiki/glossary/cloudflare-tunnel'));
+        });
+        await check('autolink:false saves on an author edit and previews/private/public stay unlinked; visible hero prose links', async () => {
+            const hero = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
+                title: 'Hero terms', layout: 'article', visibility: 'public', autolink: true,
+                body: `:::hero{kicker="Terms"}\n# Hero terms\n\nWe use Connect in the visible hero prose right here on the page.\n:::\n\n## Body\n\nCloudflare Tunnel appears in the body text.\n`,
+            } });
+            assert.strictEqual(hero.status, 201, hero.text);
+            const heroPost = hero.json().post;
+            assert.strictEqual((await t.get(`/api/v1/posts/${heroPost.id}/publish`, { as: alice, json: {} })).status, 200);
+            const heroPage = await t.get('/@alice/hero-terms');
+            assert.strictEqual(heroPage.status, 200, heroPage.text);
+            const beforeBody = heroPage.text.split('<div class="post-body">')[0];
+            assert.match(beforeBody, /class="ov-term"[^>]*>Connect<\/a>/, 'hero prose links');
+            assert.ok(heroPage.text.includes('"mentions"') && heroPage.text.includes('"DefinedTerm"'), 'hero mentions JSON-LD');
+            const edit = await t.get(`/api/v1/posts/${post.id}`, { as: alice, method: 'PATCH', json: { expected_revision: 1, autolink: false } });
+            assert.strictEqual(edit.status, 200, edit.text);
+            assert.strictEqual(edit.json().revision, 2, 'autolink:false saves as a revision');
+            const preview = await t.get(`/write/posts/${post.id}/preview?revision=2`, { as: alice });
+            assert.ok(preview.status === 200, preview.text.slice(0, 200));
+            assert.ok(!preview.text.includes('class="ov-term"'), 'draft preview stays unlinked');
+            const republish = await t.get(`/api/v1/posts/${post.id}/publish`, { as: alice, json: {} });
+            assert.strictEqual(republish.status, 200, republish.text);
+            const after = await t.get('/@alice/terms-in-a-post', { as: alice });
+            assert.ok(!after.text.includes('class="ov-term"'), 'edited autolink:false persists on the public page');
+            const priv = await t.get(`/api/v1/posts/${post.id}`, { as: alice, method: 'PATCH', json: { visibility: 'private' } });
+            assert.strictEqual(priv.status, 200, priv.text);
+            const privateView = await t.get('/@alice/terms-in-a-post', { as: alice });
+            assert.ok(!privateView.text.includes('class="ov-term"'), 'private view stays unlinked');
         });
     } finally { await t.close(); }
     done();

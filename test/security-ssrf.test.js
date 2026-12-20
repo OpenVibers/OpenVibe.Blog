@@ -62,6 +62,7 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
             // openvibe-sdk/events and are no longer imported; they await deletion (the sandbox denies rm).
             'server/auth/sso.js': 'Network JWKS, OAuth token and revoke (configured); dead after the SDK move',
             'server/changelog.js': 'Network registry (configured) and api.github.com (fixed host) for the repositories the registry names',
+            'server/domain/terms.js': 'OpenVibe.Network term registry (OV_NETWORK_URL, configured) read once per version for link terms; never a user-chosen URL',
             'server/changelog/tagger.js': 'OpenVibe.AI\'s run endpoint (OV_AI_INTERNAL_URL, configured) for the blog.changelog.tag task',
             'server/covers.js': 'OpenVibe.AI\'s /v1/images/generations (OV_AI_INTERNAL_URL, configured) for a post\'s cover; the picture comes back in the answer (b64_json), a URL the provider names is never fetched',
             'server/clients/community.js': 'OpenVibe.Community (configured)',

@@ -141,9 +141,13 @@ const postTimeAssets = () => h`<link rel="stylesheet" href="${asset('css/post-ti
  */
 function renderBody(content, attachments, options = {}) {
     const rendered = blockRender.renderBody(content, attachments, options);
-    if (typeof options.linkTerms === 'function' && rendered && typeof rendered.html === 'string') {
-        const linked = options.linkTerms(rendered.html);
-        if (linked && typeof linked === 'string') rendered.html = linked;
+    if (typeof options.linkTerms === 'function' && rendered) {
+        for (const field of ['heroHtml', 'html']) {
+            if (typeof rendered[field] === 'string') {
+                const linked = options.linkTerms(rendered[field]);
+                if (linked && typeof linked === 'string') rendered[field] = linked;
+            }
+        }
     }
     return rendered;
 }
