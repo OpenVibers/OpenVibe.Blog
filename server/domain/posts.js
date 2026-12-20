@@ -297,8 +297,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         VISIBILITIES, MEDIA_ROLES,
 
         get: async (id) => await q.byId.get(String(id || '')) || null,
-        bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '')) || null,
-        deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '')) || null,
+        // Stored slugs are lowercase by construction (slugify), so addresses ignore case on the way in.
+        bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
+        deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
         blogOf,
 
         /** Must exist and not be deleted, else 404. */

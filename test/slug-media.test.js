@@ -32,6 +32,16 @@ const MED_B = 'med_01J8Z3K4M5N6P7Q8R9S0T1V2W4';
         assert.match(page.text, /"url":"https:\/\/openvibe\.blog\/@dan\/new-name"/);
     });
 
+    await check('custom addresses ignore case: upper-case handle, slug and old address all resolve', async () => {
+        assert.strictEqual((await t.get('/@DAN/NEW-NAME')).status, 200, 'upper-case slug serves the post');
+        assert.strictEqual((await t.get('/@dan/NEW-NAME')).status, 200);
+        assert.strictEqual((await t.get('/@DAN/new-name')).status, 200, 'upper-case handle serves the post');
+        const moved = await t.get('/@dan/OLD-NAME');
+        assert.strictEqual(moved.status, 301, 'upper-case old address still redirects');
+        assert.strictEqual(moved.headers.get('location'), '/@dan/new-name');
+        assert.strictEqual((await t.get('/@dan/NOPE-NAME')).status, 404, 'an unknown upper-case address still 404s');
+    });
+
     await check('the feed item id is stable and the feed links the new canonical URL', async () => {
         const jf = (await t.get('/@dan/feed.json')).json();
         assert.strictEqual(jf.items[0].id, feedIdBefore);

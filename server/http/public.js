@@ -557,6 +557,7 @@ function createPublicRoutes(ctx) {
 
     /** Resolve /@handle/:slug to a readable post, or answer (301 / 404 / 403 / 410) and return null. */
     async function resolvePost(req, res, blog, slug) {
+        slug = String(slug || '').toLowerCase(); // custom addresses ignore case, redirects included
         const post = await posts.bySlug(blog, slug);
         if (!post) {
             const path = `/@${blog.handle}/${slug}`;
