@@ -100,7 +100,7 @@ const WRITE_CONCURRENCY = 1;
  * in with the session cookie, a string is a bearer token). `needlesFor(who)` names what that person
  * must never see. Resolves { found, answered, statuses }.
  */
-async function crawl(t, paths, people, needlesFor, { concurrency = GET_CONCURRENCY } = {}) {
+async function crawl(t, paths, people, needlesFor, { concurrency = GET_CONCURRENCY, headers = {} } = {}) {
     const found = [];
     const statuses = {};
     let answered = 0;
@@ -114,7 +114,7 @@ async function crawl(t, paths, people, needlesFor, { concurrency = GET_CONCURREN
                 const p = queue.shift();
                 asked++;
                 let r;
-                try { r = await t.get(p, { ...(as ? { as } : {}), headers: { 'x-forwarded-for': nextAddress() } }); } catch (e) { r = { status: 0, text: '', headers: {} }; missed.push(who + ' GET ' + p); }
+                try { r = await t.get(p, { ...(as ? { as } : {}), headers: { ...headers, 'x-forwarded-for': nextAddress() } }); } catch (e) { r = { status: 0, text: '', headers: {} }; missed.push(who + ' GET ' + p); }
                 if (r.status) answered++;
                 const cls = r.status ? `${String(r.status)[0]}xx` : 'none';
                 statuses[cls] = (statuses[cls] || 0) + 1;
@@ -154,9 +154,10 @@ const BROKEN = '{"broken": ';
  * other way the file reached a secret. A request that never reached the app is counted as asked but not as
  * answered, and the test says every one of them must have been answered.
  *
- * The request carries the app's own Origin: a write without it is not the request a browser makes, and
- * the routes that answer an origin differently (the CORS rules, the first-party checks) are then never
- * reached. The origin is the app's own baseUrl and the crawl refuses to run without it.
+ * The request carries the app's own Origin and the same-site marker a browser sends: without the origin a
+ * write is not the request a browser makes, and without the marker the first-party guard refuses it before the
+ * route's own authorization is reached (the share API's CSRF guard answers 403 and the route is never asked).
+ * The origin is the app's own baseUrl and the crawl refuses to run without it.
  */
 async function crawlWrites(t, app, values, people, needles, { concurrency = WRITE_CONCURRENCY, body = BROKEN, origin = null, extra = [] } = {}) {
     if (!origin) throw new Error('crawlWrites needs the app origin (config.baseUrl): a write without it is not the request a browser makes');
@@ -175,7 +176,7 @@ async function crawlWrites(t, app, values, people, needles, { concurrency = WRIT
             const task = queue.shift();
             asked++;
             let r;
-            try { r = await t.get(task.path, { method: task.method.toUpperCase(), ...(task.as ? { as: task.as } : {}), body, headers: { "content-type": "application/json", origin, "x-forwarded-for": nextAddress() } }); } catch (e) { r = { status: 0, text: "", headers: {} }; missed.push(task.who + " " + task.method + " " + task.path); }
+            try { r = await t.get(task.path, { method: task.method.toUpperCase(), ...(task.as ? { as: task.as } : {}), body, headers: { "content-type": "application/json", origin, "sec-fetch-site": "same-origin", "x-forwarded-for": nextAddress() } }); } catch (e) { r = { status: 0, text: "", headers: {} }; missed.push(task.who + " " + task.method + " " + task.path); }
             if (r.status) answered++;
             const cls = r.status ? String(r.status)[0] + "xx" : "none";
             statuses[cls] = (statuses[cls] || 0) + 1;

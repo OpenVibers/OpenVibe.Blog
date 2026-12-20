@@ -5,9 +5,10 @@
  * the second half on its own: a request that never reached the app (a transport failure) is not coverage, so a
  * broken socket cannot pass the security suite as if the app had answered.
  *
- * It proves two more things about the write half: every write request carries the app's own Origin - as every
- * person, with a broken body and with a well-formed one - and the routes the walker cannot see (the share API)
- * are in the matrix too, because the walker's own list is never the whole list.
+ * It proves three more things about the write half: every write request carries the app's own Origin - as every
+ * person, with a broken body and with a well-formed one - and the same-site marker a browser sends (without it a
+ * first-party guard answers 403 before the route's own authorization is reached), and the routes the walker cannot
+ * see (the share API) are in the matrix too, because the walker's own list is never the whole list.
  *
  *   node test/security-crawl-count.test.js
  */
@@ -51,11 +52,11 @@ const APP = {
         assert.deepStrictEqual(r.missed, [], 'none of them is missed');
     });
 
-    await check('every write request carries the app origin, as every person and with both bodies', async () => {
+    await check('every write request carries the app origin and the browser\'s same-site marker, as every person and with both bodies', async () => {
         const sent = [];
         const t = {
             get: async (path, o = {}) => {
-                sent.push({ who: o.as ? 'author' : 'anonymous', body: o.body, origin: (o.headers || {}).origin });
+                sent.push({ who: o.as ? 'author' : 'anonymous', body: o.body, origin: (o.headers || {}).origin, marker: (o.headers || {})['sec-fetch-site'] });
                 return { status: 200, text: 'ok', headers: {} };
             },
         };
@@ -69,6 +70,9 @@ const APP = {
                 const one = sent.find((s) => s.who === who && s.body === body);
                 assert.ok(one, `the request as ${who} with ${body === BROKEN ? 'a broken' : 'a well-formed'} body was made`);
                 assert.equal(one.origin, ORIGIN, 'and it carries the app origin');
+                // The same-site marker is what the first-party guard asks for: without it the guard
+                // answers 403 `share.csrf` and the route's own authorization is never reached.
+                assert.equal(one.marker, 'same-origin', 'and it carries the same-site marker a browser sends');
             }
         }
     });

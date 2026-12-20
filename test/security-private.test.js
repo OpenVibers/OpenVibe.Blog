@@ -46,6 +46,9 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
     const unl = await make('Unlisted Post', SECRET.unlistedWords, 'unlisted');
     const edit = await t.get(`/api/v1/posts/${pub.id}`, { as: carol, method: 'PATCH', json: { body: `${SECRET.rev2Words} ${LONG}`, expected_revision: 1 } });
     const posts = [priv, draft, mem, unl, pub];
+    // A short link to the private post: the pattern route must not disclose it either.
+    await t.ctx.store.db.prepare('INSERT INTO blog_short_links (slug, post_id, created_by, created_at) VALUES (?, ?, ?, ?)')
+        .run('zzpriv', priv.id, carol.subject, Date.now());
 
     await check('control: the author reads all of it; the open post is public', async () => {
         assert.ok((await t.get(`/api/v1/posts/${priv.id}`, { as: carol })).text.includes(SECRET.privWords));
@@ -54,6 +57,17 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
         assert.strictEqual(edit.status, 200, `the unpublished second revision exists: ${edit.status} ${edit.text.slice(0, 160)}`);
         assert.ok((await t.get(`/api/v1/posts/${pub.id}/revisions/2`, { as: carol })).text.includes(SECRET.rev2Words));
     });
+
+    // The routes the walker cannot see, for the private class: the share API (mounted behind a
+    // path test), the agent and MCP discovery, the Markdown twins and the short link (a pattern).
+    // A private post must not reach anyone through any of them.
+    const HIDDEN = [
+        `/api/v1/post/${priv.id}/share`, `/api/v1/post/${priv.id}/share/requests`,
+        '/api/v1/share/people?name=carol', '/api/v1/shared-with-me',
+        '/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp',
+        '/index.md', '/@carol.md', `/@carol/${priv.slug}.md`, '/?format=markdown', '/@carol?format=markdown',
+        `/@carol/${priv.slug}?format=markdown`, '/zzpriv',
+    ];
 
     await check('every GET route, page and machine surface: nothing private, draft, members-only or unpublished reaches anonymous, a reader or another author', async () => {
         const values = (name) => {
@@ -68,7 +82,7 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
         };
         const paths = getPaths(t.app, values, {
             query: 'q=diary&page=2&before=9999999999999&include_private=1&visibility=private&drafts=1',
-            extra: ['/sitemap.xml', '/sitemaps/posts.xml', '/sitemaps/blogs.xml', '/llms.txt', '/updates', '/', '/@carol', '/@carol?page=2', '/blogs/carol/feed',
+            extra: [...HIDDEN, '/sitemap.xml', '/sitemaps/posts.xml', '/sitemaps/blogs.xml', '/llms.txt', '/updates', '/', '/@carol', '/@carol?page=2', '/blogs/carol/feed',
                 '/api/v1/blogs/carol/posts?status=draft', '/api/v1/blogs/carol/posts?visibility=private', '/tags/sectag', '/@carol/tags/sectag', '/@carol/categories/seccat',
                 `/api/v1/posts/${pub.id}/revisions/2`, `/api/v1/posts/${pub.id}/diff?from=1&to=2`, `/api/v1/posts/${pub.id}/preview`, '/@carol/open-post?revision=2'],
         });
