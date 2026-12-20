@@ -7,9 +7,10 @@
  * aggregates, and a public per-post envelope (post id subject, request trace) would bypass that
  * floor. The envelope names only the blog service: no post id, no trace, no title. A draft
  * (noindex, Only me), an unlisted/private/members post and a human post name nothing: private
- * work never enters the public aggregates, not even as a count. Delivery needs `ai.` among
- * Events' shared prefixes (OpenVibe.Events server/config.js DEFAULT_SHARED_PREFIXES) — Blog's
- * own namespace is `blog.*`, and Events rejects undeclared cross-namespace types.
+ * work never enters the public aggregates, not even as a count. Delivery needs `ai.activity`
+ * declared in Blog's Contracts manifest eventsProduced: Events auto-grants each producer its
+ * declared foreign types (declaredForeignTypes in OpenVibe.Events server/config.js), while
+ * undeclared cross-namespace types are rejected at publish.
  */
 
 const minuteOf = (ms) => {
