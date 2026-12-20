@@ -505,7 +505,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 if (!rev) throw new ApiError(404, 'revision.not_found', `No revision ${revisionNumber} of this post`);
                 if (post.state === 'published' && post.published_revision === rev.number) return { changed: false, post };
                 await devblogReview(post, rev);
-                const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));
+                const authorship = publication.authorshipOf(rev) || { mode: 'human' };
+                const ok = canPublish(authorship, await publication.reviewOf(post, rev));
                 if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} is AI-generated and needs a person's or the AI editor's approval before it can be published (${ok.reason})`);
                 if (publishGate) {
                     const gate = await publishGate(post, rev);
@@ -523,6 +524,17 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 if (sharing) await sharing.syncAudience(post.id, post.visibility);
                 // Dated more than two days back: published quietly (no product event; publication.afterChange).
                 const out = await publication.afterChange(before, post.id, { actor, traceparent, quiet: now - when > 2 * 86400000 });
+                // AI at work (plan-ai-activity-1217): a public publish of an AI-authored revision is one
+                // anonymous ai.activity count for Network's rollups. Private or unlisted publishes and
+                // human posts emit nothing, and nobody is named: the consent switches do not exist yet
+                // for Blog to verify, so actor stays null (a future consumer rechecks consent itself).
+                if (out.post && out.post.state === 'published' && out.post.visibility === 'public' && authorship.mode === 'ai') {
+                    await outbox.emit({
+                        event_type: 'ai.activity', actor: { type: 'service', id: 'blog' }, visibility: 'internal', priority: 'low',
+                        subject: { type: 'post', id: post.id },
+                        payload: { kind: 'blog_draft', site: 'blog', at: new Date(Math.floor(now / 60000) * 60000).toISOString(), counts: { actions: 1 }, actor: null },
+                    }, { traceparent });
+                }
                 return { changed: true, post: out.post };
             });
         },

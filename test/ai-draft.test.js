@@ -76,6 +76,38 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         assert.strictEqual((await t.get('/api/v1/blogs/fay/posts/ai-draft', { as: fay, json: {} })).status, 422, 'a topic is required');
     });
 
+    await check('publishing a public AI draft emits one anonymous ai.activity; private and human publishes emit none', async () => {
+        const activities = async () => t.ctx.store.db.prepare("SELECT envelope FROM event_outbox WHERE envelope->>'event_type' LIKE '%ai.activity'").all();
+        const editor = t.network.signService({ sub: 'svc:orchestrator', aud: ['openvibe.blog'], cap: ['blog.review.ai_editor'] });
+        assert.strictEqual((await activities()).length, 0);
+        await t.ctx.store.db.prepare("UPDATE blog_posts SET visibility = 'public' WHERE id = ?").run(draft.id);
+        const rev = await t.get(`/api/v1/posts/${draft.id}/reviews`, { as: editor, json: { revision: 1, decision: 'approved' } });
+        assert.strictEqual(rev.status, 201, rev.text);
+        const pub = await t.get(`/api/v1/posts/${draft.id}/publish`, { as: fay, json: { revision: 1 } });
+        assert.strictEqual(pub.status, 200, pub.text);
+        const rows = await activities();
+        assert.strictEqual(rows.length, 1, 'one anonymous activity event for the public AI publish');
+        const ev = rows[0].envelope.payload;
+        assert.strictEqual(ev.kind, 'blog_draft');
+        assert.strictEqual(ev.site, 'blog');
+        assert.strictEqual(ev.actor, null, 'no naming consent is verified yet, so nobody is named');
+        assert.deepStrictEqual(ev.counts, { actions: 1 });
+        assert.ok(/T\d{2}:\d{2}:00(\.000)?Z$/.test(ev.at), `at is rounded down to the minute: ${ev.at}`);
+
+        const draft2r = await t.get('/api/v1/blogs/fay/posts/ai-draft', { as: fay, json: { topic: 'Second topic' } });
+        assert.strictEqual(draft2r.status, 201, draft2r.text);
+        const draft2 = draft2r.json().post;
+        await t.ctx.store.db.prepare("UPDATE blog_posts SET visibility = 'private' WHERE id = ?").run(draft2.id);
+        await t.get(`/api/v1/posts/${draft2.id}/reviews`, { as: editor, json: { revision: 1, decision: 'approved' } });
+        assert.strictEqual((await t.get(`/api/v1/posts/${draft2.id}/publish`, { as: fay, json: { revision: 1 } })).status, 200);
+        assert.strictEqual((await activities()).length, 1, 'a private AI publish emits no ai.activity');
+
+        const human = await t.get('/api/v1/blogs/fay/posts', { as: fay, json: { title: 'By hand', body: 'Written by Fay herself, in full sentences, for people to read.', visibility: 'public' } });
+        assert.strictEqual(human.status, 201, human.text);
+        assert.strictEqual((await t.get(`/api/v1/posts/${human.json().post.id}/publish`, { as: fay, json: {} })).status, 200);
+        assert.strictEqual((await activities()).length, 1, 'a human publish emits no ai.activity');
+    });
+
     await t.close();
     const t2 = await boot();
     await check('without OV_AI_INTERNAL_URL nothing is offered', async () => {
