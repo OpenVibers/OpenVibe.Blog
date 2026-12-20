@@ -5,24 +5,30 @@
  * rules on the known surfaces (cache headers, Search, feeds, sitemaps, the teaser); this suite
  * covers the class: Carol's blog holds a private post, a draft, a members-only post, an unlisted
  * post and an unpublished second revision of a public post, each with words found nowhere else.
- * Then it GETs EVERY route the booted app has (listed from Express's router stack,
- * test/security-crawl.js), with those posts' ids, slugs, revision numbers, tags and categories in
- * every parameter, plus the machine surfaces, as anonymous, a signed-in reader and the author of
- * another blog. The private post, the draft and the unpublished revision never appear; the members
- * post's text never does (its title is the teaser, by design); the unlisted post is reachable by its
- * own address (by design) but on no list, feed, sitemap or search. Public events and Search
- * documents carry none of it.
+ * Then it GETs EVERY route the booted app has (listed from Express's router stack, plus the
+ * hand-written inventory of the routes the walk cannot see - the share API, the agent and MCP
+ * discovery, the Markdown twins and the short link), with those posts' ids, slugs, revision numbers,
+ * tags and categories in every parameter, plus the machine surfaces, as anonymous, a signed-in reader
+ * and the author of another blog. The private post, the draft and the unpublished revision never
+ * appear; the members post's text never does (its title is the teaser, by design); the unlisted post
+ * is reachable by its own address (by design) but on no list, feed, sitemap or search. Public events
+ * and Search documents carry none of it. The count is the walk plus that inventory, so a route the
+ * walk misses cannot hide from the count.
  *
  *   node test/security-private.test.js
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
-const { getPaths, crawl } = require('./security-crawl');
+const { getPaths, crawl, listRoutes, expand, hiddenPaths, HIDDEN } = require('./security-crawl');
 
 const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
 
 (async () => {
-    const t = await boot({ entitlementCheck: async () => false });
+    // The per-actor limiter's clock moves on with every request: this file asks one actor for more than
+    // a minute allows (the whole matrix of reads), and the limiter's own 429 would stand between a route
+    // and the answer read here.
+    let tick = 0;
+    const t = await boot({ entitlementCheck: async () => false, limitsNow: () => Date.now() + (tick++ * 61_000) });
     const carol = t.network.addUser('carol');
     const reader = t.network.addUser('reader');
     const dave = t.network.addUser('dave');
@@ -58,10 +64,11 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
         assert.ok((await t.get(`/api/v1/posts/${pub.id}/revisions/2`, { as: carol })).text.includes(SECRET.rev2Words));
     });
 
-    // The routes the walker cannot see, for the private class: the share API (mounted behind a
-    // path test), the agent and MCP discovery, the Markdown twins and the short link (a pattern).
-    // A private post must not reach anyone through any of them.
-    const HIDDEN = [
+    // The routes the walker cannot see, for the private class, are the crawler's own inventory
+    // (test/security-crawl.js): the share API (mounted behind a path test), the agent and MCP discovery,
+    // the Markdown twins and the short link (a pattern). A private post must not reach anyone through
+    // any of them, so the crawl asks every one of them.
+    const INVENTORY = [
         `/api/v1/post/${priv.id}/share`, `/api/v1/post/${priv.id}/share/requests`,
         '/api/v1/share/people?name=carol', '/api/v1/shared-with-me',
         '/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp',
@@ -70,6 +77,8 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
     ];
 
     await check('every GET route, page and machine surface: nothing private, draft, members-only or unpublished reaches anonymous, a reader or another author', async () => {
+        // The count below is the walk plus the hand-written inventory: the crawler has to carry it.
+        assert.ok(HIDDEN && HIDDEN.get && HIDDEN.get.length, 'the crawler carries the hand-written inventory of the routes the walk cannot see');
         const values = (name) => {
             if (name === 'handle') return ['carol'];
             if (name === 'slug') return posts.map((p) => p.slug);
@@ -78,14 +87,32 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
             if (name === 'tag') return ['sectag'];
             if (name === 'category') return ['seccat'];
             if (name === 'who' || name === 'subject') return [carol.subject, 'carol'];
+            if (name === 'short') return ['zzpriv'];
+            if (name === 'requestId') return ['00000000-0000-4000-8000-000000000000'];
             return posts.map((p) => p.id);
         };
-        const paths = getPaths(t.app, values, {
-            query: 'q=diary&page=2&before=9999999999999&include_private=1&visibility=private&drafts=1',
-            extra: [...HIDDEN, '/sitemap.xml', '/sitemaps/posts.xml', '/sitemaps/blogs.xml', '/llms.txt', '/updates', '/', '/@carol', '/@carol?page=2', '/blogs/carol/feed',
-                '/api/v1/blogs/carol/posts?status=draft', '/api/v1/blogs/carol/posts?visibility=private', '/tags/sectag', '/@carol/tags/sectag', '/@carol/categories/seccat',
-                `/api/v1/posts/${pub.id}/revisions/2`, `/api/v1/posts/${pub.id}/diff?from=1&to=2`, `/api/v1/posts/${pub.id}/preview`, '/@carol/open-post?revision=2'],
-        });
+        const query = 'q=diary&page=2&before=9999999999999&include_private=1&visibility=private&drafts=1';
+        const extra = ['/sitemap.xml', '/sitemaps/posts.xml', '/sitemaps/blogs.xml', '/llms.txt', '/updates', '/', '/@carol', '/@carol?page=2', '/blogs/carol/feed',
+            '/api/v1/blogs/carol/posts?status=draft', '/api/v1/blogs/carol/posts?visibility=private', '/tags/sectag', '/@carol/tags/sectag', '/@carol/categories/seccat',
+            `/api/v1/posts/${pub.id}/revisions/2`, `/api/v1/posts/${pub.id}/diff?from=1&to=2`, `/api/v1/posts/${pub.id}/preview`, '/@carol/open-post?revision=2'];
+        const paths = getPaths(t.app, values, { query, extra });
+        // The list is checked against the walk plus the hand-written inventory plus the probes, not
+        // against the walker's own list: the walk drops the routes it cannot see, and a count that
+        // repeats the omission proves nothing.
+        const expected = new Set();
+        for (const route of listRoutes(t.app)) {
+            if (!route.methods.includes('get') && !route.methods.includes('_all')) continue;
+            for (const p of expand(route.path, values)) {
+                expected.add(p);
+                if (query && !p.includes('?')) expected.add(p + '?' + query);
+            }
+        }
+        for (const p of hiddenPaths(values).get) expected.add(p);   // the inventory is asked as it is written
+        for (const p of extra) expected.add(p);
+        assert.deepStrictEqual(new Set(paths), expected, 'every route is in the list (the walk, the hand-written inventory and the probes)');
+        // The Share, discovery, Markdown and short-link paths are in the crawl: a private post must not
+        // reach anyone through any of them.
+        for (const p of INVENTORY) assert.ok(paths.some((x) => x === p || x.startsWith(p + '?')), p + ' is in the crawl');
         const r = await crawl(t, paths, { anonymous: null, reader, 'another author': dave }, () => {
             const n = { ...SECRET };
             delete n.unlistedWords;   // reachable at its own address, by design (checked below on the lists)
@@ -93,8 +120,9 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
         });
         const matrix = paths.length * Object.keys({ anonymous: null, reader, 'another author': dave }).length;
         assert.equal(r.asked, matrix, "every path was asked as every person (" + r.asked + " of " + matrix + ")");
-        assert.equal(r.answered, matrix, "every request got a response (" + r.answered + " of " + matrix + ")");
+        assert.equal(r.answered, matrix, "every request got a response that could be read (" + r.answered + " of " + matrix + ")");
         assert.deepStrictEqual(r.missed, [], "every request reached the app and its answer could be read: " + r.missed.join(", "));
+        assert.deepStrictEqual(r.outcomes, { read: r.asked }, 'every answer could be read');
         process.stdout.write("  " + matrix + " requests: " + paths.length + " paths as " + Object.keys({ anonymous: null, reader, 'another author': dave }).length + " people\n");
         console.log(`    (${paths.length} paths × 3 people; answers ${JSON.stringify(r.statuses)})`);
         assert.ok(r.answered >= paths.length * 2);

@@ -13,17 +13,18 @@ const { crawl, crawlWrites, GET_CONCURRENCY, WRITE_CONCURRENCY } = require('./se
 
 /** A client that counts the requests it has in flight and answers every one of them. */
 function countingClient() {
-    const state = { inFlight: 0, most: 0, calls: 0 };
+    const state = { inFlight: 0, most: 0, calls: 0, sent: [] };
     return {
         state,
         t: {
-            get: async () => {
+            get: async (path, o = {}) => {
                 state.calls++;
+                state.sent.push(o);
                 state.inFlight++;
                 if (state.inFlight > state.most) state.most = state.inFlight;
                 await new Promise((r) => setTimeout(r, 2));
                 state.inFlight--;
-                return { status: 200, text: 'ok', headers: {} };
+                return { status: 200, text: 'ok', headers: {}, how: 'read' };
             },
         },
     };
@@ -56,6 +57,12 @@ const ORIGIN = 'https://openvibe.blog';
         assert.equal(state.most, WRITE_CONCURRENCY, 'the most requests in flight at once was ' + state.most + ', the code claims ' + WRITE_CONCURRENCY);
         assert.equal(r.asked, r.expected, 'every write route and path was asked');
         assert.equal(r.answered, r.expected, 'every write request got an answer');
+        // The fixture carries the Origin the write half now sends: without it the crawl refuses to run,
+        // and a write that stopped at the guard is not the request a browser makes.
+        for (const o of state.sent) {
+            assert.equal((o.headers || {}).origin, ORIGIN, 'the write carries the app origin');
+            assert.equal((o.headers || {})['sec-fetch-site'], 'same-origin', 'and the browser\'s same-site marker');
+        }
     });
 
     done();
