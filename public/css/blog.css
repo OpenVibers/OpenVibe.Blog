@@ -272,6 +272,11 @@ html, body { overflow-x: clip; }
 .ovdb-sec-panel blockquote table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .ovdb-sec-panel blockquote th, .ovdb-sec-panel blockquote td { padding: 5px 8px 5px 0; border-bottom: 1px solid rgb(255 255 255 / .08); text-align: left; vertical-align: top; }
 .ovdb-sec-panel blockquote + blockquote { margin-top: -6px; }
+/* Bold lead-ins (**Lead.** text) read as their own line on phones, with air under the lead
+   (Open Plan, Blog styling 12-18, the owner's 2GP post). Desktop keeps the inline flow. */
+@media (max-width: 640px) {
+.post-devblog li > strong:first-child { display: block; margin-bottom: 2px; }
+}
 .bh-artcards.ovdb-grid { margin-top: 8px; }
 .bh-tabs { gap: 8px; }
 .bh-tabs a { border-radius: 3px; border-color: transparent; background: color-mix(in srgb, var(--bg-secondary, #121826) 80%, #000); color: var(--text-secondary, #96a7c2); font: 900 15px/1 'OV Brand', 'Nunito', system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
