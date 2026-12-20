@@ -132,19 +132,48 @@ const { createTermsLinker } = require('../server/domain/terms');
             assert.strictEqual(cloudLinks, 1, `only the later Cloudflare Tunnel links (got ${cloudLinks})`);
             assert.ok(page.text.includes('Cloudflare Tunnel is right after it.'), 'near term stays text');
         });
-        await check('devblog layout neither links the hidden hero nor claims its term in JSON-LD', async () => {
+        await check('devblog layout links visible hero prose when there is no summary, shares spacing with body, and claims only rendered links', async () => {
             const made = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
                 title: 'Devblog spacing', layout: 'devblog', visibility: 'public',
-                body: `:::hero{kicker="Terms"}\n# Devblog hero\n\nConnect lives in the devblog hero prose.\n:::\n\n## Body\n\nCloudflare Tunnel lives in the visible devblog body.\n`,
+                body: `:::hero{kicker="Terms"}\n# Devblog hero\n\nWe use Connect here.\n:::\n\n## Body\n\n${'filler '.repeat(65)}Cloudflare Tunnel lives far enough later in the visible devblog body.\n`,
             } });
             assert.strictEqual(made.status, 201, made.text);
             const p = made.json().post;
             assert.strictEqual((await t.get(`/api/v1/posts/${p.id}/publish`, { as: alice, json: {} })).status, 200);
             const page = await t.get('/@alice/devblog-spacing');
             assert.strictEqual(page.status, 200, page.text);
-            assert.ok(!page.text.includes('data-ov-term="connect"'), 'hidden hero prose is not linked in devblog');
-            assert.ok(!page.text.includes('connect.openvibe.link'), 'hidden hero term is not claimed in devblog JSON-LD');
-            assert.ok(page.text.includes('data-ov-term="cloudflare"'), 'visible devblog body still links');
+            const summary = (page.text.match(/<p class="ovdb-hero-sum">([\s\S]*?)<\/p>/) || [])[1] || '';
+            assert.match(summary, /data-ov-term="connect"[^>]*>Connect<\/a>/, 'visible hero prose in the devblog header links');
+            assert.match(page.text, /data-ov-term="cloudflare"/, 'a term after the shared 60-word spacing budget links in the body');
+            assert.ok(page.text.includes('connect.openvibe.link') && page.text.includes('"DefinedTerm"'), 'rendered hero mention is in JSON-LD');
+            assert.strictEqual((page.text.match(/data-ov-term="connect"/g) || []).length, 1, 'hero term linked once');
+        });
+        await check('devblog layout shares one spacing budget across the visible hero summary and body; an author summary hides the hero term', async () => {
+            const shared = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
+                title: 'Devblog shared budget', layout: 'devblog', visibility: 'public',
+                body: `:::hero{kicker="Terms"}\n# Devblog shared\n\nWe use Connect here.\n:::\n\n## Body\n\nCloudflare Tunnel is right after it in the body.\n`,
+            } });
+            assert.strictEqual(shared.status, 201, shared.text);
+            const sp = shared.json().post;
+            assert.strictEqual((await t.get(`/api/v1/posts/${sp.id}/publish`, { as: alice, json: {} })).status, 200);
+            const sharedPage = await t.get('/@alice/devblog-shared-budget');
+            assert.match(sharedPage.text, /<p class="ovdb-hero-sum">[\s\S]*data-ov-term="connect"/);
+            assert.ok(!sharedPage.text.includes('data-ov-term="cloudflare"'), 'body term inside the 60-word budget stays plain');
+            assert.ok(sharedPage.text.includes('connect.openvibe.link'), 'hero mention is claimed');
+            assert.ok(!sharedPage.text.includes('cloudflare-tunnel'), 'unrendered body term is not claimed');
+
+            const hidden = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
+                title: 'Devblog author summary', layout: 'devblog', visibility: 'public', summary: 'The author summary stays plain.',
+                body: `:::hero{kicker="Terms"}\n# Devblog hidden hero\n\nConnect lives in the hidden hero prose.\n:::\n\n## Body\n\n${'filler '.repeat(65)}Cloudflare Tunnel lives in the visible body.\n`,
+            } });
+            assert.strictEqual(hidden.status, 201, hidden.text);
+            const hp = hidden.json().post;
+            assert.strictEqual((await t.get(`/api/v1/posts/${hp.id}/publish`, { as: alice, json: {} })).status, 200);
+            const hiddenPage = await t.get('/@alice/devblog-author-summary');
+            assert.match(hiddenPage.text, /<p class="ovdb-hero-sum">The author summary stays plain\.<\/p>/);
+            assert.ok(!hiddenPage.text.includes('data-ov-term="connect"'), 'hidden hero prose is not linked in devblog');
+            assert.ok(!hiddenPage.text.includes('connect.openvibe.link'), 'hidden hero term is not claimed in devblog JSON-LD');
+            assert.match(hiddenPage.text, /data-ov-term="cloudflare"/, 'visible devblog body still links');
         });
     } finally { await t.close(); }
     done();

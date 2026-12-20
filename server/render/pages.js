@@ -283,7 +283,8 @@ function postPage(o) {
     const cover = attachments.filter((a) => a.role === 'cover' && !a.broken).sort(newer);
     const gallery = attachments.filter((a) => a.role === 'gallery');
     const devblog = isDevblogPost(o);
-    const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true, linkHero: !devblog });
+    const authorSummary = String(rev.fields.summary || '').trim();
+    const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true, linkHero: !devblog || !authorSummary });
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
     const shareArt = cover[0]?.mediaId || heroArt;
     const shareImage = shareArt ? urlFor(shareArt) : null;
@@ -302,8 +303,9 @@ function postPage(o) {
     // summary only shows when the hero has no prose of its own.
     const heroHtml = rendered.heroHtml || null;
     const heroTitle = rendered.heroHeading || null;
+    const heroSummaryHtml = devblog && !authorSummary && rendered.heroProse ? summaryProseHtml(heroHtml) : null;
     if (devblog) {
-        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
+        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : ''), summaryHtml: heroSummaryHtml });
     }
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">
@@ -391,9 +393,18 @@ function placeShots(sections, attachments, urlFor) {
     }
     return sections;
 }
+function summaryProseHtml(heroHtml) {
+    const body = /<div class="ov-hero-body">([\s\S]*?)<\/div>/.exec(String(heroHtml || ''));
+    if (!body) return null;
+    const html = body[1].replace(/<h1\b[^>]*>[\s\S]*?<\/h1>/i, '').trim();
+    const parts = [...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1].trim()).filter(Boolean);
+    const inline = (parts.length ? parts.join(' ') : html.replace(/<[^>]+>/g, '')).trim();
+    return inline || null;
+}
+
 function devblogPostPage(o, parts) {
     const { blog, blogUrl, post, rev, author, tags, categories, series, citations, disclosure, decisionNote, comments, canEdit, urlFor } = o;
-    const { body, heroArt, cover, gallery, share, badge, updated, teaser } = parts;
+    const { body, heroArt, cover, gallery, share, badge, updated, teaser, summaryHtml } = parts;
     const sections = placeShots(devblog.splitSections(body.html), o.attachments, urlFor);
     const intro = sections.length && !sections[0].heading ? sections.shift() : null;
     // Use the feed's cover when present, then the hero art or the first body image.
@@ -403,10 +414,12 @@ function devblogPostPage(o, parts) {
     const image = leadCover ? urlFor(leadCover.mediaId) : (heroArt ? urlFor(heroArt) : (firstPicture || (inline ? urlFor(inline.mediaId) : null)));
     const fields = rev.fields || {};
     const writer = author ? { name: author.name, url: author.url, avatar: author.avatar || null } : null;
-    const card = { title: fields.title, summary: teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art: fields.art || null };
+    const summaryPlaceholder = summaryHtml ? 'OV-SUMMARY-HTML' : '';
+    const card = { title: fields.title, summary: summaryHtml ? summaryPlaceholder : teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art: fields.art || null };
     // Keep the date in the devblog hero's metadata row, but use only our timestamp there.
     const meta = '<p class="ovdb-hero-meta">';
-    const header = devblog.postHead({ ...card, date: null, image: leadCover ? null : card.image });
+    let header = devblog.postHead({ ...card, date: null, image: leadCover ? null : card.image });
+    if (summaryHtml) header = header.replace(`<p class="ovdb-hero-sum">${summaryPlaceholder}</p>`, () => `<p class="ovdb-hero-sum">${summaryHtml}</p>`);
     const firstStamp = post.published_at ? stamp(card.date) : '';
     const headerHasDate = Boolean(firstStamp) && header.includes(meta);
     const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
