@@ -11,6 +11,10 @@
  * sentinel (a form token derived from the form secret is fine; the secret itself is not), nor may
  * any event in the outbox.
  *
+ * The routes the walker cannot see are listed here by hand - the share API (mounted behind a path
+ * test), the agent and MCP discovery, the Markdown twins and the short link (a pattern) - because the
+ * walker's own list is never the whole list: a route it misses must not hide from the count.
+ *
  *   node test/security-secrets.test.js
  */
 const assert = require('assert');
@@ -23,6 +27,8 @@ const SECRETS = {
     CHANGELOG_GITHUB_TOKEN: 'sentinel-not-a-secret-blog-github',
 };
 const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
+const NONSENSE = ['-1', 'pst_00000000000000000000000000', "'\"<x>", 'x'.repeat(300)];
+const QUERY = 'q=x&next=%2F&page=-1&code=forged&state=forged';
 
 (async () => {
     const t = await boot({ env: SECRETS });
@@ -33,14 +39,53 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
     const post = (await t.get('/api/v1/blogs/author/posts', { as: author, json: { title: 'A Post', body: LONG, visibility: 'public' } })).json().post;
     await t.get(`/api/v1/posts/${post.id}/publish`, { as: author, json: {} });
     const people = { anonymous: null, reader, author, staff };
+    const values = (name) => (name === 'handle' ? ['author', ...NONSENSE] : name === 'slug' ? [post.slug, ...NONSENSE] : [post.id, 1, ...NONSENSE]);
+    const writeValues = (name) => (name === 'handle' ? ['author'] : name === 'slug' ? [post.slug] : name === 'subject' ? [reader.subject] : name === 'aid' ? ['att_x'] : [post.id]);
+
+    // A short link for the post, so the pattern route answers with the post and not with the page the
+    // app shows for an address that does not exist.
+    await t.ctx.store.db.prepare('INSERT INTO blog_short_links (slug, post_id, created_by, created_at) VALUES (?, ?, ?, ?)')
+        .run('zzshort', post.id, staff.subject, Date.now());
+
+    // The routes the walker cannot see, written down here: the share API (mounted behind a path test),
+    // the agent and MCP discovery (a fixed list of paths), the Markdown twins and the format
+    // negotiation, and the short link (a pattern). The app must really serve them, and the crawl must
+    // ask them: the count is only honest if the inventory is checked independently of the walker.
+    const SHARE_READS = [
+        `/api/v1/post/${post.id}/share`,
+        `/api/v1/post/${post.id}/share/requests`,
+        '/api/v1/share/people?name=author',
+        '/api/v1/shared-with-me',
+    ];
+    const SHARE_WRITES = [
+        { method: 'put', path: `/api/v1/post/${post.id}/share` },
+        { method: 'post', path: `/api/v1/post/${post.id}/share/requests` },
+        { method: 'post', path: `/api/v1/post/${post.id}/share/requests/req_1/dismiss` },
+        { method: 'post', path: `/api/v1/post/${post.id}/share/transfer` },
+        { method: 'post', path: `/api/v1/post/${post.id}/share/transfer/accept` },
+        { method: 'post', path: `/api/v1/post/${post.id}/share/transfer/decline` },
+        { method: 'post', path: `/api/v1/post/${post.id}/share/transfer/cancel` },
+    ];
+    const DISCOVERY = ['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp'];
+    const TWINS = ['/index.md', '/@author.md', `/@author/${post.slug}.md`, '/?format=markdown', '/@author?format=markdown'];
+    const SHORT = ['/zzshort'];
+    const INVENTORY = [...SHARE_READS, ...DISCOVERY, ...TWINS, ...SHORT];
+    const PROBES = ['/api/health', '/api/ready', '/api/nope', '/nope/nope', '/.env', '/api/%', '/callback?code=forged&state=forged', '/login?next=/', '/changelog', '/me'];
+
+    await check('the routes the walker cannot see are served by the app and were asked', async () => {
+        for (const p of INVENTORY) {
+            const r = await t.get(p, { headers: { 'x-forwarded-for': nextAddress() } });
+            assert.ok(!String(r.text || '').includes('There is nothing at this address'),
+                `${p} is served by a route, not by the page for an address that does not exist (status ${r.status})`);
+        }
+        const paths = getPaths(t.app, values, { query: QUERY, extra: [...INVENTORY, ...PROBES] });
+        for (const p of INVENTORY) {
+            assert.ok(paths.some((x) => x === p || x.startsWith(p + '?')), `${p} is in the crawl`);
+        }
+    });
 
     await check('every GET route, page and probe, as four people: no sentinel', async () => {
-        const nonsense = ['-1', 'pst_00000000000000000000000000', "'\"<x>", 'x'.repeat(300)];
-        const values = (name) => (name === 'handle' ? ['author', ...nonsense] : name === 'slug' ? [post.slug, ...nonsense] : [post.id, 1, ...nonsense]);
-        const paths = getPaths(t.app, values, {
-            query: 'q=x&next=%2F&page=-1&code=forged&state=forged',
-            extra: ['/api/health', '/api/ready', '/api/nope', '/nope/nope', '/.env', '/api/%', '/callback?code=forged&state=forged', '/login?next=/', '/changelog', '/me'],
-        });
+        const paths = getPaths(t.app, values, { query: QUERY, extra: [...INVENTORY, ...PROBES] });
         const r = await crawl(t, paths, people, () => SECRETS);
         const matrix = paths.length * Object.keys(people).length;
         assert.equal(r.asked, matrix, "every path was asked as every person (" + r.asked + " of " + matrix + ")");
@@ -53,25 +98,30 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
     });
 
     await check('every write route, broken and well-formed, anonymous and as the author: no sentinel in the answer', async () => {
-        const people = { anonymous: null, author };
+        const writePeople = { anonymous: null, author };
         const bodies = ['{"broken": ', JSON.stringify({ title: 'x', body: LONG, visibility: 'public', expected_revision: 1, media_id: 'med_x', comment: 'hi' })];
         const results = [];
-        for (const body of bodies) results.push(await crawlWrites(t, t.app, (name) => (name === 'handle' ? ['author'] : name === 'slug' ? [post.slug] : name === 'subject' ? [reader.subject] : name === 'aid' ? ['att_x'] : [post.id]), people, SECRETS, { body }));
+        // The write carries the app's own Origin: without it the request is not the one a browser makes.
+        for (const body of bodies) {
+            results.push(await crawlWrites(t, t.app, writeValues, writePeople, SECRETS,
+                { body, origin: t.ctx.config.baseUrl, extra: SHARE_WRITES }));
+        }
         // The matrix is counted, not assumed: every write route and path of the app was asked, as every
         // person, with every body, each request with its own address, and each one must have reached the app.
         const writePairs = [];
         for (const route of listRoutes(t.app)) {
             for (const method of route.methods.filter((m) => ["post", "put", "patch", "delete"].includes(m))) {
-                for (const p of expand(route.path, (name) => (name === 'handle' ? ['author'] : name === 'slug' ? [post.slug] : name === 'subject' ? [reader.subject] : name === 'aid' ? ['att_x'] : [post.id]))) writePairs.push(method + " " + p);
+                for (const p of expand(route.path, writeValues)) writePairs.push(method + " " + p);
             }
         }
-        const expected = writePairs.length * bodies.length * Object.keys(people).length;
+        for (const w of SHARE_WRITES) writePairs.push(w.method + " " + w.path);
+        const expected = writePairs.length * bodies.length * Object.keys(writePeople).length;
         const asked = results.reduce((n, x) => n + x.asked, 0);
         const answered = results.reduce((n, x) => n + x.answered, 0);
         assert.equal(asked, expected, "every write route and path was asked as every person, with every body (" + asked + " of " + expected + ")");
         assert.equal(answered, expected, "every write request got a response (" + answered + " of " + expected + ")");
         for (const x of results) assert.deepStrictEqual(x.missed, [], "every write request reached the app and its answer could be read: " + x.missed.join(", "));
-        process.stdout.write("  " + asked + " write requests: " + writePairs.length + " write routes and paths as " + Object.keys(people).length + " people and " + bodies.length + " bodies\n");
+        process.stdout.write("  " + asked + " write requests: " + writePairs.length + " write routes and paths as " + Object.keys(writePeople).length + " people and " + bodies.length + " bodies\n");
         assert.deepStrictEqual(results.flatMap((x) => x.found), []);
     });
 

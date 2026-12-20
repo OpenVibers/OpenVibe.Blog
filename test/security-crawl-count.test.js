@@ -5,11 +5,20 @@
  * the second half on its own: a request that never reached the app (a transport failure) is not coverage, so a
  * broken socket cannot pass the security suite as if the app had answered.
  *
+ * It proves two more things about the write half: every write request carries the app's own Origin - as every
+ * person, with a broken body and with a well-formed one - and the routes the walker cannot see (the share API)
+ * are in the matrix too, because the walker's own list is never the whole list.
+ *
  *   node test/security-crawl-count.test.js
  */
 const assert = require('assert');
 const { check, done } = require('./helpers/boot');
-const { crawlWrites } = require('./security-crawl');
+const { crawlWrites, BROKEN } = require('./security-crawl');
+
+/** The app's own origin: the write half sends it, or the crawl refuses to run. */
+const ORIGIN = 'https://openvibe.blog';
+/** A body the parser refuses, and one the route itself has to answer. */
+const WELL_FORMED = JSON.stringify({ title: 'x', body: 'x', visibility: 'public' });
 
 /** A booted app with one route that has a parameter: the crawler needs its router stack. */
 const APP = {
@@ -26,7 +35,7 @@ const APP = {
         const t = {
             get: async (path) => { asked.push(path); throw new Error('the socket died before the answer'); },
         };
-        const r = await crawlWrites(t, APP, () => ['x'], { anonymous: null, dev: 'D' }, { SENTINEL: 'sentinel-not-a-secret' });
+        const r = await crawlWrites(t, APP, () => ['x'], { anonymous: null, dev: 'D' }, { SENTINEL: 'sentinel-not-a-secret' }, { origin: ORIGIN });
         assert.equal(r.expected, 2, 'the write route and path of the app, as two people');
         assert.equal(r.asked, 2, 'both requests were asked');
         assert.equal(r.answered, 0, 'neither one got an answer');
@@ -37,9 +46,52 @@ const APP = {
         const t = {
             get: async () => ({ status: 200, text: 'ok', headers: {} }),
         };
-        const r = await crawlWrites(t, APP, () => ['x'], { anonymous: null, dev: 'D' }, { SENTINEL: 'sentinel-not-a-secret' });
+        const r = await crawlWrites(t, APP, () => ['x'], { anonymous: null, dev: 'D' }, { SENTINEL: 'sentinel-not-a-secret' }, { origin: ORIGIN });
         assert.equal(r.answered, r.expected, 'every request got an answer');
         assert.deepStrictEqual(r.missed, [], 'none of them is missed');
+    });
+
+    await check('every write request carries the app origin, as every person and with both bodies', async () => {
+        const sent = [];
+        const t = {
+            get: async (path, o = {}) => {
+                sent.push({ who: o.as ? 'author' : 'anonymous', body: o.body, origin: (o.headers || {}).origin });
+                return { status: 200, text: 'ok', headers: {} };
+            },
+        };
+        for (const body of [BROKEN, WELL_FORMED]) {
+            await crawlWrites(t, APP, () => ['x'], { anonymous: null, author: 'A' }, { SENTINEL: 'sentinel-not-a-secret' },
+                { body, origin: ORIGIN });
+        }
+        assert.equal(sent.length, 4, 'the write route and path, as two people, with two bodies');
+        for (const who of ['anonymous', 'author']) {
+            for (const body of [BROKEN, WELL_FORMED]) {
+                const one = sent.find((s) => s.who === who && s.body === body);
+                assert.ok(one, `the request as ${who} with ${body === BROKEN ? 'a broken' : 'a well-formed'} body was made`);
+                assert.equal(one.origin, ORIGIN, 'and it carries the app origin');
+            }
+        }
+    });
+
+    await check('a write crawl without the app origin does not run at all', async () => {
+        let thrown = null;
+        try {
+            await crawlWrites({ get: async () => ({ status: 200, text: '', headers: {} }) }, APP, () => ['x'],
+                { anonymous: null }, { SENTINEL: 'sentinel-not-a-secret' }, {});
+        } catch (e) { thrown = e; }
+        assert.ok(thrown, 'the crawl refused to run without the origin');
+        assert.ok(/origin/i.test(String(thrown.message)), 'and it says why');
+    });
+
+    await check('the write routes the walker cannot see are in the matrix', async () => {
+        const asked = [];
+        const t = {
+            get: async (path, o = {}) => { asked.push(`${o.method} ${path}`); return { status: 200, text: 'ok', headers: {} }; },
+        };
+        const r = await crawlWrites(t, APP, () => ['x'], { anonymous: null }, { SENTINEL: 'sentinel-not-a-secret' },
+            { origin: ORIGIN, extra: [{ method: 'put', path: '/api/v1/post/pst_1/share' }] });
+        assert.equal(r.expected, 2, "the walker's own route and the extra one, as one person");
+        assert.ok(asked.includes('PUT /api/v1/post/pst_1/share'), 'the route the walker cannot see was asked');
     });
 
     done();
