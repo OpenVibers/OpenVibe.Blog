@@ -72,6 +72,9 @@ async function createApp(opts = {}) {
     const indexnow = opts.indexnow !== undefined ? opts.indexnow : createIndexNow({
         host: config.baseUrl, key: config.indexnow.key, ...(fetchImpl ? { fetch: fetchImpl } : {}), log,
     });
+    // Server request analytics (server/analytics.js, plan-analytics-1219 P1): created once at boot from
+    // ANALYTICS_INGEST_URL. Unset (tests, drills, not yet turned on) → null, nothing mounted, nothing sent.
+    const analytics = opts.analytics !== undefined ? opts.analytics : require('./analytics').createAnalyticsCollector({ config, fetchImpl, log });
     const blogs = createBlogs({ store, config });
     const publication = createPublication({ store, config, outbox, indexnow });
     // Sharing (openvibe-sdk/share): the shares row next to each post, members, transfers and the one
@@ -142,6 +145,9 @@ async function createApp(opts = {}) {
     });
     app.use(telemetry.middleware());
     ctx.telemetry = telemetry;
+    // Request analytics to Network's P1 ingest (off until ANALYTICS_INGEST_URL is set; see server/analytics.js).
+    if (analytics) app.use(analytics);
+    ctx.analytics = analytics;
     app.locals.ctx = ctx;
     // Per-actor limits (http/actor-limits.js) for the API, the editor and comment posts, counted once each
     // router resolved req.viewer; the per-address limits below stay.
