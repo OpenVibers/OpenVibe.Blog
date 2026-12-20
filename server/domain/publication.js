@@ -17,6 +17,7 @@ const ssr = require('openvibe-publishing/ssr');
 const hooks = require('openvibe-publishing/index-hooks');
 const authorship = require('openvibe-publishing/authorship');
 const reviewKind = require('./review-kind');
+const { emitActivity } = require('./ai-activity');
 
 // Blog's editorial policy for the gate: sources are optional on a blog; a very short post is
 // served and listed in feeds but not offered to search engines (reason "thin"). Blog keeps
@@ -224,6 +225,13 @@ function createPublication({ store, config, outbox, indexnow }) {
                 actor: actorRef(actor), document: doc, decision, now: store.now(),
                 extra: { blog: { id: blog.id, handle: blog.handle }, visibility: post.visibility },
             }), { traceparent });
+            // AI at work (item 172): an AI-authored post reaching the public counts once, anonymously.
+            // Quiet backdated publishes stay out (their hour is not this hour), as do non-public ones.
+            if (action === 'published' && !quiet) {
+                const rev = post.published_revision ? await store.revisions.get(post.id, post.published_revision) : null;
+                const rec = rev ? authorshipOf(rev) : null;
+                await emitActivity(outbox, { action, visibility: post.visibility, authorshipMode: rec && rec.mode, nowMs: store.now(), postId: post.id, traceparent });
+            }
         }
         const indexChanged = await syncIndex(blog, post, { traceparent });
         // A review can make a published page indexable without changing its publication state.
