@@ -45,7 +45,8 @@ if (process.env.OV_SKIP_BROWSER === '1' || !chrome.findChrome()) {
                         source: "localStorage.setItem('ov_display', JSON.stringify({ scheme: 'auto', at: Date.now() }));",
                     });
                     await page.send('Network.setCookie', { name: 'ov_token', value: t.network.userToken(person), url: t.base, httpOnly: true });
-                    await page.goto(editorUrl);
+                    // The theme and the slug row are waited on below; the navigation needs to be loaded, not quiet for 600 ms.
+                    await page.goto(editorUrl, { quietMs: 250 });
                     assert.equal(page.state.doc.status, 200);
                     const expectedTheme = colorScheme === 'light' ? 'snowfall' : 'frost';
                     await chrome.eventually(async () => assert.equal(await page.evaluate('document.documentElement.dataset.theme'), expectedTheme));
