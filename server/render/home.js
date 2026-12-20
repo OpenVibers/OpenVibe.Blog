@@ -167,7 +167,7 @@ ${memberItems.length ? h`<section class="sc-sec bh-sec" aria-labelledby="bh-memb
         items: [
             { icon: 'ov:blog', title: 'Drafts and revisions', text: 'Every save is a revision you can go back to; publish when it is ready.' },
             { icon: 'ov:history', title: 'Scheduling', text: 'Pick the minute a post goes live.' },
-            { icon: 'ov:news', title: 'Feeds', text: 'RSS, Atom and JSON Feed for every blog, series and category.' },
+            { icon: 'ov:news', title: 'Feeds', text: 'RSS, Atom and JSON Feed for your blog, in the formats you switch on.' },
             { icon: 'ov:community', title: 'Comments', text: 'Threads on OpenVibe.Community, moderated by you.' },
             { icon: 'ov:theme', title: 'Your theme', text: 'Pick a theme preset and your blog wears it.' },
             { icon: 'ov:vip', title: 'Members-only posts', text: 'Your OpenVibe.VIP members read the whole post; everyone else sees a teaser.' },
@@ -179,7 +179,7 @@ ${raw(showcase.steps({
             { title: 'Sign in and name your blog', text: 'Your OpenVibe account is all it takes. Pick a title and the address your blog lives at.', href: '/write' },
             { title: 'Write, or start from an AI draft', text: 'Markdown, pictures from OpenVibe.Media, tags, categories and series. Every save is a revision.' },
             { title: 'Publish now or schedule it', text: 'Public, unlisted, for your VIP members or private, one post at a time.' },
-            { title: 'Readers follow along', text: 'Feeds for the blog, each series and each category, and comments on OpenVibe.Community.' },
+            { title: 'Readers follow along', text: 'Feeds in the formats your blog switches on, and comments on OpenVibe.Community where the author leaves them on.' },
         ],
     }))}<p class="bh-fold-go"><a class="sc-btn sc-primary" href="${start.href}">${start.label}</a></p></details></div>
 ${raw(foldBlock({

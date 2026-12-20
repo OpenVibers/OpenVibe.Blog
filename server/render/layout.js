@@ -99,7 +99,7 @@ function renderPage(o) {
         lang: o.lang,
         // fullTitle: a page whose title already names the site (the home); everything else is "<page> · OpenVibe.Blog".
         title: o.fullTitle || (o.title ? `${o.title} · ${SITE_NAME}` : 'OpenVibe Blog: Announcements, Release Notes & Member Blogs'),
-        description: o.description || 'The OpenVibe Blog — official announcements, release notes and member blogs with RSS, Atom and JSON feeds.',
+        description: o.description || SITE_SUMMARY,
         canonical: o.canonical,
         decision: o.decision,
         summary: o.summary,

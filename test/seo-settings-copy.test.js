@@ -21,4 +21,23 @@ assert.ok(!SITE_SUMMARY.includes('RSS, Atom and JSON feeds, sitemaps'), 'old unc
 assert.ok(discovery.includes('each member blog that switches feeds on has'), 'llms member-feed note is settings-qualified');
 assert.ok(discovery.includes('Public Community comments appear only on public posts whose author leaves comments on'), 'llms details qualify public comments by post settings');
 
+// Round 2: the layout fallback, the home feature/step copy and the discovery Start here note must
+// qualify feeds the same way, and none may advertise series/category feeds (no such routes exist).
+const { renderPage } = require('../server/render/layout');
+const home = fs.readFileSync(path.join(__dirname, '..', 'server', 'render', 'home.js'), 'utf8');
+const layout = fs.readFileSync(path.join(__dirname, '..', 'server', 'render', 'layout.js'), 'utf8');
+
+const fallbackHtml = String(renderPage({ decision: { indexable: true }, viewer: { kind: 'anonymous' }, config: { baseUrl: 'https://openvibe.blog' }, path: '/', body: '<p>x</p>' }));
+const desc = (fallbackHtml.match(/<meta name="description" content="([^"]*)"/) || [])[1] || '';
+assert.strictEqual(desc, SITE_SUMMARY, 'layout fallback description is the settings-qualified shared summary');
+assert.ok(!layout.includes('member blogs with RSS, Atom and JSON feeds'), 'no unqualified feeds promise in the layout fallback');
+
+assert.ok(!home.includes('for every blog, series and category'), 'home feature card no longer advertises series/category feeds');
+assert.ok(!home.includes('each series and each category'), 'home steps no longer advertise series/category feeds');
+assert.ok(home.includes('in the formats you switch on'), 'home feature card qualifies feeds by the blog settings');
+assert.ok(home.includes('Feeds in the formats your blog switches on'), 'home steps qualify feeds by the blog settings');
+
+assert.ok(!discovery.includes('every member blog with RSS, Atom and JSON feeds'), 'discovery Start here note no longer promises all three formats for every member blog');
+assert.ok(discovery.includes('feeds in the formats each blog switches on'), 'discovery Start here note qualifies feeds by blog settings');
+
 console.log('seo-settings-copy: ok');

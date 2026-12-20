@@ -103,7 +103,7 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
             details: 'Only public, published posts are listed, fed or mapped. Every post page has a machine-readable twin at <post URL>.json with the same content, its revision, authorship (human, AI-assisted or AI-generated, and whether a person reviewed it), sources and indexability reasons. AI-generated drafts are never published or indexed before a person reviews them. Public Community comments appear only on public posts whose author leaves comments on.',
             sections: [
                 { title: 'Start here', links: [
-                    { title: official ? official.title : 'The OpenVibe Blog', url: abs('/'), note: 'official OpenVibe announcements and release notes, plus every member blog with RSS, Atom and JSON feeds' },
+                    { title: official ? official.title : 'The OpenVibe Blog', url: abs('/'), note: 'official OpenVibe announcements and release notes, plus every member blog with feeds in the formats each blog switches on' },
                 ] },
                 { title: 'API', links: [{ title: 'The Blog API guide (start here, bots and agents)', url: abs('/docs/api.md'), note: 'a key from /write/keys (Authorization: Bearer ovbk_…), your blog, a devblog post with art and credited sections, publish, edit, errors' },
                     { title: 'OpenAPI 3.1 document', url: abs('/openapi.json'), note: 'every /api/v1 route, with its fields; any post as JSON: append .json to its URL (/@handle/slug.json)' },

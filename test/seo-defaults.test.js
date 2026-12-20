@@ -37,7 +37,7 @@ const fallbackPage = () => renderPage({
         assert.ok(titleOf(html).includes('Release Notes'), titleOf(html));
         assert.ok(titleOf(html).length <= 60, `fallback title too long (${titleOf(html).length})`);
         const desc = metaOf(html, 'description');
-        assert.ok(/announcements/i.test(desc) && /member blogs/i.test(desc), desc);
+        assert.ok(/announcements/i.test(desc) && /every member/i.test(desc), desc);
         assert.ok(desc.length <= 160, `fallback description too long (${desc.length})`);
     });
 
@@ -67,7 +67,7 @@ const fallbackPage = () => renderPage({
             // Network and Community hosts as substrings, so fragment checks would pass with the real links gone.
             assert.ok(text.includes(`> ${SITE_SUMMARY}`), 'served summary is the layout summary');
             assert.ok(text.includes('> The OpenVibe Blog: official announcements and release notes, plus a blog for every member — posts with feeds each blog switches on, sitemaps and JSON twins.'), 'served summary carries the searched words verbatim');
-            assert.ok(text.includes('## Start here\n\n- [The OpenVibe Blog](https://openvibe.blog/index.md): official OpenVibe announcements and release notes, plus every member blog with RSS, Atom and JSON feeds'), 'Start here section carries the searched note verbatim');
+            assert.ok(text.includes('## Start here\n\n- [The OpenVibe Blog](https://openvibe.blog/index.md): official OpenVibe announcements and release notes, plus every member blog with feeds in the formats each blog switches on'), 'Start here section carries the searched note verbatim');
             assert.ok(text.includes('- [OpenVibe.Community — comments and discussion for these posts](https://openvibe.community): post comments and reader threads live on the community forums, with one OpenVibe account'), 'Community link: exact label, destination and note');
             assert.ok(text.includes('- [OpenVibe.Network — one account for every OpenVibe site](https://openvibe.network): sign in once to publish here and on every OpenVibe site'), 'Network root link: exact label, destination and note');
         } finally { server.close(); }
