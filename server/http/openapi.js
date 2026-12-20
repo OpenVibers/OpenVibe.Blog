@@ -220,7 +220,7 @@ route('post', '/blogs/{handle}/posts', {
         slug: str({ pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }), visibility,
         entitlement_key: str({ pattern: '^[a-z][a-z0-9_.:-]{0,127}$', description: 'Only for visibility members' }),
         tags: arrayOf(str({ maxLength: 50 })), categories: arrayOf(str()), series: nullable('string'), series_position: nullable('integer', { minimum: 1 }),
-        allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, autolink: { type: 'boolean', description: 'false keeps this post’s text plain: no automatic term links on its public page. A revisioned field when changed' }, citations: arrayOf(citation), message: str(),
+        allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, citations: arrayOf(citation), message: str(),
     } }),
     responses: { 201: json('The post and its revision number', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' } } }), ...errors() },
 });
@@ -237,14 +237,14 @@ route('get', '/posts/{id}', {
 });
 route('patch', '/posts/{id}', {
     operationId: 'updatePost', summary: 'Edit a post: a new revision, or the row (slug, visibility, terms, flags)', tags: ['posts'], security: PERSON, parameters: [POST],
-    description: 'blog.post.update. Any content change needs expected_revision (428 without it; 412 when it is stale). autolink: false is a revisioned change: it turns the post’s automatic term links off and needs expected_revision (or expectedRevision), like the text.',
+    description: 'blog.post.update. Any content change needs expected_revision (428 without it; 412 when it is stale).',
     requestBody: body({ type: 'object', properties: {
         expected_revision: { type: 'integer', minimum: 0 }, title: str({ maxLength: 200 }), body: str({ maxLength: 200000 }), markdown: str({ maxLength: 200000 }),
         blocks: { type: 'object', description: 'A block tree; the Markdown that parses back into it is what the revision keeps', additionalProperties: true },
         summary: str({ maxLength: 500 }),
         slug: str({ pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }), visibility, entitlement_key: str(),
         tags: arrayOf(str()), categories: arrayOf(str()), series: nullable('string'), series_position: nullable('integer'),
-        allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, autolink: { type: 'boolean', description: 'false keeps this post’s text plain: no automatic term links on its public page. Revisioned: send expected_revision' }, citations: arrayOf(citation), message: str(),
+        allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, citations: arrayOf(citation), message: str(),
     } }),
     responses: { 200: json('The post, the revision and whether one was created', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' }, created: { type: 'boolean' } } }), ...errors([412]) },
 });
