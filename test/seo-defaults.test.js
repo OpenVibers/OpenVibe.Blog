@@ -62,10 +62,14 @@ const fallbackPage = () => renderPage({
                     res.on('end', () => resolve(body));
                 }).on('error', reject);
             });
-            assert.match(text, /release notes/i);
-            assert.ok(text.includes('https://openvibe.community'), 'llms links Community (post comments)');
-            assert.ok(text.includes('https://openvibe.network'), 'llms links Network (one account)');
-            assert.ok(/comment/i.test(text), 'the Community link says what it is for');
+            // Exact served lines (review round): a URL fragment elsewhere in the page, a stale summary or a
+            // stale Start here note must fail here — the /agents and network-map links already contain the
+            // Network and Community hosts as substrings, so fragment checks would pass with the real links gone.
+            assert.ok(text.includes(`> ${SITE_SUMMARY}`), 'served summary is the layout summary');
+            assert.ok(text.includes('> The OpenVibe Blog: official announcements and release notes, plus a blog for every member — server-rendered posts with RSS, Atom and JSON feeds, sitemaps and a JSON twin of every post.'), 'served summary carries the searched words verbatim');
+            assert.ok(text.includes('## Start here\n\n- [The OpenVibe Blog](https://openvibe.blog/index.md): official OpenVibe announcements and release notes, plus every member blog with RSS, Atom and JSON feeds'), 'Start here section carries the searched note verbatim');
+            assert.ok(text.includes('- [OpenVibe.Community — comments and discussion for these posts](https://openvibe.community): post comments and reader threads live on the community forums, with one OpenVibe account'), 'Community link: exact label, destination and note');
+            assert.ok(text.includes('- [OpenVibe.Network — one account for every OpenVibe site](https://openvibe.network): sign in once to publish here and on every OpenVibe site'), 'Network root link: exact label, destination and note');
         } finally { server.close(); }
     });
 
