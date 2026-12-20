@@ -20,7 +20,7 @@ const { escapeHtml: esc } = require('openvibe-publishing/ssr');
 const NETWORK_URL = 'https://openvibe.network';
 const SITE_NAME = 'OpenVibe.Blog';
 // One site summary, shared by /llms.txt, /llms-full.txt and the home page's ai-summary.
-const SITE_SUMMARY = 'The OpenVibe Blog: official announcements and release notes, plus a blog for every member — server-rendered posts with RSS, Atom and JSON feeds, sitemaps and a JSON twin of every post.';
+const SITE_SUMMARY = 'The OpenVibe Blog: official announcements and release notes, plus a blog for every member — posts with feeds each blog switches on, sitemaps and JSON twins.';
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const PUBLISHING_BLOCKS_CSS = require.resolve('openvibe-publishing/blocks.css');
 
