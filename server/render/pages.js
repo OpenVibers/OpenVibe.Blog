@@ -142,10 +142,28 @@ const postTimeAssets = () => h`<link rel="stylesheet" href="${asset('css/post-ti
 function renderBody(content, attachments, options = {}) {
     const rendered = blockRender.renderBody(content, attachments, options);
     if (typeof options.linkTerms === 'function' && rendered) {
-        for (const field of ['heroHtml', 'html']) {
-            if (typeof rendered[field] === 'string') {
-                const linked = options.linkTerms(rendered[field]);
-                if (linked && typeof linked === 'string') rendered[field] = linked;
+        const hero = typeof rendered.heroHtml === 'string' ? rendered.heroHtml : null;
+        const body = typeof rendered.html === 'string' ? rendered.html : null;
+        if (options.linkHero !== false && hero !== null && body !== null) {
+            // One call keeps the 60-word spacing, seen-term set and mention list shared between the hero
+            // prose and the article body instead of resetting at the boundary.
+            const SPLIT = '<div data-ov-terms-split="1"></div>';
+            const linked = options.linkTerms(`${hero}${SPLIT}${body}`);
+            if (typeof linked === 'string' && linked.includes(SPLIT)) {
+                const at = linked.indexOf(SPLIT);
+                rendered.heroHtml = linked.slice(0, at);
+                rendered.html = linked.slice(at + SPLIT.length);
+            } else if (typeof linked === 'string') {
+                rendered.heroHtml = '';
+                rendered.html = linked;
+            }
+        } else {
+            const fields = options.linkHero === false ? ['html'] : ['heroHtml', 'html'];
+            for (const field of fields) {
+                if (typeof rendered[field] === 'string') {
+                    const linked = options.linkTerms(rendered[field]);
+                    if (linked && typeof linked === 'string') rendered[field] = linked;
+                }
             }
         }
     }
@@ -264,7 +282,8 @@ function postPage(o) {
     const newer = (a, b) => (Number(a.position) || 0) - (Number(b.position) || 0) || (Number(b.id) - Number(a.id)) || String(b.id).localeCompare(String(a.id));
     const cover = attachments.filter((a) => a.role === 'cover' && !a.broken).sort(newer);
     const gallery = attachments.filter((a) => a.role === 'gallery');
-    const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true });
+    const devblog = isDevblogPost(o);
+    const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true, linkHero: !devblog });
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
     const shareArt = cover[0]?.mediaId || heroArt;
     const shareImage = shareArt ? urlFor(shareArt) : null;
@@ -283,7 +302,7 @@ function postPage(o) {
     // summary only shows when the hero has no prose of its own.
     const heroHtml = rendered.heroHtml || null;
     const heroTitle = rendered.heroHeading || null;
-    if (isDevblogPost(o)) {
+    if (devblog) {
         return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
     }
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">

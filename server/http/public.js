@@ -494,7 +494,7 @@ function createPublicRoutes(ctx) {
             if (!windows.has(key)) windows.set(key, await patchNotesFor(blog, post, w.from, w.to));
         }
         const csrf = req.viewer.kind === 'user' ? csrfToken(config, req.viewer) : '';
-        const termsMatcher = rev.fields.autolink === false || !terms ? null : await terms.matcher();
+        const termsMatcher = !cacheable || rev.fields.autolink === false || !terms ? null : await terms.matcher();
         const bodyMentions = [];
         const bodyOptions = {
             urlFor: media.urlFor, rel: blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener',

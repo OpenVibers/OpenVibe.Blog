@@ -96,6 +96,56 @@ const { createTermsLinker } = require('../server/domain/terms');
             const privateView = await t.get('/@alice/terms-in-a-post', { as: alice });
             assert.ok(!privateView.text.includes('class="ov-term"'), 'private view stays unlinked');
         });
+        await check('only published public pages autolink; private, members, unlisted, drafts and previews stay plain', async () => {
+            const made = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
+                title: 'Public only terms', visibility: 'public',
+                body: `We use Connect ${'for people and their machines with enough words to pass the spacing rule. '.repeat(4)}`,
+            } });
+            assert.strictEqual(made.status, 201, made.text);
+            const p = made.json().post;
+            const preview = await t.get(`/write/posts/${p.id}/preview`, { as: alice });
+            assert.strictEqual(preview.status, 200, preview.text.slice(0, 200));
+            assert.ok(!preview.text.includes('data-ov-term="connect"'), 'draft preview does not autolink by default');
+            assert.strictEqual((await t.get(`/api/v1/posts/${p.id}/publish`, { as: alice, json: {} })).status, 200);
+            const pub = await t.get('/@alice/public-only-terms');
+            assert.ok(pub.text.includes('data-ov-term="connect"'), 'published public page links');
+            for (const visibility of ['members', 'private', 'unlisted']) {
+                const changed = await t.get(`/api/v1/posts/${p.id}`, { as: alice, method: 'PATCH', json: { visibility } });
+                assert.strictEqual(changed.status, 200, changed.text);
+                const view = await t.get('/@alice/public-only-terms', { as: alice });
+                assert.ok(!view.text.includes('data-ov-term="connect"'), `${visibility} view stays unlinked`);
+                assert.ok(!view.text.includes('"mentions"') || !view.text.includes('connect.openvibe.link'), `${visibility} claims no mentions`);
+            }
+        });
+        await check('hero prose and body share one 60-word spacing budget', async () => {
+            const made = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
+                title: 'Shared spacing', layout: 'article', visibility: 'public',
+                body: `:::hero{kicker="Terms"}\n# Shared spacing\n\nWe use Connect in the hero.\n:::\n\n## Body\n\nCloudflare Tunnel is right after it. ${'filler '.repeat(75)}Cloudflare Tunnel comes back later.\n`,
+            } });
+            assert.strictEqual(made.status, 201, made.text);
+            const p = made.json().post;
+            assert.strictEqual((await t.get(`/api/v1/posts/${p.id}/publish`, { as: alice, json: {} })).status, 200);
+            const page = await t.get('/@alice/shared-spacing');
+            assert.strictEqual(page.status, 200, page.text);
+            assert.ok(page.text.includes('data-ov-term="connect"'), 'hero term links once');
+            const cloudLinks = (page.text.match(/data-ov-term="cloudflare"/g) || []).length;
+            assert.strictEqual(cloudLinks, 1, `only the later Cloudflare Tunnel links (got ${cloudLinks})`);
+            assert.ok(page.text.includes('Cloudflare Tunnel is right after it.'), 'near term stays text');
+        });
+        await check('devblog layout neither links the hidden hero nor claims its term in JSON-LD', async () => {
+            const made = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
+                title: 'Devblog spacing', layout: 'devblog', visibility: 'public',
+                body: `:::hero{kicker="Terms"}\n# Devblog hero\n\nConnect lives in the devblog hero prose.\n:::\n\n## Body\n\nCloudflare Tunnel lives in the visible devblog body.\n`,
+            } });
+            assert.strictEqual(made.status, 201, made.text);
+            const p = made.json().post;
+            assert.strictEqual((await t.get(`/api/v1/posts/${p.id}/publish`, { as: alice, json: {} })).status, 200);
+            const page = await t.get('/@alice/devblog-spacing');
+            assert.strictEqual(page.status, 200, page.text);
+            assert.ok(!page.text.includes('data-ov-term="connect"'), 'hidden hero prose is not linked in devblog');
+            assert.ok(!page.text.includes('connect.openvibe.link'), 'hidden hero term is not claimed in devblog JSON-LD');
+            assert.ok(page.text.includes('data-ov-term="cloudflare"'), 'visible devblog body still links');
+        });
     } finally { await t.close(); }
     done();
 })().catch((e) => { console.error(e); process.exit(1); });
