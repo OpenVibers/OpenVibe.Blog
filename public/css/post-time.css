@@ -1,5 +1,5 @@
 /* A post's time (12-18): a calendar glyph, the date, and a small "2 h ago" chip (public/js/post-time.js). */
 .ov-ts { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: inherit; }
-.ov-ts-ic { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.ov-ts-ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .ov-ts-ago { display: inline-flex; align-items: center; margin-left: 8px; padding: 1px 9px; border-radius: 999px; font-size: .86em; font-weight: 600; white-space: nowrap;
     color: var(--accent-light, var(--accent, #60a5fa)); background: color-mix(in srgb, var(--accent, #60a5fa) 13%, transparent); }
