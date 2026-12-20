@@ -15,7 +15,7 @@
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
-const { getPaths, crawl, listRoutes, expand, leaks, nextAddress } = require('./security-crawl');
+const { crawlWrites, getPaths, crawl, listRoutes, expand, leaks, nextAddress } = require('./security-crawl');
 
 const SECRETS = {
     OV_OAUTH_CLIENT_SECRET: 'sentinel-not-a-secret-blog-oauth-client',
@@ -42,27 +42,37 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
             extra: ['/api/health', '/api/ready', '/api/nope', '/nope/nope', '/.env', '/api/%', '/callback?code=forged&state=forged', '/login?next=/', '/changelog', '/me'],
         });
         const r = await crawl(t, paths, people, () => SECRETS);
+        const matrix = paths.length * Object.keys(people).length;
+        assert.equal(r.asked, matrix, "every path was asked as every person (" + r.asked + " of " + matrix + ")");
+        assert.equal(r.answered, matrix, "every request got a response (" + r.answered + " of " + matrix + ")");
+        assert.deepStrictEqual(r.missed, [], "every request reached the app and its answer could be read: " + r.missed.join(", "));
+        process.stdout.write("  " + matrix + " requests: " + paths.length + " paths as " + Object.keys(people).length + " people\n");
         console.log(`    (${paths.length} paths × 4 people; answers ${JSON.stringify(r.statuses)})`);
         assert.ok(r.answered >= paths.length * 3);
         assert.deepStrictEqual(r.found, []);
     });
 
     await check('every write route, broken and well-formed, anonymous and as the author: no sentinel in the answer', async () => {
-        const found = [];
-        const values = (name) => (name === 'handle' ? ['author'] : name === 'slug' ? [post.slug] : name === 'subject' ? [reader.subject] : name === 'aid' ? ['att_x'] : [post.id]);
+        const people = { anonymous: null, author };
+        const bodies = ['{"broken": ', JSON.stringify({ title: 'x', body: LONG, visibility: 'public', expected_revision: 1, media_id: 'med_x', comment: 'hi' })];
+        const results = [];
+        for (const body of bodies) results.push(await crawlWrites(t, t.app, (name) => (name === 'handle' ? ['author'] : name === 'slug' ? [post.slug] : name === 'subject' ? [reader.subject] : name === 'aid' ? ['att_x'] : [post.id]), people, SECRETS, { body }));
+        // The matrix is counted, not assumed: every write route and path of the app was asked, as every
+        // person, with every body, each request with its own address, and each one must have reached the app.
+        const writePairs = [];
         for (const route of listRoutes(t.app)) {
-            for (const method of route.methods.filter((m) => ['post', 'put', 'patch', 'delete'].includes(m))) {
-                for (const p of expand(route.path, values)) {
-                    for (const as of [null, author]) {
-                        for (const raw of ['{"broken": ', JSON.stringify({ title: 'x', body: LONG, visibility: 'public', expected_revision: 1, media_id: 'med_x', comment: 'hi' })]) {
-                            const r = await t.get(p, { method: method.toUpperCase(), ...(as ? { as } : {}), body: raw, headers: { 'content-type': 'application/json', origin: 'https://openvibe.blog', 'x-forwarded-for': nextAddress() } });
-                            for (const l of leaks(r, SECRETS)) found.push(`${method} ${p} → ${r.status} carries ${l.label}`);
-                        }
-                    }
-                }
+            for (const method of route.methods.filter((m) => ["post", "put", "patch", "delete"].includes(m))) {
+                for (const p of expand(route.path, (name) => (name === 'handle' ? ['author'] : name === 'slug' ? [post.slug] : name === 'subject' ? [reader.subject] : name === 'aid' ? ['att_x'] : [post.id]))) writePairs.push(method + " " + p);
             }
         }
-        assert.deepStrictEqual(found, []);
+        const expected = writePairs.length * bodies.length * Object.keys(people).length;
+        const asked = results.reduce((n, x) => n + x.asked, 0);
+        const answered = results.reduce((n, x) => n + x.answered, 0);
+        assert.equal(asked, expected, "every write route and path was asked as every person, with every body (" + asked + " of " + expected + ")");
+        assert.equal(answered, expected, "every write request got a response (" + answered + " of " + expected + ")");
+        for (const x of results) assert.deepStrictEqual(x.missed, [], "every write request reached the app and its answer could be read: " + x.missed.join(", "));
+        process.stdout.write("  " + asked + " write requests: " + writePairs.length + " write routes and paths as " + Object.keys(people).length + " people and " + bodies.length + " bodies\n");
+        assert.deepStrictEqual(results.flatMap((x) => x.found), []);
     });
 
     await check('the events outbox carries no sentinel', async () => {

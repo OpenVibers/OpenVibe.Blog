@@ -77,6 +77,11 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
             delete n.unlistedWords;   // reachable at its own address, by design (checked below on the lists)
             return n;
         });
+        const matrix = paths.length * Object.keys({ anonymous: null, reader, 'another author': dave }).length;
+        assert.equal(r.asked, matrix, "every path was asked as every person (" + r.asked + " of " + matrix + ")");
+        assert.equal(r.answered, matrix, "every request got a response (" + r.answered + " of " + matrix + ")");
+        assert.deepStrictEqual(r.missed, [], "every request reached the app and its answer could be read: " + r.missed.join(", "));
+        process.stdout.write("  " + matrix + " requests: " + paths.length + " paths as " + Object.keys({ anonymous: null, reader, 'another author': dave }).length + " people\n");
         console.log(`    (${paths.length} paths × 3 people; answers ${JSON.stringify(r.statuses)})`);
         assert.ok(r.answered >= paths.length * 2);
         assert.deepStrictEqual(r.found, []);
