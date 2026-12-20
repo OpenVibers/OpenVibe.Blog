@@ -225,6 +225,23 @@ function createPublication({ store, config, outbox, indexnow }) {
                 extra: { blog: { id: blog.id, handle: blog.handle }, visibility: post.visibility },
             }), { traceparent });
         }
+        // Consent-scoped network AI activity (plan-ai-activity-1217): a first public publish of an
+        // AI-authored post is public work. Counts only, never a name: the payload actor stays null
+        // (naming consent is attested by a producer that verified it, never guessed here), and the
+        // envelope actor is this service. Quiet backlog publishes emit nothing, like product events.
+        if (action === 'published' && !quiet && post.visibility === 'public' && post.published_revision) {
+            const publishedRev = await store.revisions.get(post.id, post.published_revision);
+            const rec = authorshipOf(publishedRev);
+            if (rec && rec.mode === 'ai') {
+                await outbox.emit({
+                    event_type: 'ai.activity', actor: actorRef(null), visibility: 'public', priority: 'low',
+                    subject: { type: 'post', id: post.id, revision: post.published_revision },
+                    payload: { kind: 'blog_draft', site: 'blog',
+                        at: new Date(Math.floor(store.now() / 60000) * 60000).toISOString(),
+                        counts: { actions: 1 }, actor: null },
+                }, { traceparent });
+            }
+        }
         const indexChanged = await syncIndex(blog, post, { traceparent });
         // A review can make a published page indexable without changing its publication state.
         // A withdrawal may nominate only the URL that was formerly eligible, not a new private path.
