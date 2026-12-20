@@ -312,7 +312,7 @@ html, body { overflow-x: clip; }
 
 .ovdb .ovdb-sec-tag { background: hsl(var(--ovdb-h) 80% 42%); color: #fff; }
 .ovdb .ovdb-hero-sum { background: var(--bg-primary, #0d0f13); color: var(--text-primary, var(--ovdb-ink)); padding: .35em .65em; border-radius: 8px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-.ovdb .ovdb-sec-panel { overflow-wrap: anywhere; }
+.post-devblog .ovdb-hero-sum, .ovdb .ovdb-sec-panel { overflow-wrap: anywhere; }
 .ovdb .ovdb-sec-panel a { overflow-wrap: anywhere; word-break: break-word; }
 
 @media (pointer: coarse) {

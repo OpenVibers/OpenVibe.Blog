@@ -101,6 +101,18 @@ const { createTermsLinker } = require('../server/domain/terms');
             const beforeBody = heroPage.text.split('<div class="post-body">')[0];
             assert.match(beforeBody, /class="ov-term"[^>]*>Connect<\/a>/, 'hero prose links');
             assert.ok(heroPage.text.includes('"mentions"') && heroPage.text.includes('"DefinedTerm"'), 'hero mentions JSON-LD');
+            const api = (await t.get('/openapi.json')).json();
+            const create = api.paths['/api/v1/blogs/{handle}/posts'].post;
+            const patch = api.paths['/api/v1/posts/{id}'].patch;
+            for (const operation of [create, patch]) {
+                assert.strictEqual(operation.requestBody.content['application/json'].schema.properties.autolink.type, 'boolean');
+            }
+            assert.ok(patch.responses[428], 'published PATCH contract documents missing revision');
+            assert.ok(patch.responses[412], 'published PATCH contract still documents stale revision');
+            const missing = await t.get(`/api/v1/posts/${post.id}`, { as: alice, method: 'PATCH', json: { autolink: false } });
+            assert.strictEqual(missing.status, 428, missing.text);
+            const stale = await t.get(`/api/v1/posts/${post.id}`, { as: alice, method: 'PATCH', json: { expected_revision: 0, autolink: false } });
+            assert.strictEqual(stale.status, 412, stale.text);
             const edit = await t.get(`/api/v1/posts/${post.id}`, { as: alice, method: 'PATCH', json: { expected_revision: 1, autolink: false } });
             assert.strictEqual(edit.status, 200, edit.text);
             assert.strictEqual(edit.json().revision, 2, 'autolink:false saves as a revision');
@@ -172,7 +184,7 @@ const { createTermsLinker } = require('../server/domain/terms');
         await check('devblog hero: a paragraph after a nested block stays in the banner and links; a list in the hero is not linked, claimed or counted', async () => {
             const stat = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
                 title: 'Hero after stat', layout: 'devblog', visibility: 'public',
-                body: `:::hero{kicker="Terms"}\n# Hero after stat\n\nWe use Connect here.\n\n:::stat{value="2" label="facts"}\n:::\n\n${'filler '.repeat(65)}WHIP links after the nested block.\n:::\n\n## Body\n\nBody text.\n`,
+                body: `:::hero{kicker="Terms"}\n# Hero after stat\n\nWe use Connect here.\n\n:::stat{value="2" label="facts"}\n:::\n\n${'a '.repeat(65)}WHIP links after the nested block.\n:::\n\n## Body\n\nBody text.\n`,
             } });
             assert.strictEqual(stat.status, 201, stat.text);
             const sp = stat.json().post;
@@ -203,7 +215,7 @@ const { createTermsLinker } = require('../server/domain/terms');
         await check('devblog hero: folded text stays out of the banner and links, with autolink on and off', async () => {
             const made = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: {
                 title: 'Hero fold', layout: 'devblog', visibility: 'public',
-                body: `:::hero{kicker="Terms"}\n# Hero fold\n\nWe use Connect here.\n\n<details>\n<summary>More</summary>\n\nCloudflare Tunnel lives in the fold.\n\n</details>\n\n${'filler '.repeat(65)}WHIP follows the fold.\n:::\n\n## Body\n\nBody text.\n`,
+                body: `:::hero{kicker="Terms"}\n# Hero fold\n\nWe use Connect here.\n\n<details>\n<summary>More</summary>\n\nCloudflare Tunnel lives in the fold.\n\n</details>\n\n${'a '.repeat(65)}WHIP follows the fold.\n:::\n\n## Body\n\nBody text.\n`,
             } });
             assert.strictEqual(made.status, 201, made.text);
             const p = made.json().post;

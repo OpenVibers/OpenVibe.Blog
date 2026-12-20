@@ -293,7 +293,7 @@ function postPage(o) {
     const heroHtml = rendered.heroHtml || null;
     const heroTitle = rendered.heroHeading || null;
     if (devblog) {
-        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : ''), summaryHtml });
+        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: authorSummary, summaryHtml });
     }
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">
@@ -453,7 +453,47 @@ function summaryProseHtml(heroHtml) {
         if (closing) { if (depth > 0) depth--; continue; }
         if (!VOID_HTML.has(tag)) depth++;
     }
-    return parts.length ? parts.join(' ') : null;
+    // The banner is a single teaser rather than the full article. A hard line break is
+    // a space here; a standalone inline image is not prose.
+    const prose = parts.filter((part) => part.replace(/<[^>]*>/g, '').trim()).join(' ').replace(/<br\s*\/?>/gi, ' ');
+    return prose ? capHeroSummary(prose) : null;
+}
+
+const HERO_SUMMARY_LIMIT = 240;
+
+/** Cap the rendered, sanitized paragraph fragments before they reach the term linker. */
+function capHeroSummary(html) {
+    const open = [];
+    let length = 0;
+    let hardCut = null;
+    let wordCut = null;
+    // Tags cost no characters. Escaped entities stay whole, and u keeps surrogate pairs whole.
+    const tokens = /<(\/?)([a-z][a-z0-9-]*)\b[^>]*>|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);|./gisu;
+    const at = (match) => ({ end: match.index, close: [...open].reverse().map((tag) => `</${tag}>`).join('') });
+    for (const match of html.matchAll(tokens)) {
+        if (match[2]) {
+            const tag = match[2].toLowerCase();
+            if (match[1]) {
+                if (open.at(-1) === tag) open.pop();
+            } else if (!VOID_HTML.has(tag)) {
+                open.push(tag);
+            }
+            continue;
+        }
+        const token = match[0];
+        const size = token.startsWith('&') && token.endsWith(';') ? 1 : token.length;
+        if (length > 0 && length < HERO_SUMMARY_LIMIT && /^\s$/u.test(token)) wordCut = at(match);
+        if (!hardCut && length + size >= HERO_SUMMARY_LIMIT) hardCut = at(match);
+        if (length + size > HERO_SUMMARY_LIMIT) {
+            const cut = wordCut || hardCut;
+            const clipped = html.slice(0, cut.end) + cut.close;
+            // A long first word with no split point may be cut inside an alias. Do not
+            // turn that fragment into a link which the author never wrote.
+            return (wordCut ? clipped : `<span data-ov-noterms>${clipped}</span>`) + '…';
+        }
+        length += size;
+    }
+    return html;
 }
 
 function devblogPostPage(o, parts) {

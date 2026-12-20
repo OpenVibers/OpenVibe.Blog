@@ -220,7 +220,7 @@ route('post', '/blogs/{handle}/posts', {
         slug: str({ pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }), visibility,
         entitlement_key: str({ pattern: '^[a-z][a-z0-9_.:-]{0,127}$', description: 'Only for visibility members' }),
         tags: arrayOf(str({ maxLength: 50 })), categories: arrayOf(str()), series: nullable('string'), series_position: nullable('integer', { minimum: 1 }),
-        allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, citations: arrayOf(citation), message: str(),
+        allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, autolink: { type: 'boolean', description: 'False disables automatic term links on this post.' }, citations: arrayOf(citation), message: str(),
     } }),
     responses: { 201: json('The post and its revision number', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' } } }), ...errors() },
 });
@@ -244,9 +244,9 @@ route('patch', '/posts/{id}', {
         summary: str({ maxLength: 500 }),
         slug: str({ pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }), visibility, entitlement_key: str(),
         tags: arrayOf(str()), categories: arrayOf(str()), series: nullable('string'), series_position: nullable('integer'),
-        allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, citations: arrayOf(citation), message: str(),
+        allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, autolink: { type: 'boolean', description: 'False disables automatic term links on this post.' }, citations: arrayOf(citation), message: str(),
     } }),
-    responses: { 200: json('The post, the revision and whether one was created', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' }, created: { type: 'boolean' } } }), ...errors([412]) },
+    responses: { 200: json('The post, the revision and whether one was created', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' }, created: { type: 'boolean' } } }), ...errors([412, 428]) },
 });
 const shortLinkFields = { slug: str({ pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }), url: str({ format: 'uri' }) };
 const shortLinkResult = (type) => ({ type: 'object', required: ['short_link'], properties: {
