@@ -103,7 +103,7 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
             details: 'Only public, published posts are listed, fed or mapped. Every post page has a machine-readable twin at <post URL>.json with the same content, its revision, authorship (human, AI-assisted or AI-generated, and whether a person reviewed it), sources and indexability reasons. AI-generated drafts are never published or indexed before a person reviews them.',
             sections: [
                 { title: 'Start here', links: [
-                    { title: official ? official.title : 'The OpenVibe blog', url: abs('/'), note: 'official announcements and release notes' },
+                    { title: official ? official.title : 'The OpenVibe Blog', url: abs('/'), note: 'official OpenVibe announcements and release notes, plus every member blog with RSS, Atom and JSON feeds' },
                 ] },
                 { title: 'API', links: [{ title: 'The Blog API guide (start here, bots and agents)', url: abs('/docs/api.md'), note: 'a key from /write/keys (Authorization: Bearer ovbk_…), your blog, a devblog post with art and credited sections, publish, edit, errors' },
                     { title: 'OpenAPI 3.1 document', url: abs('/openapi.json'), note: 'every /api/v1 route, with its fields; any post as JSON: append .json to its URL (/@handle/slug.json)' },
@@ -118,6 +118,8 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
                 { title: 'Member blogs', url: abs('/sitemaps/blogs.xml'), note: 'each member blog has /@handle/feed.xml, /@handle/atom.xml and /@handle/feed.json' },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
                 { title: 'The OpenVibe network for agents', url: 'https://openvibe.network/agents', note: 'every site and tool, MCP tools and CLI recipes' },
+                { title: 'OpenVibe.Community — comments and discussion for these posts', url: 'https://openvibe.community', note: 'post comments and reader threads live on the community forums, with one OpenVibe account' },
+                { title: 'OpenVibe.Network — one account for every OpenVibe site', url: 'https://openvibe.network', note: 'sign in once to publish here and on every OpenVibe site' },
             ],
         });
         const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine()}\n## Optional\n`) : `${llms}\n${commandLine()}`;
