@@ -18,7 +18,7 @@ assert.ok(SITE_SUMMARY.includes('feeds each blog switches on'), 'site summary qu
 assert.ok(SITE_SUMMARY.length <= 160, `site summary too long (${SITE_SUMMARY.length})`);
 assert.ok(!SITE_SUMMARY.includes('RSS, Atom and JSON feeds, sitemaps'), 'old unconditional feeds claim gone');
 
-assert.ok(discovery.includes('each member blog that switches feeds on has'), 'llms member-feed note is settings-qualified');
+assert.ok(discovery.includes('each member blog has the feed formats it switches on'), 'llms member-feed note is settings-qualified');
 assert.ok(discovery.includes('Public Community comments appear only on public posts whose author leaves comments on'), 'llms details qualify public comments by post settings');
 
 // Round 2: the layout fallback, the home feature/step copy and the discovery Start here note must

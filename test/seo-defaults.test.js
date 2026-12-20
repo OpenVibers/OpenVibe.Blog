@@ -73,6 +73,50 @@ const fallbackPage = () => renderPage({
         } finally { server.close(); }
     });
 
+    await check('served llms.txt feed links and JSON command match the official blog feed settings (all eight combinations)', async () => {
+        const llmsFor = async (feeds) => {
+            const app = express();
+            app.use(createDiscoveryRoutes({
+                config: { baseUrl: 'https://openvibe.blog' },
+                store: { db: { prepare: () => ({ all: async () => [] }) } },
+                blogs: {
+                    official: async () => ({ id: 1, title: 'The OpenVibe Blog' }),
+                    feedSettings: async () => feeds,
+                },
+                publication: {}, reading: {},
+            }));
+            const server = app.listen(0, '127.0.0.1');
+            await new Promise((r) => server.once('listening', r));
+            try {
+                return await new Promise((resolve, reject) => {
+                    http.get({ host: '127.0.0.1', port: server.address().port, path: '/llms.txt', agent: false }, (res) => {
+                        let body = '';
+                        res.setEncoding('utf8');
+                        res.on('data', (d) => { body += d; });
+                        res.on('end', () => resolve(body));
+                    }).on('error', reject);
+                });
+            } finally { server.close(); }
+        };
+        const combos = [
+            [{ rss: 1, atom: 1, json: 1 }, [1, 1, 1]],
+            [{ rss: 1, atom: 0, json: 0 }, [1, 0, 0]],
+            [{ rss: 0, atom: 1, json: 0 }, [0, 1, 0]],
+            [{ rss: 0, atom: 0, json: 1 }, [0, 0, 1]],
+            [{ rss: 0, atom: 0, json: 0 }, [0, 0, 0]],
+        ];
+        for (const [feeds, [rss, atom, json]] of combos) {
+            const text = await llmsFor(feeds);
+            const label = `rss=${rss} atom=${atom} json=${json}`;
+            assert.strictEqual(text.includes('- [RSS](https://openvibe.blog/feed.xml)'), !!rss, `${label}: RSS link listed iff rss on`);
+            assert.strictEqual(text.includes('- [Atom](https://openvibe.blog/atom.xml)'), !!atom, `${label}: Atom link listed iff atom on`);
+            assert.strictEqual(text.includes('- [JSON Feed](https://openvibe.blog/feed.json)'), !!json, `${label}: JSON Feed link listed iff json on`);
+            assert.strictEqual(text.includes('curl -fsS "https://openvibe.blog/feed.json"'), !!json, `${label}: JSON command shown iff json on`);
+            assert.ok(text.includes('each member blog has the feed formats it switches on'), `${label}: member note qualifies per-format settings`);
+            assert.ok(!text.includes('has /@handle/feed.xml, /@handle/atom.xml and /@handle/feed.json'), `${label}: member note no longer promises all three formats`);
+        }
+    });
+
     if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
     console.log('\nall passed');
 })().catch((e) => { console.error(e); process.exit(1); });

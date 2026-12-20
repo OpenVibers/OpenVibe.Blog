@@ -28,13 +28,13 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
     const router = express.Router();
     const { db } = store;
     const abs = (p) => seo.canonicalUrl(config.baseUrl, p);
-    const commandLine = () => `## Command line
+    const commandLine = (jsonFeedOn = true) => `## Command line
 
 Public blog JSON and Markdown with curl and jq:
 
 \`\`\`sh
-curl -fsS "${abs('/api/v1/changelog')}" | jq '.entries | length'
-curl -fsS "${abs('/feed.json')}" | jq '.items | length'
+curl -fsS "${abs('/api/v1/changelog')}" | jq '.entries | length'${jsonFeedOn ? `
+curl -fsS "${abs('/feed.json')}" | jq '.items | length'` : ''}
 curl -fsS "${abs('/@openvibe/released-in-the-openvibe-repositories-16-22-september-2026.json')}" | jq '{title, revision}'
 curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
 \`\`\`
@@ -94,6 +94,15 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
 
     router.get('/llms.txt', async (_req, res) => {
         const official = await blogs.official();
+        // The official blog's own feed formats: a disabled format's endpoint 404s, so llms must not
+        // link it (official feed links, the JSON command). No settings row means every format on.
+        const feeds = official ? await blogs.feedSettings(official).catch(() => null) : null;
+        const feedOn = (k) => !feeds || feeds[k] === 1 || feeds[k] === true;
+        const feedLinks = [
+            ...(feedOn('rss') ? [{ title: 'RSS', url: abs('/feed.xml') }] : []),
+            ...(feedOn('atom') ? [{ title: 'Atom', url: abs('/atom.xml') }] : []),
+            ...(feedOn('json') ? [{ title: 'JSON Feed', url: abs('/feed.json') }] : []),
+        ];
         const llms = sharedSeo.llmsTxt({
             name: 'OpenVibe.Blog',
             summary: SITE_SUMMARY,
@@ -114,15 +123,15 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
             ],
             optional: [
                 { title: 'Sitemap', url: abs('/sitemap.xml') },
-                { title: 'RSS', url: abs('/feed.xml') }, { title: 'Atom', url: abs('/atom.xml') }, { title: 'JSON Feed', url: abs('/feed.json') },
-                { title: 'Member blogs', url: abs('/sitemaps/blogs.xml'), note: 'each member blog that switches feeds on has /@handle/feed.xml, /@handle/atom.xml and /@handle/feed.json (per-format settings)' },
+                ...feedLinks,
+                { title: 'Member blogs', url: abs('/sitemaps/blogs.xml'), note: 'each member blog has the feed formats it switches on at /@handle/feed.xml, /@handle/atom.xml and /@handle/feed.json (per-format settings; a format switched off is not served)' },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
                 { title: 'The OpenVibe network for agents', url: 'https://openvibe.network/agents', note: 'every site and tool, MCP tools and CLI recipes' },
                 { title: 'OpenVibe.Community — comments and discussion for these posts', url: 'https://openvibe.community', note: 'post comments and reader threads live on the community forums, with one OpenVibe account' },
                 { title: 'OpenVibe.Network — one account for every OpenVibe site', url: 'https://openvibe.network', note: 'sign in once to publish here and on every OpenVibe site' },
             ],
         });
-        const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine()}\n## Optional\n`) : `${llms}\n${commandLine()}`;
+        const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine(feedOn('json'))}\n## Optional\n`) : `${llms}\n${commandLine(feedOn('json'))}`;
         res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(body);
     });
 
