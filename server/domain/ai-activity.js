@@ -1,12 +1,15 @@
 'use strict';
 /**
  * Blog's ai.activity producer (plan-ai-activity-1217, item 172): when an AI-authored post is
- * published to the public, queue one anonymous public activity event beside the internal
- * blog.post.* publication event. Kind, site, minute-rounded time and counts only — never an
- * author, a blog, a post id or a title — so Network's consent-scoped rollups can count AI work
- * without ever seeing whose it was or what it was about. A draft (noindex, Only me), an
- * unlisted/private/members post and a human post name nothing: private work never enters
- * the public aggregates, not even as a count.
+ * published to the public, queue one anonymous INTERNAL raw ai.activity event beside the internal
+ * blog.post.* publication event. The payload is the pinned ai.activity@1 shape (kind blog_draft,
+ * counts.actions); raw events are never public — Network's consumer rolls them into cohort-floored
+ * aggregates, and a public per-post envelope (post id subject, request trace) would bypass that
+ * floor. The envelope names only the blog service: no post id, no trace, no title. A draft
+ * (noindex, Only me), an unlisted/private/members post and a human post name nothing: private
+ * work never enters the public aggregates, not even as a count. Delivery needs `ai.` among
+ * Events' shared prefixes (OpenVibe.Events server/config.js DEFAULT_SHARED_PREFIXES) — Blog's
+ * own namespace is `blog.*`, and Events rejects undeclared cross-namespace types.
  */
 
 const minuteOf = (ms) => {
@@ -22,26 +25,28 @@ function activityOf({ action, visibility, authorshipMode, nowMs } = {}) {
     const at = minuteOf(nowMs);
     if (!at) return null;
     return {
-        kind: 'blog.published',
+        kind: 'blog_draft',
         site: 'blog',
         at,
-        counts: { posts: 1 },
+        counts: { actions: 1 },
         actor: null,
     };
 }
 
-/** Queue the activity event for a publication transition, inside the caller's transaction. */
-async function emitActivity(outbox, { action, visibility, authorshipMode, nowMs, postId, traceparent } = {}) {
+/** Queue the activity event for a publication transition, inside the caller's transaction.
+ *  The request traceparent is deliberately NOT forwarded: the raw envelope must carry no
+ *  per-request or per-post identifiers (full-envelope privacy for the internal rollup feed). */
+async function emitActivity(outbox, { action, visibility, authorshipMode, nowMs } = {}) {
     const payload = activityOf({ action, visibility, authorshipMode, nowMs });
-    if (!payload || !outbox || !postId) return null;
+    if (!payload || !outbox) return null;
     return await outbox.emit({
         event_type: 'ai.activity',
         actor: { type: 'service', id: 'blog' },
-        subject: { type: 'post', id: postId },
-        visibility: 'public',
+        subject: { type: 'service', id: 'blog' },
+        visibility: 'internal',
         priority: 'low',
         payload,
-    }, { traceparent });
+    });
 }
 
 module.exports = { activityOf, emitActivity, minuteOf };

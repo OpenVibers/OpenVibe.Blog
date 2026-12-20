@@ -230,7 +230,7 @@ function createPublication({ store, config, outbox, indexnow }) {
             if (action === 'published' && !quiet) {
                 const rev = post.published_revision ? await store.revisions.get(post.id, post.published_revision) : null;
                 const rec = rev ? authorshipOf(rev) : null;
-                await emitActivity(outbox, { action, visibility: post.visibility, authorshipMode: rec && rec.mode, nowMs: store.now(), postId: post.id, traceparent });
+                await emitActivity(outbox, { action, visibility: post.visibility, authorshipMode: rec && rec.mode, nowMs: store.now() });
             }
         }
         const indexChanged = await syncIndex(blog, post, { traceparent });
