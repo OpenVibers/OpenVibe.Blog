@@ -31,7 +31,11 @@ if (process.env.OV_SKIP_BROWSER === '1' || !chrome.findChrome()) {
         browser = await chrome.launch({ tmpDir: tmp, args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
         console.log('  ' + browser.version);
 
-        for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) {
+        // The four width/scheme combinations are independent pages in one browser: run them together
+        // instead of paying each page's load (the first one also pays the apps' first-load asset cost).
+        const combos = [];
+        for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) combos.push([width, colorScheme]);
+        await Promise.all(combos.map(async ([width, colorScheme]) => {
             await check(`Address fits, reads, and updates at ${width} px in ${colorScheme} mode`, async () => {
                 const ctx = await browser.newContext();
                 try {
@@ -87,7 +91,7 @@ if (process.env.OV_SKIP_BROWSER === '1' || !chrome.findChrome()) {
                     await page.close();
                 } finally { await ctx.dispose(); }
             });
-        }
+        }));
     } finally {
         if (browser) await browser.close();
         fs.rmSync(tmp, { recursive: true, force: true });
