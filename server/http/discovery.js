@@ -132,7 +132,9 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
             ],
         });
         const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine(feedOn('json'))}\n## Optional\n`) : `${llms}\n${commandLine(feedOn('json'))}`;
-        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(body);
+        // Feed switches take effect as soon as settings are saved. Keep the document cacheable
+        // by ETag without serving stale links (or stale omissions) between settings changes.
+        res.type('text/plain').set('Cache-Control', 'public, no-cache, must-revalidate').send(body);
     });
 
     router.get('/llms-full.txt', async (_req, res) => {
