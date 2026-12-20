@@ -225,13 +225,18 @@ function createPublication({ store, config, outbox, indexnow }) {
                 actor: actorRef(actor), document: doc, decision, now: store.now(),
                 extra: { blog: { id: blog.id, handle: blog.handle }, visibility: post.visibility },
             }), { traceparent });
-            // AI at work (item 172): an AI-authored post reaching the public counts once, anonymously.
-            // Quiet backdated publishes stay out (their hour is not this hour), as do non-public ones.
-            if (action === 'published' && !quiet) {
-                const rev = post.published_revision ? await store.revisions.get(post.id, post.published_revision) : null;
-                const rec = rev ? authorshipOf(rev) : null;
-                await emitActivity(outbox, { action, visibility: post.visibility, authorshipMode: rec && rec.mode, nowMs: store.now() });
-            }
+        }
+        // AI at work (item 172): the first time an AI-authored post is both published and public on
+        // an active blog it counts once — receipted durably per post (server/domain/ai-activity.js),
+        // across manual, scheduled, pipeline, editor and share paths, which all land here. The
+        // transition is read from the snapshots, not the action label, so making an unlisted
+        // published post public counts too; quiet backdated publishes stay out (their hour is not
+        // this hour), as do suspended blogs (the due path rechecks status here, at emission).
+        if (!quiet && blog.status === 'active' && after.state === 'published' && after.visibility === 'public'
+            && !(before && before.state === 'published' && before.visibility === 'public')) {
+            const rev = post.published_revision ? await store.revisions.get(post.id, post.published_revision) : null;
+            const rec = rev ? authorshipOf(rev) : null;
+            await emitActivity(outbox, store, { before, after, blogStatus: blog.status, authorshipMode: rec && rec.mode, quiet, nowMs: store.now(), postId: post.id });
         }
         const indexChanged = await syncIndex(blog, post, { traceparent });
         // A review can make a published page indexable without changing its publication state.

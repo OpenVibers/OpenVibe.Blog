@@ -16,36 +16,51 @@ const RUN = 'run_01JAB2C3D4E5F6G7H8J9K0MNPQ';
 const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
 
 (async () => {
-    const p = activityOf({ action: 'published', visibility: 'public', authorshipMode: 'ai', nowMs: NOW });
+    const enters = { before: { state: 'draft', visibility: 'public' }, after: { state: 'published', visibility: 'public' }, blogStatus: 'active', authorshipMode: 'ai', nowMs: NOW };
+    const p = activityOf(enters);
     assert.deepStrictEqual(p,
         { kind: 'blog_draft', site: 'blog', at: '2026-12-20T10:00:00.000Z', counts: { actions: 1 }, actor: null },
-        'a public AI publish is anonymous, minute-rounded counts only');
+        'entering published+public is anonymous, minute-rounded counts only');
     assert.ok(validate('ai.activity@1', p).valid, 'the pinned ai.activity@1 validator accepts the payload');
+    assert.ok(activityOf({ ...enters, authorshipMode: 'hybrid' }), 'a hybrid (person-edited AI) post counts');
+    assert.ok(activityOf({ ...enters, before: { state: 'published', visibility: 'unlisted' } }), 'making an unlisted published post public counts');
 
     for (const [why, input] of [
-        ['a draft/create names nothing', { action: 'created', visibility: 'public', authorshipMode: 'ai', nowMs: NOW }],
-        ['an update names nothing', { action: 'updated', visibility: 'public', authorshipMode: 'ai', nowMs: NOW }],
-        ['an unpublish names nothing', { action: 'unpublished', visibility: 'public', authorshipMode: 'ai', nowMs: NOW }],
-        ['a private post never counts', { action: 'published', visibility: 'private', authorshipMode: 'ai', nowMs: NOW }],
-        ['an unlisted post never counts', { action: 'published', visibility: 'unlisted', authorshipMode: 'ai', nowMs: NOW }],
-        ['a members post never counts', { action: 'published', visibility: 'members', authorshipMode: 'ai', nowMs: NOW }],
-        ['a human post is not AI activity', { action: 'published', visibility: 'public', authorshipMode: 'human', nowMs: NOW }],
-        ['no authorship record names nothing', { action: 'published', visibility: 'public', authorshipMode: null, nowMs: NOW }],
+        ['already public names nothing again', { ...enters, before: { state: 'published', visibility: 'public' } }],
+        ['a suspended blog never counts', { ...enters, blogStatus: 'suspended' }],
+        ['quiet names nothing', { ...enters, quiet: true }],
+        ['a private post never counts', { ...enters, after: { state: 'published', visibility: 'private' } }],
+        ['an unlisted post never counts', { ...enters, after: { state: 'published', visibility: 'unlisted' } }],
+        ['a members post never counts', { ...enters, after: { state: 'published', visibility: 'members' } }],
+        ['a draft never counts', { ...enters, after: { state: 'draft', visibility: 'public' } }],
+        ['a human post is not AI activity', { ...enters, authorshipMode: 'human' }],
+        ['an imported post is not AI activity', { ...enters, authorshipMode: 'imported' }],
+        ['no authorship record names nothing', { ...enters, authorshipMode: null }],
     ]) assert.equal(activityOf(input), null, why);
 
-    // Full-envelope privacy at the emitter: internal, service subject, and no post id or request
-    // trace anywhere in the envelope or its emit options, even if the caller still passes them.
+    // Full-envelope privacy + durable receipt at the emitter: internal, service subject, its own
+    // preset trace_id (the SDK would otherwise stamp the publication batch's trace onto this row),
+    // no post id anywhere, and a second emission for the same post is receipt-blocked.
     const sent = [];
-    const outbox = { emit: async (env, opts) => { sent.push([env, opts]); return env; } };
-    const env = await emitActivity(outbox, { action: 'published', visibility: 'public', authorshipMode: 'ai', nowMs: NOW, postId: 'post_secret', traceparent: 'tp-secret-1' });
+    let claimedRow = { post_id: 'post_secret' };
+    const fakeStore = {
+        tx: async (fn) => fn(),
+        db: { prepare: () => ({ get: () => claimedRow, run: () => ({}) }) },
+    };
+    const outbox = { emit: async (env, opts) => { sent.push([env, opts]); return { ...env, event_id: 'evt_test123' }; } };
+    const env = await emitActivity(outbox, fakeStore, { ...enters, postId: 'post_secret', traceparent: 'tp-secret-1' });
     assert.equal(sent.length, 1);
     assert.equal(env.event_type, 'ai.activity');
     assert.equal(env.visibility, 'internal', 'raw events never publish publicly');
     assert.deepStrictEqual(env.actor, { type: 'service', id: 'blog' });
     assert.deepStrictEqual(env.subject, { type: 'service', id: 'blog' }, 'no post id in the subject');
+    assert.match(env.trace_id, /^[0-9a-f]{32}$/, 'the envelope carries its own preset trace_id');
     assert.ok(!JSON.stringify([env, sent[0][1]]).includes('post_secret'), 'no post id anywhere in the envelope');
-    assert.ok(!JSON.stringify([env, sent[0][1]]).includes('tp-secret-1'), 'no request trace anywhere in the envelope');
-    assert.equal(await emitActivity(outbox, { action: 'published', visibility: 'private', authorshipMode: 'ai', nowMs: NOW }), null);
+    assert.ok(!JSON.stringify([env, sent[0][1]]).includes('tp-secret-1'), 'no caller trace anywhere in the envelope');
+    claimedRow = undefined;
+    assert.equal(await emitActivity(outbox, fakeStore, { ...enters, postId: 'post_secret' }), null, 'the durable receipt blocks a second emission');
+    assert.equal(sent.length, 1, 'a receipted post queues nothing more');
+    assert.equal(await emitActivity(outbox, fakeStore, { ...enters, after: { state: 'published', visibility: 'private' }, postId: 'post_secret' }), null);
     assert.equal(sent.length, 1, 'the private publish queued nothing');
 
     // Actual delivery through the publish paths, against the real outbox rows.
@@ -75,9 +90,12 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
     };
     const activities = () => t.events('ai.activity');
 
+    let manualPost = null;
+    let unlistedPost = null;
     await check('manual publish queues one internal schema-valid activity, envelope-clean', async () => {
         const post = await mkDraft('Manual one');
-        const r = await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {}, headers: { traceparent: '00-SECRETTRACE-warrior-0000000000000000' } });
+        manualPost = post;
+        const r = await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {}, headers: { traceparent: '00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01' } });
         assert.strictEqual(r.status, 200, r.text);
         const acts = await activities();
         assert.strictEqual(acts.length, 1, 'exactly one activity event');
@@ -90,7 +108,11 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         const whole = JSON.stringify(ev);
         assert.ok(!whole.includes(post.id), 'no post id in the full envelope');
         assert.ok(!whole.includes('Why we self-host'), 'no title in the full envelope');
-        assert.ok(!whole.includes('SECRETTRACE'), 'no request trace in the full envelope');
+        assert.ok(!whole.includes('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), 'no request trace in the full envelope');
+        assert.match(ev.trace_id, /^[0-9a-f]{32}$/, 'the stored envelope carries its own trace_id');
+        assert.notStrictEqual(ev.trace_id, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'the publication batch trace was not copied onto the raw activity');
+        const receipt = await db.prepare('SELECT * FROM ai_activity_receipts WHERE post_id = ?').get(post.id);
+        assert.ok(receipt && receipt.event_id === ev.event_id, 'the durable receipt links this post to the emitted event (private reference)');
         // Retry: publishing the same revision again changes nothing and queues nothing more.
         const again = await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {} });
         assert.strictEqual(again.status, 200, again.text);
@@ -120,10 +142,41 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
 
     await check('a nonpublic AI publish queues no activity', async () => {
         const post = await mkDraft('Unlisted one');
+        unlistedPost = post;
         await db.prepare('UPDATE blog_posts SET visibility = ? WHERE id = ?').run('unlisted', post.id);
         const r = await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {} });
         assert.strictEqual(r.status, 200, r.text);
         assert.strictEqual((await activities()).length, 2, 'unlisted AI work never counts');
+    });
+
+    await check('republishing counts once: receipt blocks the second publish', async () => {
+        const post = manualPost;   // reuse: the ai-draft rate limit allows five a minute
+        assert.strictEqual((await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {} })).status, 200);
+        const before = (await activities()).length;
+        assert.strictEqual((await t.get(`/api/v1/posts/${post.id}/unpublish`, { as: fay, json: {} })).status, 200);
+        assert.strictEqual((await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {} })).status, 200);
+        assert.strictEqual((await activities()).length, before, 'unpublish + republish queued no second activity');
+        assert.strictEqual((await db.prepare('SELECT COUNT(*) AS n FROM ai_activity_receipts WHERE post_id = ?').get(post.id)).n, 1, 'exactly one durable receipt');
+    });
+
+    await check('making an unlisted published post public counts once (editor/share convergence)', async () => {
+        const post = unlistedPost;   // already published unlisted by the nonpublic check (no receipt yet)
+        const before = (await activities()).length;
+        const upd = await t.get(`/api/v1/posts/${post.id}`, { as: fay, method: 'PATCH', json: { visibility: 'public' } });
+        assert.strictEqual(upd.status, 200, upd.text.slice(0, 200));
+        assert.strictEqual((await activities()).length, before + 1, 'becoming public counted exactly once across editor and share paths');
+    });
+
+    await check('the due scheduled path rechecks blog status: a suspended blog queues nothing', async () => {
+        const post = await mkDraft('Suspended one');
+        const when = new Date(t.clock.now() + 10 * 60 * 1000).toISOString();
+        assert.strictEqual((await t.get(`/api/v1/posts/${post.id}/schedule`, { as: fay, json: { at: when } })).status, 201);
+        const before = (await activities()).length;
+        await db.prepare("UPDATE blogs SET status = 'suspended' WHERE handle = 'fay'").run();
+        t.clock.advance(11 * 60 * 1000);
+        await t.ctx.worker.scheduleTick();
+        assert.strictEqual((await activities()).length, before, 'no activity while the blog is suspended');
+        await db.prepare("UPDATE blogs SET status = 'active' WHERE handle = 'fay'").run();
     });
 
     await t.close();
