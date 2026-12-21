@@ -50,12 +50,34 @@ if (process.env.OV_SKIP_BROWSER === '1' || !browser.findChrome()) {
                         assert.equal(facts.height, 0, 'the extra mobile link is hidden on desktop');
                     }
                 }
-                for (const theme of ['paper', 'vibe']) {
-                    await page.goto(app.base + '/write?ov-try=' + theme, { maxMs: 16000 });
-                    const href = await page.evaluate(
-                        "document.querySelector('.ovk-gone-ways a').getAttribute('href')"
-                    );
-                    assert.equal(href, '/auth/login?next=%2Fwrite', `guest editor at ${width}px in ${theme}`);
+                await page.goto(app.base + '/write', { maxMs: 16000 });
+                const guestLink = "document.querySelector('.ovk-gone-ways a').getAttribute('href')";
+                assert.equal(await page.evaluate(guestLink), '/auth/login?next=%2Fwrite', 'guest sign-in works without scripts');
+
+                const themedPage = await browser.openPage(chrome, context, { width, height: 844, block: ['https://*'] });
+                try {
+                    for (const id of ['paper', 'vibe']) {
+                        const { variables } = BUILTIN_THEMES.find(theme => theme.id === id);
+                        await themedPage.goto(app.base + '/write?ov-try=' + id, { maxMs: 16000 });
+                        const facts = await themedPage.evaluate(`(() => {
+                            const root = document.documentElement;
+                            const style = getComputedStyle(root);
+                            return {
+                                theme: root.dataset.ovTrying,
+                                background: style.getPropertyValue('--bg-primary').trim(),
+                                text: style.getPropertyValue('--text-primary').trim(),
+                                href: ${guestLink},
+                            };
+                        })()`);
+                        assert.deepEqual(facts, {
+                            theme: id,
+                            background: variables['--bg-primary'],
+                            text: variables['--text-primary'],
+                            href: '/auth/login?next=%2Fwrite',
+                        }, `guest editor at ${width}px applies the ${id} palette`);
+                    }
+                } finally {
+                    await themedPage.close();
                 }
             } finally {
                 await page.close();
@@ -65,7 +87,7 @@ if (process.env.OV_SKIP_BROWSER === '1' || !browser.findChrome()) {
         const signedInHome = await app.get('/', { as: reviewer });
         assert.doesNotMatch(signedInHome.text, /class="bh-start-mobile"/);
         assert.match(signedInHome.text, /href="\/write"/);
-        console.log('mobile-write-real-chrome: public mobile CTA uses the login return path and primary button');
+        console.log('mobile-write-real-chrome: mobile CTA, guest sign-in without scripts, and Paper/Vibe on the guest editor');
     } finally {
         if (chrome) await chrome.close();
         await app.close();
