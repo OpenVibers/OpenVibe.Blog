@@ -286,7 +286,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
     // Patch notes v2 (server/patch-notes/index.js): refuses a publish the reviewer's checks block.
     let publishGate = null;
     async function validatePublication(post, rev) {
-        const template = require('../patch-notes/slop').templateIssues({ title: rev.fields.title, dek: rev.fields.summary, body: rev.content });
+        const { tags } = await publication.termsOf(post);
+        const series = post.series_id ? await blogs.seriesById(post.series_id) : null;
+        const patchNotes = [...tags, series?.title].some((label) => /^patch[\s_-]+notes$/i.test(String(label || '').trim()));
+        const template = require('../patch-notes/slop').templateIssues({ title: rev.fields.title, dek: rev.fields.summary, body: rev.content }, { patchNotes });
         if (template.length) throw new ApiError(409, 'post.patch_template', template[0].message);
         await devblogReview(post, rev);
         const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));

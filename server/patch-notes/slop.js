@@ -82,11 +82,25 @@ function withoutSourced(text) {
         .replace(/^##\s+What's next[\s\S]*?(?=^##\s|(?![\s\S]))/gim, ' ');
 }
 
-/** The prose of a Markdown body: sourced sections, fenced code, inline code, link URLs and HTML are not prose. */
+function withoutQuotedBlocks(text) {
+    let fence = null;
+    return String(text || '').split('\n').map((line) => {
+        const marker = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+        if (fence) {
+            if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+            return '';
+        }
+        if (/^\s*>/.test(line)) return '';
+        if (marker) { fence = marker[1]; return ''; }
+        return line;
+    }).join('\n');
+}
+
+/** The prose of a Markdown body excludes quotes, source lists, code, URLs and markup. */
 function proseOf(body) {
-    return withoutSourced(body)
+    return withoutSourced(withoutQuotedBlocks(body))
         .replace(/<details[\s\S]*?<\/details>/gi, ' ')
-        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/<blockquote\b[^>]*>[\s\S]*?<\/blockquote>/gi, ' ')
         .replace(/`[^`\n]*`/g, ' ')
         .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')

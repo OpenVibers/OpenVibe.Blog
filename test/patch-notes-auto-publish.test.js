@@ -17,7 +17,8 @@ const entry = (service, sha, subject, day) => ({
 (async () => {
     const t = await boot({ aiDrafts: {
         enabled: true,
-        rawDraft: async (_viewer, _blog, { sources }) => {
+        rawDraft: async (_viewer, _blog, { sources }, { beforeDispatch }) => {
+            await beforeDispatch?.();
             const signIn = sources.some((s) => /sign-in module/.test(s.title));
             return {
                 workflow: { id: 'blog.draft_post', runId: 'test-auto-publish' },

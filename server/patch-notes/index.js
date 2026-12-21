@@ -110,16 +110,18 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             audience: 'OpenVibe members and contributors, many on a phone', sources: sourcesFor(list, samples),
         };
         if (!writerAvailable(useAi)) return { reason: 'writer_unavailable' };
-        if (automaticDay) {
+        let waiting = false;
+        const beforeDispatch = automaticDay ? async () => {
             const now = store.now();
             const reservation = await q.reserveProse.get(automaticDay, now + PROSE_RETRY_MS, MAX_PROSE_ATTEMPTS, now);
-            if (!reservation) return { reason: 'writer_retry_wait' };
-        }
+            waiting = !reservation;
+            if (waiting) throw new Error('Automatic patch notes draft is waiting for its next attempt');
+        } : undefined;
         let ai;
         try {
-            ai = await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, brief, { traceparent });
+            ai = await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, brief, { traceparent, beforeDispatch });
         } catch {
-            return { reason: 'writer_failed' };
+            return { reason: waiting ? 'writer_retry_wait' : 'writer_failed' };
         }
         if (ai?.synthetic || !ai?.workflow?.runId) return { reason: 'writer_missing_prose' };
         const output = ai.output || {};

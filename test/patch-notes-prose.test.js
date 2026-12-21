@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { createAiDrafts } = require('../server/domain/ai-drafts');
 const { scan } = require('../server/patch-notes/slop');
 const { changeListOf } = require('../server/patch-notes/draft');
 const { boot, check, done } = require('./helpers/boot');
@@ -19,7 +20,8 @@ const cleanCopy = {
         }
         for (const body of ['To see it, open Live and pick a clip.', 'Two changes on Chat let us keep the thread in view.',
             'The short version, then the details. We kept your conversation next to the clip.',
-            `We kept chat in view while you browse clips.\n\n<details>${legacyCopy}</details>`]) {
+            `We kept chat in view while you browse clips.\n\n<details>${legacyCopy}</details>`,
+            `We kept chat in view while you browse clips.\n\n> ${legacyCopy}\n\n~~~text\n${legacyCopy}\n~~~`]) {
             assert.deepEqual(scan({ body }).blocking, [], body);
         }
         assert.ok(scan({ body: '- Live: 2\n- Run: 1' }).blocking.length);
@@ -27,10 +29,13 @@ const cleanCopy = {
 
     let calls = 0;
     let result = 'throw';
+    let actualWriter;
     const log = [];
     const writer = {
         enabled: false,
-        rawDraft: async () => {
+        rawDraft: async (viewer, blog, input, options) => {
+            if (actualWriter) return actualWriter.rawDraft(viewer, blog, input, options);
+            await options.beforeDispatch?.();
             calls++;
             if (result === 'throw') throw new Error('transient');
             return { workflow: { id: 'blog.draft_post', runId: 'test-patch-prose' }, output: result };
@@ -52,6 +57,45 @@ const cleanCopy = {
         const pipeline = { kind: 'service', service: 'svc:patch-notes', origin: 'patch-notes', subject: t.official.subject };
         const blog = await t.ctx.blogs.ensureOfficial();
         const file = () => t.ctx.patchNotes.draftPending({ bounded: true });
+        await check('OAuth failures do not spend the writer budget, and recovery survives a restart', async () => {
+            const day = '2026-09-01';
+            const hash = 'a'.repeat(40);
+            let authorized = false;
+            let sent = 0;
+            const fetchImpl = async (url, options) => {
+                if (new URL(url).pathname === '/oauth/token') {
+                    return authorized ? Response.json({ access_token: 'fixture', expires_in: 300 }) : Response.json({}, { status: 503 });
+                }
+                assert.equal(new URL(url).hostname, 'writer.test');
+                if (options.method === 'GET') return Response.json({ citations: [] });
+                sent++;
+                return Response.json({ run: { id: 'test-patch-oauth', status: 'succeeded', workflow: { key: 'blog.draft_post' }, output: cleanCopy } }, { status: 201 });
+            };
+            const initWriter = () => createAiDrafts({ ...t.ctx, config: { ...t.ctx.config, aiUrl: 'http://writer.test' }, fetchImpl });
+            actualWriter = initWriter();
+            writer.enabled = true;
+            try {
+                await addEntry(hash, `${day}T02:00:00.000Z`);
+                const entry = (await t.ctx.changelog.pendingEntries()).find((e) => e.sha === hash);
+                const run = () => t.ctx.patchNotes.draftPending({ entries: [entry], bounded: true });
+                const attempts = () => db.prepare('SELECT attempts FROM blog_patch_prose_attempts WHERE day = ?').get(day);
+                for (let i = 0; i < 4; i++) {
+                    assert.equal((await run()).reason, 'writer_failed');
+                    t.clock.advance(3600000);
+                }
+                assert.equal(sent, 0);
+                assert.ok(!await attempts(), 'OAuth failures leave the ledger untouched');
+                authorized = true;
+                await t.restart();
+                actualWriter = initWriter();
+                assert.equal((await run()).created, true);
+                assert.equal(sent, 1);
+                assert.equal(Number((await attempts()).attempts), 1);
+            } finally {
+                actualWriter = null;
+                writer.enabled = false;
+            }
+        });
         await check('writer failures leave the day pending with a bounded persistent retry budget', async () => {
             await addEntry(sha, '2026-09-21T02:00:00.000Z');
             for (let i = 0; i < 5; i++) {
@@ -81,7 +125,7 @@ const cleanCopy = {
             assert.equal(Number((await ledger()).attempts), 4);
             assert.equal((await t.ctx.changelog.pendingEntries()).length, 1);
             assert.deepEqual(await t.ctx.patchNotes.autoPublish(), []);
-            assert.equal(Number((await db.prepare('SELECT COUNT(*) AS n FROM blog_patch_note_drafts').get()).n), 0);
+            assert.equal(Number((await db.prepare('SELECT COUNT(*) AS n FROM blog_patch_note_drafts').get()).n), 1, 'only the recovered OAuth fixture has a draft');
             result = cleanCopy;
             const accepted = await t.ctx.patchNotes.draftPending();
             assert.equal(accepted.created, true, 'a manual retry can recover');
@@ -142,13 +186,25 @@ const cleanCopy = {
             assert.match((await t.ctx.store.scheduler.jobs(post.id))[0].lastError, /old patch notes template/);
 
             const genuine = await t.ctx.posts.create({ kind: 'user', subject: member.subject }, memberBlog, {
-                title: 'Two changes on Chat we love', body: 'To see it, open a clip and look for the conversation beside the video.',
+                title: 'Two changes on Chat we love',
+                body: `To see it, open a clip and look for the conversation beside the video.\n\n> ${legacyCopy}\n\n~~~text\n${legacyCopy}\n~~~`,
+                tags: ['patch-notes'],
             });
             const accepted = await t.get(`/api/v1/posts/${genuine.post.id}/schedule`, { as: member, json: { at: t.clock.now() + 60000 } });
             assert.equal(accepted.status, 201, accepted.text);
             t.clock.advance(60000);
             await t.ctx.worker.scheduleTick();
             assert.equal((await t.ctx.posts.get(genuine.post.id)).state, 'published');
+            const counts = await t.ctx.posts.create({ kind: 'user', subject: member.subject }, memberBlog, {
+                title: 'The weekly list', body: '- Live: 2\n- Run: 1', series: 'Patch notes',
+            });
+            assert.equal((await t.get(`/api/v1/posts/${counts.post.id}/publish`, { as: member, json: {} })).status, 409);
+            const due = t.clock.now() + 60000;
+            assert.equal((await t.get(`/api/v1/posts/${counts.post.id}/schedule`, { as: member, json: { at: due } })).status, 409);
+            await t.ctx.store.scheduler.schedule({ entityId: counts.post.id, action: 'publish', runAt: due, revision: 1 });
+            t.clock.advance(60000);
+            await t.ctx.worker.scheduleTick();
+            assert.equal((await t.ctx.posts.get(counts.post.id)).published_revision, null);
             assert.equal((await t.get(`/@${memberBlog.handle}/${post.slug}`)).status, 404);
         });
 

@@ -20,6 +20,11 @@ const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : null; };
 
 (async () => {
+    if (args.includes('--no-ai') && ['--rewrite-archive', '--publish-waiting'].some((flag) => args.includes(flag))) {
+        console.error('--no-ai cannot be combined with --rewrite-archive or --publish-waiting');
+        process.exitCode = 1;
+        return;
+    }
     const { ctx } = await createApp();
     try {
         const reason = opt('reason') || 'manual';
