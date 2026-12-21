@@ -1,12 +1,16 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { createChangelog } = require('../server/changelog');
 const { createAiDrafts } = require('../server/domain/ai-drafts');
 const { scan } = require('../server/patch-notes/slop');
 const { changeListOf } = require('../server/patch-notes/draft');
 const { boot, check, done } = require('./helpers/boot');
 
 const legacyCopy = '2 changes on Live; each is in the full list below.';
+const countsTable = '| Site | Changes |\n| --- | ---: |\n| Live | 2 |\n| Run | 1 |';
+const sourceList = '## The full list\n\n<details>\n<summary>The commits behind these stories</summary>\n\n- Clips keep their conversation.\n</details>';
 const cleanCopy = {
     title: 'Keep the conversation in view',
     dek: 'We kept chat next to the clip so you can watch the moment and see what everyone was saying.',
@@ -20,11 +24,54 @@ const cleanCopy = {
         }
         for (const body of ['To see it, open Live and pick a clip.', 'Two changes on Chat let us keep the thread in view.',
             'The short version, then the details. We kept your conversation next to the clip.',
-            `We kept chat in view while you browse clips.\n\n<details>${legacyCopy}</details>`,
+            `We kept chat in view while you browse clips.\n\n<details><summary>Quoted sources</summary>${legacyCopy}</details>`,
             `We kept chat in view while you browse clips.\n\n> ${legacyCopy}\n\n~~~text\n${legacyCopy}\n~~~`]) {
             assert.deepEqual(scan({ body }).blocking, [], body);
         }
         assert.ok(scan({ body: '- Live: 2\n- Run: 1' }).blocking.length);
+    });
+
+    await check('legacy composer and prose exemptions match the reader’s rendered blocks', () => {
+        const intro = 'We kept the conversation beside the clip while you watch.';
+        for (const body of [
+            `2 changes on **Live\nand Run**; each is in the full list below.`,
+            `<blockquote>\n${legacyCopy}\n</blockquote>`,
+            `~~~text example\n${legacyCopy}\n~~~~`,
+            `    > ${legacyCopy}`,
+            `<details>${legacyCopy}</details>`,
+        ]) assert.ok(scan({ body: intro + '\n\n' + body }).blocking.some((b) => b.code === 'slop.patch_template'), body);
+        for (const body of [sourceList, countsTable, '- Live — 2 changes\n- Run - 1 change',
+            '## Sources\n\n- [Read the complete changes](https://fixture.test/change)',
+            `> ${legacyCopy}\n\n~~~text\n${legacyCopy}\n~~~`]) {
+            assert.ok(scan({ body }).blocking.some((b) => b.code === 'slop.patch_counts'), body);
+        }
+        const copy = intro + '\n\n> > ' + legacyCopy + '\n\n~~~text\n' + legacyCopy + '\n~~~\n\n' + countsTable + '\n\n' + sourceList;
+        assert.deepEqual(scan({ body: copy }).blocking, []);
+    });
+
+    await check('retired CLI does not load or start the application, even when combined with another mode', () => {
+        const script = require.resolve('../scripts/patch-notes.js');
+        const stub = `
+            const Module = require('node:module');
+            const load = Module._load;
+            Module._load = function (request, ...rest) {
+                if (request === '../server/app') throw new Error('unexpected application startup');
+                return load.call(this, request, ...rest);
+            };
+            const script = ${JSON.stringify(script)};
+            process.argv = [process.execPath, script, ...process.argv.slice(1)];
+            require(script);
+        `;
+        for (const args of [['--rewrite-recent', '14'], ['--rewrite-recent=14'], ['--dry-run', '--rewrite-recent', '--no-ai']]) {
+            const out = spawnSync(process.execPath, ['-e', stub, '--', ...args], { encoding: 'utf8', timeout: 5000 });
+            assert.equal(out.status, 1, out.stderr);
+            assert.match(out.stderr, /--rewrite-recent is retired/);
+            assert.doesNotMatch(out.stderr, /unexpected application startup/);
+        }
+        const illegal = spawnSync(process.execPath, ['-e', stub, '--', '--publish-waiting', '--no-ai'], { encoding: 'utf8', timeout: 5000 });
+        assert.equal(illegal.status, 1, illegal.stderr);
+        assert.match(illegal.stderr, /--no-ai cannot be combined/);
+        assert.doesNotMatch(illegal.stderr, /unexpected application startup/);
     });
 
     let calls = 0;
@@ -256,6 +303,112 @@ const cleanCopy = {
             assert.match(page.text, /conversation in view/);
             assert.doesNotMatch(page.text, /each is in the full list below/);
             assert.deepEqual((await t.ctx.patchNotes.templateArchive()).posts, []);
+        });
+        await check('all publication paths reject false prose and preserve actual quotes and fenced examples', async () => {
+            const member = t.network.addUser('patchnotesmatrix');
+            const viewer = { kind: 'user', subject: member.subject };
+            const { blog: memberBlog } = await t.ctx.blogs.ensureMemberBlog({ subject: member.subject, handle: 'patchnotesmatrix', title: 'A matrix reader' });
+            const intro = 'We kept the conversation beside the clip while you watch.';
+            const cases = [
+                ['wrapped template', intro + '\n\n2 changes on Live\nand Run; each is in the full list below.', {}, false],
+                ['displayed quote tags', `${intro}\n\n<blockquote>\n${legacyCopy}\n</blockquote>`, {}, false],
+                ['displayed malformed fence', `${intro}\n\n~~~text example\n${legacyCopy}\n~~~~`, {}, false],
+                ['source-only', sourceList, { series: 'Patch notes' }, false],
+                ['dash counts', '## The weekly list\n\n- Live — 2 changes\n- Run — 1 change', { tags: ['patch-notes'] }, false],
+                ['table counts', countsTable, { series: 'Patch notes' }, false],
+                ['real prose, quotes, fences and a table', `${intro}\n\n> > ${legacyCopy}\n\n~~~text\n${legacyCopy}\n~~~\n\n${countsTable}`, { tags: ['patch-notes'] }, true],
+                ['unlabelled ordinary table', countsTable, {}, true],
+            ];
+            for (const [label, body, terms, allow] of cases) {
+                const create = async (route) => (await t.ctx.posts.create(viewer, memberBlog, {
+                    title: `Reader copy for ${label} (${route})`, visibility: 'public', body, ...terms,
+                })).post;
+                const immediate = await create('publish');
+                const schedule = await create('schedule');
+                const oldJob = await create('due');
+                const at = t.clock.now() + 60000;
+                const responses = await Promise.all([
+                    t.get(`/api/v1/posts/${immediate.id}/publish`, { as: member, json: {} }),
+                    t.get(`/api/v1/posts/${schedule.id}/schedule`, { as: member, json: { at } }),
+                ]);
+                assert.deepEqual(responses.map((r) => r.status), allow ? [200, 201] : [409, 409], label);
+                if (!allow) assert.deepEqual(responses.map((r) => r.json().code), ['post.patch_template', 'post.patch_template'], label);
+                await t.ctx.store.scheduler.schedule({ entityId: oldJob.id, action: 'publish', runAt: at, revision: 1 });
+                t.clock.advance(60000);
+                await t.ctx.worker.scheduleTick();
+                assert.equal((await t.ctx.posts.get(oldJob.id)).state, allow ? 'published' : 'draft', label);
+                const page = await t.get(`/@${memberBlog.handle}/${immediate.slug}`);
+                assert.equal(page.status, allow ? 200 : 404, label);
+                if (allow && body.startsWith(intro)) {
+                    assert.match(page.text, /<blockquote>/);
+                    assert.match(page.text, /<pre><code class="language-text">/);
+                    assert.match(page.text, /class="md-table"/);
+                }
+            }
+        });
+
+        await check('the automatic writer cannot turn a count table or sources into a post', async () => {
+            const date = '2026-09-19T02:00:00.000Z';
+            for (const [i, body_markdown] of [countsTable, sourceList, '- Live — 2 changes\n- Run — 1 change'].entries()) {
+                const hash = String(i + 1).repeat(40);
+                await addEntry(hash, date);
+                const entry = (await t.ctx.changelog.pendingEntries()).find((e) => e.sha === hash);
+                result = { ...cleanCopy, body_markdown };
+                const drafted = await t.ctx.patchNotes.draftPending({ entries: [entry], bounded: true });
+                assert.equal(drafted.created, false);
+                assert.ok((await t.ctx.changelog.pendingEntries()).some((e) => e.sha === hash));
+                await db.prepare('DELETE FROM changelog_entries WHERE id = ?').run(entry.id);
+                t.clock.advance(3600000);
+            }
+            assert.equal(Number((await db.prepare('SELECT attempts FROM blog_patch_prose_attempts WHERE day = ?').get('2026-09-19')).attempts), 3);
+            const exact = '## The full list';
+            const fence = '~~~text\n' + exact + '\n' + legacyCopy + '\n~~~';
+            const hash = '4'.repeat(40);
+            await addEntry(hash, date);
+            result = { ...cleanCopy, body_markdown: cleanCopy.body_markdown + '\n\n' + fence };
+            const entry = (await t.ctx.changelog.pendingEntries()).find((e) => e.sha === hash);
+            const good = await t.ctx.patchNotes.draftPending({ entries: [entry], bounded: true });
+            assert.equal(good.created, true, JSON.stringify(good));
+            assert.ok(good.doc.body.includes(fence), 'the writer retains the actual fenced example');
+            assert.ok(changeListOf(good.doc.body).includes(hash));
+            result = cleanCopy;
+        });
+
+        await check('aging drains all release days without weakening the minimum gap or per-day attempt cap', async () => {
+            const dayMs = 86400000;
+            const at = t.clock.now();
+            const aged = Array.from({ length: 5 }, (_, i) => ({
+                hash: 'd'.repeat(38) + i + 'a', date: new Date(at - (30 - i) * dayMs).toISOString(),
+            }));
+            const blocked = { hash: 'f'.repeat(39) + '2', date: new Date(at - 31 * dayMs).toISOString() };
+            const recent = { hash: 'e'.repeat(39) + '2', date: new Date(at).toISOString() };
+            for (const { hash, date } of [blocked, ...aged, recent]) await addEntry(hash, date);
+            const day = blocked.date.slice(0, 10);
+            await db.prepare('INSERT INTO blog_patch_prose_attempts(day, attempts, retry_after) VALUES (?, 4, ?)').run(day, at - 1);
+            const config = { ...t.ctx.config, changelog: {
+                ...t.ctx.config.changelog, batchSize: 40, maxAgeMs: dayMs, minGapMs: 3600000,
+            } };
+            const cl = createChangelog({
+                ...t.ctx, config, patchNotes: { draftPending: (opts) => t.ctx.patchNotes.draftPending(opts) },
+                fetchImpl: async (url) => {
+                    assert.ok(new URL(url).pathname.startsWith('/api/v1/registry/'), url);
+                    return Response.json([]);
+                },
+            });
+            result = cleanCopy;
+            const before = calls;
+            for (const { hash, date } of aged) {
+                const out = await cl.tick();
+                assert.ok(out?.created, JSON.stringify(out));
+                assert.deepEqual((await t.ctx.changelog.entriesOf(out.post.id)).map((entry) => entry.sha), [hash]);
+                assert.equal(Number((await db.prepare('SELECT attempts FROM blog_patch_prose_attempts WHERE day = ?').get(date.slice(0, 10))).attempts), 1);
+                assert.equal(await cl.tick(), null, 'the next older day waits for the existing gap');
+                t.clock.advance(3600000);
+            }
+            assert.equal(await cl.tick(), null, 'the recent tail is not old enough');
+            assert.equal(calls - before, 5);
+            assert.deepEqual((await t.ctx.changelog.pendingEntries()).map((e) => e.sha), [blocked.hash, recent.hash]);
+            assert.equal(Number((await db.prepare('SELECT attempts FROM blog_patch_prose_attempts WHERE day = ?').get(day)).attempts), 4);
         });
     } finally {
         await t.close();

@@ -1,8 +1,8 @@
 'use strict';
 const { build } = require('./stories');
 const shotsMod = require('./shots');
-const { briefFor, mergeAi, fullList, changeListOf } = require('./draft');
-const { proseOf, templateIssues } = require('./slop');
+const { briefFor, mergeAi, writerBody, fullList, changeListOf } = require('./draft');
+const { hasNarrative, templateIssues } = require('./slop');
 const { headline, sentenceCase } = require('./text');
 const review = require('./review');
 const { createVoiceCards } = require('./voice');
@@ -128,10 +128,8 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const title = sentenceCase(headline(clean(output.title, 200)), list);
         const dek = clean(output.dek, 400);
         const tags = ['patch-notes', ...(Array.isArray(output.tags) ? output.tags.map((t) => clean(t, 50)).filter(Boolean) : [])].slice(0, 8);
+        if (!title || !dek || !hasNarrative(writerBody(output.body_markdown))) return { reason: 'writer_missing_prose' };
         const body = mergeAi(output.body_markdown, originalList || fullList(map), card);
-        const opening = proseOf(body.split(/^##\s+The full list|<details/i)[0])
-            .split('\n').find((line) => line.trim() && !/^\s*(?:#|[-*]|—|\d+\.)/.test(line));
-        if (!title || !dek || !opening || !/[a-z\p{L}]{2}/iu.test(opening)) return { reason: 'writer_missing_prose' };
 
         const authorship = { mode: 'ai', workflow: ai.workflow, source: { label: 'Commit messages from the OpenVibers repositories on GitHub' } };
         const checks = await review.evaluate({

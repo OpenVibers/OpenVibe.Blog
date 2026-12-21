@@ -311,7 +311,8 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
         if (sinceLast < c.minGapMs) return { due: false, reason: 'too soon after the last post' };
         if (list.length >= c.batchSize) return { due: true, reason: 'batch' };
         if (list.some((e) => e.major) && at - newest >= c.quietMs) return { due: true, reason: 'major' };
-        if (list.length >= 5 && at - oldest >= c.maxAgeMs) return { due: true, reason: 'age' };
+        // Each tick takes one release day. The last few old days must not wait for a new batch.
+        if (at - oldest >= c.maxAgeMs) return { due: true, reason: 'age' };
         return { due: false, reason: 'waiting' };
     }
 

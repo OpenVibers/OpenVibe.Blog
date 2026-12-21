@@ -14,17 +14,21 @@
  *
  * Runs with the service's environment (DATABASE_URL, OV_OAUTH_CLIENT_SECRET, OV_AI_INTERNAL_URL) and its outbox.
  */
-const { createApp } = require('../server/app');
-
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : null; };
 
 (async () => {
+    if (args.some((arg) => arg === '--rewrite-recent' || arg.startsWith('--rewrite-recent='))) {
+        console.error('--rewrite-recent is retired. Use --template-archive to list candidates, then --rewrite <post-id> to prepare a revision.');
+        process.exitCode = 1;
+        return;
+    }
     if (args.includes('--no-ai') && ['--rewrite-archive', '--publish-waiting'].some((flag) => args.includes(flag))) {
         console.error('--no-ai cannot be combined with --rewrite-archive or --publish-waiting');
         process.exitCode = 1;
         return;
     }
+    const { createApp } = require('../server/app');
     const { ctx } = await createApp();
     try {
         const reason = opt('reason') || 'manual';
@@ -88,11 +92,11 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
         console.error(`[patch-notes] ${err.message}`);
         process.exitCode = 1;
     } finally {
-        // 12-13: and whatever happens next, out within 15 seconds. Twice a finished --rewrite-recent printed its answer
+        // 12-13: and whatever happens next, out within 15 seconds. Twice a finished rewrite printed its answer
         // and then sat idle for 90 minutes (the close below and process.exit never ran to the end); a plain timer does.
         setTimeout(() => process.exit(process.exitCode || 0), 15000);
         // The pool's end waits for every borrowed connection; one never given back held the process for an hour on
-        // 11-29 (--rewrite-recent had finished; the sharing loops kept logging against the closed pool). Five seconds,
+        // 11-29 (the rewrite had finished; the sharing loops kept logging against the closed pool). Five seconds,
         // then out.
         await require('../server/one-off').closeWithin(() => ctx.store.close(), 5000);
     }

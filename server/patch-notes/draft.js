@@ -88,8 +88,21 @@ function briefFor({ map, voice, blog, recent = [] }) {
 /** Drop metadata and any change list echoed by the writer. */
 function writerBody(input) {
     let body = String(input || '').replace(/\r\n/g, '\n').trim().replace(/^#\s+.+\n+/, '');
-    const cut = body.search(/^(?:##\s+(?:Under the hood|What's next|Thanks|The full list)\s*$|<details\b)/im);
-    if (cut >= 0) body = body.slice(0, cut);
+    // A literal source heading inside a valid code example is not the writer's change list.
+    let fence;
+    const lines = body.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (fence) {
+            if (line.match(/^ {0,3}(`{3,}|~{3,})\s*$/)?.[1].startsWith(fence)) fence = null;
+            continue;
+        }
+        fence = line.trimEnd().match(/^ {0,3}(`{3,}|~{3,})\s*[\w+#.-]{0,32}$/)?.[1];
+        if (!fence && /^(?:##\s+(?:Under the hood|What's next|Thanks|The full list)\s*$|<details\b)/i.test(line)) {
+            body = lines.slice(0, i).join('\n');
+            break;
+        }
+    }
     return body.replace(/\n*—\s*the OpenVibe crew\s*$/i, '').trim();
 }
 
@@ -106,4 +119,4 @@ function mergeAi(aiBody, list, voice) {
     return [body, list, signoff].join('\n\n');
 }
 
-module.exports = { briefFor, mergeAi, fullList, changeListOf };
+module.exports = { briefFor, mergeAi, writerBody, fullList, changeListOf };

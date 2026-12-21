@@ -129,25 +129,83 @@ function phrasesIn(text) {
     return out;
 }
 
-// Match the stock two-sentence opening and the count-only story sentence from the retired
-// composer. Short fragments such as "to see it, open" are also normal editorial prose.
+// Check the safe HTML the post reader actually gets, not a second Markdown parser:
+// soft-wrapped prose still forms one sentence, while real code, quotes and source folds are not prose.
+const OMITTED_BLOCKS = new Set(['blockquote', 'pre', 'code', 'details', 'figure']);
+const TEXT_BLOCKS = new Set(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'th', 'td', 'dt', 'dd']);
+const ENTITY_TEXT = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+const plain = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ENTITY_TEXT[e])
+    .replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
+
+function renderedBlocks(body) {
+    const { html } = require('../render/blocks').renderBody(body);
+    const blocks = [];
+    const omitted = [];
+    let link = false;
+    let block;
+    const finish = () => {
+        if (!block) return;
+        blocks.push({ ...block, text: plain(block.text), outsideLink: plain(block.outsideLink) });
+        block = null;
+    };
+    // This reads only renderer output (user input and attribute values are already escaped).
+    for (const [, end, tag, text] of html.matchAll(/<(\/?)([a-z][\w-]*)\b[^>]*>|([^<]+)/gi)) {
+        if (!tag) {
+            if (!omitted.length && block) {
+                block.text += text;
+                if (!link) block.outsideLink += text;
+            }
+            continue;
+        }
+        if (OMITTED_BLOCKS.has(tag)) {
+            if (end) {
+                if (omitted[omitted.length - 1] === tag) omitted.pop();
+            } else {
+                if (!omitted.length && block && tag === 'code') {
+                    block.text += ' ';
+                    if (!link) block.outsideLink += ' ';
+                }
+                omitted.push(tag);
+            }
+            continue;
+        }
+        if (omitted.length) continue;
+        if (tag === 'a') link = !end;
+        else if (TEXT_BLOCKS.has(tag)) {
+            if (!end) { finish(); block = { tag, text: '', outsideLink: '' }; }
+            else if (block?.tag === tag) finish();
+        } else if (tag === 'br' && block) {
+            block.text += ' ';
+            if (!link) block.outsideLink += ' ';
+        }
+    }
+    finish();
+    return blocks;
+}
+
+// Match the retired composer. Short fragments such as "to see it, open" are normal copy.
 const TEMPLATE_RE = /\b(?:(?:one change|\d[\d,]* changes) worth a look this round\.\s+the short version,? then the details\.|(?:one change|\d[\d,]* changes) on [^\n;]+;\s+each is in the full list below\.)/gi;
-const ROSTER_LINE = /^(?:(?:on\s+)?\d[\d,]*\s+(?:sites?|changes?|commits?|updates?|fixes?)\s*:\s*.+|[\w. -]{1,60}\s*:\s*\d[\d,]*(?:\s+(?:changes?|commits?|updates?|fixes?))?|\d[\d,]*\s+(?:changes?|commits?|updates?|fixes?)(?:\s+(?:across|in|to|for)\s*.+)?)\.?$/i;
+const ROSTER_LINE = /^(?:(?:on\s+)?\d[\d,]*\s+(?:sites?|changes?|commits?|updates?|fixes?)\s*:\s*.+|[\w. -]{1,60}(?:\s*[:—–]\s*|\s+-\s+)\d[\d,]*(?:\s+(?:changes?|commits?|updates?|fixes?))?|\d[\d,]*\s+(?:changes?|commits?|updates?|fixes?)(?:\s+(?:across|in|to|for)\s*.+)?)\.?$/i;
+const narrative = ({ tag, text, outsideLink }) => (tag === 'p' || tag === 'li')
+    && /\p{L}{2}/u.test(outsideLink.replace(/<[^>]+>/g, ' '))
+    && !/^\s*[—–]\s*(?:the\s+)?OpenVibe crew\b/i.test(text)
+    && !ROSTER_LINE.test(text.replace(/^[—–-]\s+/, ''));
+
+function hasNarrative(body) { return renderedBlocks(body).some(narrative); }
 
 function templateIssues({ title = '', dek = '', body = '' } = {}, { patchNotes = false } = {}) {
     const issues = [];
-    for (const [where, text] of [['title', title], ['dek', dek], ['body', body]]) {
-        const prose = proseOf(text).replace(/[*_]/g, '');
+    const blocks = renderedBlocks(body);
+    const fields = [['title', plain(String(title).replace(/[*_]/g, ''))], ['dek', plain(String(dek).replace(/[*_]/g, ''))],
+        ['body', blocks.map((block) => block.text).join('\n')]];
+    for (const [where, prose] of fields) {
         for (const match of prose.matchAll(TEMPLATE_RE)) {
             issues.push({ code: 'slop.patch_template', where, phrase: match[0], line: lineAt(prose, match.index),
                 message: 'This line repeats the old patch notes template. Say what changed for the reader.' });
         }
     }
-    const lines = proseOf(body).split('\n')
-        .map((line) => line.trim().replace(/^(?:[-*]|\d+\.)\s+/, '').replace(/[*_]/g, ''))
-        .filter((line) => line && !/^#{1,6}\s|^—/.test(line));
-    if (patchNotes && lines.length && lines.every((line) => ROSTER_LINE.test(line))) {
-        issues.push({ code: 'slop.patch_counts', where: 'body', message: 'The body lists counts and sites. Tell the reader what changed.' });
+    if (patchNotes && !blocks.some(narrative)) {
+        issues.push({ code: 'slop.patch_counts', where: 'body', message: 'Tell the reader what changed, outside the counts, sources and quotes.' });
     }
     return issues;
 }
@@ -213,4 +271,4 @@ function scan({ title = '', dek = '', body = '', tags = [], captions = [] } = {}
     return { blocking, warnings };
 }
 
-module.exports = { scan, templateIssues, phrasesIn, structuresIn, proseOf, withoutSourced, BANNED, REWRITES };
+module.exports = { scan, templateIssues, hasNarrative, phrasesIn, structuresIn, proseOf, withoutSourced, BANNED, REWRITES };
