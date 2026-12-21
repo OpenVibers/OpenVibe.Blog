@@ -185,27 +185,52 @@ function renderedBlocks(body) {
 
 // Match the retired composer. Short fragments such as "to see it, open" are normal copy.
 const TEMPLATE_RE = /\b(?:(?:one change|\d[\d,]* changes) worth a look this round\.\s+the short version,? then the details\.|(?:one change|\d[\d,]* changes) on [^\n;]+;\s+each is in the full list below\.)/gi;
-const COUNT_WORD = '(?:changes?|commits?|updates?|fix(?:es)?|sites?)';
-const COUNT = '\\d[\\d,]*';
-const SITE_LABEL = '[\\p{L}\\p{N}.& /-]{1,60}';
-const ROSTER_LINE = new RegExp(`^(?:(?:on\\s+)?${COUNT}\\s+${COUNT_WORD}\\s*:\\s*.+`
-    + `|${SITE_LABEL}(?:\\s*[:—–]\\s*|\\s+-\\s+)${COUNT}(?:\\s+${COUNT_WORD})?`
-    + `|${COUNT}\\s+${COUNT_WORD}(?:\\s+(?:across|in|to|for)\\s+.+)?)\\.?$`, 'iu');
-const COUNT_FRAGMENT = new RegExp(`^(?:${COUNT}\\s+(?:${SITE_LABEL}\\s+)?${COUNT_WORD}(?:\\s+(?:total|(?:across|in|on|to|for)\\s+${SITE_LABEL}))?`
-    + `|${COUNT}\\s+total`
-    + `|${SITE_LABEL}\\s*\\(\\s*${COUNT}(?:\\s+${COUNT_WORD})?(?:\\s+total)?\\s*\\))$`, 'iu');
-const CAPTION_SUBJECT = '(?:(?:the )?(?:full |complete )?(?:list|changes|details|updates|patch notes|release notes|highlights|sources|links)'
+const COUNT_WORD = '(?:changes?|commits?|updates?|fix(?:es)?|sites?|patch(?:es)?|items?)';
+const COUNT = '(?:\\d[\\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)';
+const WHERE = '(?:across|in|on|to|for)';
+const COUNT_ALONE = new RegExp(String.raw`^${COUNT}(?:\s+${COUNT_WORD})?(?:\s+total)?$`, 'iu');
+const COUNT_BREAKDOWN = new RegExp(String.raw`^${COUNT}\s+${COUNT_WORD}\s*:\s*(.+)$`, 'iu');
+const COUNT_FIELDS = [
+    String.raw`^${COUNT}(?:\s+${COUNT_WORD})?\s+${WHERE}\s+(.+)$`,
+    String.raw`^${COUNT}\s+(.+?)\s+${COUNT_WORD}$`,
+    String.raw`^(.+?)(?:\s*[:—–]\s*|\s+-\s+|\s+)${COUNT}(?:\s+${COUNT_WORD})?(?:\s+total)?$`,
+    String.raw`^(.+?)\s*\(\s*${COUNT}(?:\s+${COUNT_WORD})?(?:\s+total)?\s*\)$`,
+].map((pattern) => new RegExp(pattern, 'iu'));
+
+// A roster field is just a label, not the remainder of a sentence. A single
+// site/audience word or a multiword proper name fits; "Live lets you watch" does not.
+const PROPER_LABEL = /^\p{Lu}[\p{L}\p{N}.-]*(?:\s+\p{Lu}[\p{L}\p{N}.-]*){0,3}$/u;
+const countLabel = (s) => /^[\p{L}\p{N}][\p{L}\p{N}.-]*$/u.test(s) || PROPER_LABEL.test(s);
+const countField = (text) => COUNT_ALONE.test(text) || COUNT_FIELDS.some((re) => {
+    const field = re.exec(text);
+    return field && countLabel(field[1]);
+});
+
+function countSummary(text) {
+    const summary = text
+        .replace(/^(?:(?:today|this (?:week|round|release|month)),?\s+)?(?:(?:we(?:['’]ve| have)?|this release) (?:shipped|made|released|landed|added|pushed|rolled out|includes?)|there (?:are|were|was|is))\s+/i, '')
+        .replace(/\s+(?:today|this (?:week|round|release|month)|since (?:last week|the last release))$/i, '');
+    const breakdown = COUNT_BREAKDOWN.exec(summary);
+    const fragments = (breakdown?.[1] || summary).split(/[,;]\s+(?:(?:and|or)\s+)?|\s+(?:and|or|&|\/|\+)\s+/i);
+    return fragments.every((fragment, i) => countField(fragment)
+        || ((breakdown || i > 0) && PROPER_LABEL.test(fragment)));
+}
+
+const CAPTION_SUBJECT = "(?:(?:the |all (?:the )?|this (?:week|round|release|month)['’]s )?(?:full |complete )?"
+    + "(?:list|changes|details|updates|patch notes|release notes|highlights|sources|links|totals)"
     + "|what (?:we shipped|shipped|changed|landed|went out|is new)|what['’]s new)";
 const CAPTION_TIME = '(?:(?:for )?(?:today|this (?:week|round|release|month))|since (?:last week|the last release))';
-const GENERIC_CAPTION = new RegExp(`^(?:(?:here(?:['’]s| is| are) |(?:see|read|check out) |a (?:quick )?look at )?${CAPTION_SUBJECT}`
-    + `(?: ${CAPTION_TIME})?(?: (?:is |are )?(?:below|here))?|below (?:is|are) ${CAPTION_SUBJECT}(?: ${CAPTION_TIME})?)$`, 'i');
+const CAPTION_LOCATION = '(?:(?:is |are )?(?:listed |shown |provided |available )?(?:below|here)|follows?)';
+const GENERIC_CAPTION = new RegExp("^(?:for (?:details|more), )?(?:(?:(?:here|there)(?:['’]s| is| are) "
+    + "|(?:see|read|check out|scroll down (?:for|to (?:see|read|find))) |(?:below|following) (?:is|are) "
+    + "|(?:the )?(?:following (?:table|list)|(?:table|list) below) (?:lists|shows|contains) )?"
+    + "(?:a (?:quick )?(?:list|summary|rundown|look) (?:of|at) )?"
+    + CAPTION_SUBJECT + '(?: ' + CAPTION_TIME + ')?(?: ' + CAPTION_LOCATION + ')?(?: for (?:details|more))?)$', 'i');
 
 function hasEditorialSentence(text) {
     return text.split(/(?<=[.!?])\s+/).some((sentence) => {
         const line = sentence.replace(/^[—–-]\s+|[.!?:]+$/g, '').trim();
-        if (!/\p{L}{2}/u.test(line) || GENERIC_CAPTION.test(line) || ROSTER_LINE.test(line)) return false;
-        return !line.split(/[,;]\s+|\s+(?:and|&|\/|\+)\s+/i)
-            .every((fragment) => ROSTER_LINE.test(fragment) || COUNT_FRAGMENT.test(fragment));
+        return /\p{L}{2}/u.test(line) && !GENERIC_CAPTION.test(line) && !countSummary(line);
     });
 }
 
