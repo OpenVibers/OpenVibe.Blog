@@ -5,6 +5,7 @@ const browser = require('openvibe-shared/browser-harness');
 const { BUILTIN_THEMES } = require('openvibe-shared/builtin-themes');
 const { boot } = require('./helpers/boot');
 const { seedOfficialPost } = require('../server/seed');
+const { homeBody } = require('../server/render/home');
 
 if (process.env.OV_SKIP_BROWSER === '1' || !browser.findChrome()) {
     console.log('mobile-write-real-chrome: skipped (no Chrome)');
@@ -12,6 +13,8 @@ if (process.env.OV_SKIP_BROWSER === '1' || !browser.findChrome()) {
 }
 
 (async () => {
+    const signedOutHome = homeBody({ blog: { title: 'OpenVibe Blog' }, items: [], feeds: [] });
+    assert.match(signedOutHome, /class="bh-start-mobile"><a class="sc-btn sc-primary" href="\/auth\/login\?next=%2Fwrite"/);
     const app = await boot();
     let chrome;
     try {
