@@ -75,6 +75,29 @@ const MIN = 60_000;
             }
         });
 
+        await check('a suspended blog is absent even when its post remains public and published', async () => {
+            const another = t.network.addUser('suspendedtopicwriter');
+            const asOther = async (url, method, json, status) => {
+                const r = await t.get(url, { as: another, method, json });
+                assert.equal(r.status, status, r.text);
+                return r.json();
+            };
+            await asOther('/api/v1/blogs', 'POST', {}, 201);
+            const { post } = await asOther('/api/v1/blogs/suspendedtopicwriter/posts',
+                'POST', { title: 'Previously public', body: BODY, tags: ['Suspended blog marker'] }, 201);
+            await asOther('/api/v1/posts/' + post.id + '/publish', 'POST', {}, 200);
+            const visible = await get();
+            assert.ok(wire(visible, post.id));
+            const blog = await t.ctx.blogs.byHandle('suspendedtopicwriter');
+            assert.ok(blog);
+            await t.ctx.store.db.prepare("UPDATE blogs SET status = 'suspended' WHERE id = ?").run(blog.id);
+            assert.equal((await t.ctx.blogs.byHandle('suspendedtopicwriter')).status, 'suspended');
+            const hidden = await get({ 'If-None-Match': visible.headers.get('etag') });
+            assert.equal(hidden.status, 200);
+            assert.equal(producer(post.id), undefined);
+            assert.equal(wire(hidden, post.id), undefined);
+        });
+
         await check('the released producer keeps saved slug order and the new Shared wire takes the first sixteen', async () => {
             const res = await get();
             const saved = producer(manyTags.id).topics;
@@ -97,6 +120,83 @@ const MIN = 60_000;
             const tag = res.headers.get('etag');
             assert.equal((await get({ 'If-None-Match': tag })).status, 304);
         });
+
+        // Pausing author hydration lets an ordinary writer save after the feed has selected its rows.
+        // A response may represent that earlier snapshot, but must not mix its eligibility with later topics.
+        async function acrossFeedSelection(change) {
+            const people = t.ctx.people;
+            const many = people.many;
+            let entered, resume;
+            const selected = new Promise((resolve) => { entered = resolve; });
+            const wait = new Promise((resolve) => { resume = resolve; });
+            people.many = async function (...args) {
+                people.many = many;
+                entered();
+                await wait;
+                return many.apply(this, args);
+            };
+            const pending = get();
+            try {
+                await Promise.race([selected, pending.then(() => { throw new Error('Feed finished before author hydration'); })]);
+                await change();
+            } finally {
+                people.many = many;
+                resume();
+            }
+            return pending;
+        }
+
+        for (const audience of ['public', 'private', 'unlisted', 'members', 'withdrawn']) {
+            await check('feed uses one eligibility/topic snapshot across a public-to-' + audience + ' save', async () => {
+                const post = await make('Snapshot ' + audience, { tags: ['Before ' + audience] });
+                await publish(post);
+                const original = await get();
+                assertTopics(original, post, ['before-' + audience]);
+                const tag = original.headers.get('etag');
+                const originalItem = wire(original, post.id);
+                const originalOrder = original.json().items.map((item) => item.id);
+                const edit = (input) => asWriter('/api/v1/posts/' + post.id, 'PATCH', input, 200);
+
+                const during = await acrossFeedSelection(async () => {
+                    if (audience === 'withdrawn') {
+                        await asWriter('/api/v1/posts/' + post.id + '/unpublish', 'POST', {}, 200);
+                        await edit({ tags: ['After ' + audience] });
+                    } else {
+                        await edit({ visibility: audience, tags: ['After ' + audience] });
+                    }
+                });
+                assert.equal(during.status, 200);
+                assertTopics(during, post, ['before-' + audience]);
+                assert.equal(during.headers.get('etag'), tag, 'the in-flight feed still represents its previous snapshot');
+
+                const after = await get({ 'If-None-Match': tag });
+                if (audience === 'public') {
+                    assert.equal(after.status, topicsOnWire ? 200 : 304);
+                    const latest = await get();
+                    assertTopics(latest, post, ['after-public']);
+                    assert.equal(wire(latest, post.id).at, originalItem.at);
+                    assert.deepEqual(latest.json().items.map((item) => item.id), originalOrder);
+                } else {
+                    assert.equal(after.status, 200);
+                    assert.equal(producer(post.id), undefined);
+                    assert.equal(wire(after, post.id), undefined);
+                }
+                const latest = await get();
+                assert.equal((await get({ 'If-None-Match': latest.headers.get('etag') })).status, 304);
+
+                if (audience !== 'public') {
+                    const stillHidden = await acrossFeedSelection(async () => {
+                        await edit({ visibility: 'public', tags: ['Restored ' + audience] });
+                        if (audience === 'withdrawn') await publish(post);
+                    });
+                    assert.equal(wire(stillHidden, post.id), undefined, 'a post absent from the selected rows stays absent');
+                    const restored = await get({ 'If-None-Match': latest.headers.get('etag') });
+                    assert.equal(restored.status, 200);
+                    assertTopics(restored, post, ['restored-' + audience]);
+                    assert.equal(wire(restored, post.id).at, originalItem.at);
+                }
+            });
+        }
 
         await check('topic-only edit preserves position and invalidates only serializers that can emit it', async () => {
             const prior = await get();

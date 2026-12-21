@@ -56,14 +56,14 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
     const revRefs = (rows) => rows.map((p) => ({ entityId: p.id, revision: p.published_revision }));
 
     /** List items for rows of published posts (possibly from several blogs): revisions in one query (no N+1), each post's tags in parallel. */
-    async function listItems(rows, { perBlogLinks = true } = {}) {
+    async function listItems(rows, { perBlogLinks = true, includeTerms = true } = {}) {
         const [who, revs, blogById] = await Promise.all([people.many(rows.map((p) => p.author_subject)), store.revisions.getMany(revRefs(rows)), blogsFor(rows)]);
         const out = await Promise.all(rows.map(async (post, i) => {
             const rev = revs[i];
             if (!rev) return null;
             const blog = blogById.get(post.blog_id);
             const person = who.get(post.author_subject);
-            const { tags, categories } = await termsView(post, blog, { networkTags: !perBlogLinks });
+            const { tags, categories } = includeTerms ? await termsView(post, blog, { networkTags: !perBlogLinks }) : { tags: [], categories: [] };
             // The hero art of a devblog is its card in a list: the block names a Media id, and the card
             // shows the picture when Media can deliver it.
             const tree = blocks.parse(rev.content);
