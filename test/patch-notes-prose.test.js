@@ -9,6 +9,8 @@ const { changeListOf } = require('../server/patch-notes/draft');
 const { boot, check, done } = require('./helpers/boot');
 
 const legacyCopy = '2 changes on Live; each is in the full list below.';
+const alsoShipped = '## Also shipped\n\n- ' + legacyCopy;
+const nextUp = '## What’s next\n\n- ' + legacyCopy;
 const countsTable = '| Site | Changes |\n| --- | ---: |\n| Live | 2 |\n| Run | 1 |';
 const sourceList = '## The full list\n\n<details>\n<summary>The commits behind these stories</summary>\n\n- Clips keep their conversation.\n</details>';
 const nonNarrative = [
@@ -22,12 +24,31 @@ const nonNarrative = [
     ['release totals as a sentence', 'We shipped 2 fixes in Live and 1 update in Run.'],
     ['generic narrated table', 'Below is a list of this week’s changes.\n\n' + countsTable],
     ['generic narrated fold', 'Scroll down for the full list.\n\n' + sourceList],
+    ['category counts', '- Live: 2 accessibility fixes\n- Run: 1 performance update'],
+    ['time-led totals', 'This week: 2 fixes on Live and 1 update in Run.'],
+    ['dated totals in front', 'Dec. 20, 2026: 2 accessibility fixes and 1 performance update.'],
+    ['dated totals in parentheses', 'We shipped 3 updates (2026-12-20).'],
+    ['inverted totals', 'Across Live and Run, we shipped 3 updates.'],
+    ['site totals only', 'We changed 2 sites this week.'],
+    ['only table directions', 'The changes are in the table below.\n\n' + countsTable],
+    ['only source directions', 'You can see all the changes below.\n\n' + sourceList],
+    ['only a sourced commit', alsoShipped],
+    ['only a sourced PR title', nextUp],
     ['quotes and fenced text alone', '> Clips keep the conversation nearby while you watch.\n\n~~~text\nThis is a code example.\n~~~'],
 ];
 const readerProse = [
     ['numeric lead in a paragraph', '2 changes in Live let moderators keep chat beside the clip while the queue catches up.'],
     ['numeric lead for readers', '2 fixes for viewers stop comments disappearing when the clip starts again.'],
+    ['short numeric prose with a modal', '2 people can update.'],
+    ['short numeric prose describing a real change', '2 tabs show updates.'],
     ['documented changes in a list', '- 2 fixes for viewers keep clips playing while you scroll.\n- Live 2 changes'],
+    ['numeric and dated reader result', 'Dec. 20, 2026: 2 fixes for viewers stop chat disappearing when a clip restarts.'],
+    ['editorial inverse with scope', 'Across Live and Run, we changed 2 screens so keyboard focus stays with the player.'],
+    ['table explains reader choice', 'The table now shows which clips keep their conversation while you watch.\n\n' + countsTable],
+    ['reader prose and quoted commit', 'Chat now stays beside the clip while you watch.\n\n' + alsoShipped],
+    ['reader prose and quoted PR', 'Chat now stays beside the clip while you watch.\n\n' + nextUp],
+    ['same-level editorial reset after quotes', "## What's next\n\n### Live\n\n- " + legacyCopy
+        + '\n\n## Watching clips\n\nChat now stays beside the clip while you watch.'],
     ['real prose with examples and sources', 'Clips now keep the conversation nearby while you watch.'
         + '\n\n> ' + legacyCopy + '\n\n~~~text\n' + legacyCopy + '\n~~~\n\n' + countsTable + '\n\n' + sourceList],
 ];
@@ -77,6 +98,11 @@ const cleanCopy = {
         }
         const copy = intro + '\n\n> > ' + legacyCopy + '\n\n~~~text\n' + legacyCopy + '\n~~~\n\n' + countsTable + '\n\n' + sourceList;
         assert.deepEqual(scan({ body: copy }).blocking, []);
+        const after = intro + '\n\n' + alsoShipped + '\n\n## Reader changes\n\n' + legacyCopy;
+        assert.ok(scan({ body: after }).blocking.some((b) => b.code === 'slop.patch_template'), 'the next editorial section is not exempt');
+        assert.ok(scan({ title: legacyCopy, body: intro + '\n\n' + nextUp }).blocking.some((b) => b.where === 'title'), 'metadata is not exempt');
+        assert.deepEqual(scan({ body: intro + '\n\n## What’s next\n\n### Clarifications\n\n- A new showcase for clips.\n- ' + legacyCopy }).blocking, [],
+            'nested attributed Markdown exempts both the old template and the existing filler list');
     });
 
     await check('retired CLI does not load or start the application, even when combined with another mode', () => {
@@ -337,7 +363,7 @@ const cleanCopy = {
         await check('all publication paths reject false prose and preserve actual quotes and fenced examples', async () => {
             // Exercise the real per-actor publication limiter without letting its unrelated
             // burst limit mask the editorial checks in this larger matrix.
-            const writers = await Promise.all(Array.from({ length: 4 }, async (_, i) => {
+            const writers = await Promise.all(Array.from({ length: 8 }, async (_, i) => {
                 const handle = 'patchnotesmatrix' + i;
                 const member = t.network.addUser(handle);
                 const { blog: memberBlog } = await t.ctx.blogs.ensureMemberBlog({ subject: member.subject, handle, title: 'A matrix reader' });
@@ -422,7 +448,9 @@ const cleanCopy = {
                 ...readerProse.map(([label, body]) => [label, body, true]),
             ];
             for (const [i, [label, body_markdown, allow]] of cases.entries()) {
-                const date = new Date(t.clock.now() - (40 + i) * 86400000).toISOString();
+                // Keep the attempts on distinct release days, away from the next test's 26–31-day window.
+                const age = 10 + i + (i >= 14 ? 11 : 0);
+                const date = new Date(t.clock.now() - age * 86400000).toISOString();
                 const hash = ('cabb' + i.toString(16)).padEnd(40, '0');
                 await addEntry(hash, date);
                 const entry = (await t.ctx.changelog.pendingEntries()).find((e) => e.sha === hash);
@@ -437,6 +465,10 @@ const cleanCopy = {
                         assert.ok((await t.ctx.changelog.pendingEntries()).some((e) => e.sha === hash), label);
                     } else {
                         assert.equal((await t.ctx.posts.get(drafted.post.id)).state, 'draft', label);
+                        if (/quoted commit|quoted PR|editorial reset/.test(label)) {
+                            assert.match(drafted.doc.body, /Chat now stays beside the clip while you watch\./, label);
+                            assert.ok(!drafted.doc.body.includes(legacyCopy), 'automatic prose keeps the editorial body and adds its own verified sources');
+                        }
                         const published = await t.ctx.patchNotes.autoPublish({ days: 60 });
                         assert.ok(published.some((row) => row.post === drafted.post.id && row.published), label);
                         assert.equal((await t.ctx.posts.get(drafted.post.id)).state, 'published', label);

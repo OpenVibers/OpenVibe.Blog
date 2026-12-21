@@ -87,23 +87,26 @@ function briefFor({ map, voice, blog, recent = [] }) {
 
 /** Drop metadata and any change list echoed by the writer. */
 function writerBody(input) {
-    let body = String(input || '').replace(/\r\n/g, '\n').trim().replace(/^#\s+.+\n+/, '');
-    // A literal source heading inside a valid code example is not the writer's change list.
+    const body = String(input || '').replace(/\r\n/g, '\n').trim().replace(/^#\s+.+\n+/, '');
+    const sourced = require('./slop').sourcedLines();
     let fence;
-    const lines = body.split('\n');
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
+    let sourceSection = false;
+    const kept = [];
+    for (const line of body.split('\n')) {
+        // Source headings inside a real code example do not change the
+        // section or begin the generated change list.
         if (fence) {
             if (line.match(/^ {0,3}(`{3,}|~{3,})\s*$/)?.[1].startsWith(fence)) fence = null;
+            if (!sourceSection) kept.push(line);
             continue;
         }
         fence = line.trimEnd().match(/^ {0,3}(`{3,}|~{3,})\s*[\w+#.-]{0,32}$/)?.[1];
-        if (!fence && /^(?:##\s+(?:Under the hood|What's next|Thanks|The full list)\s*$|<details\b)/i.test(line)) {
-            body = lines.slice(0, i).join('\n');
-            break;
-        }
+        sourceSection = sourced(line);
+        if (sourceSection) continue;
+        if (!fence && /^(?:##\s+(?:Under the hood|Thanks|The full list)\s*$|<details\b)/i.test(line)) break;
+        kept.push(line);
     }
-    return body.replace(/\n*—\s*the OpenVibe crew\s*$/i, '').trim();
+    return kept.join('\n').replace(/\n*—\s*the OpenVibe crew\s*$/i, '').trim();
 }
 
 function changeListOf(body) {

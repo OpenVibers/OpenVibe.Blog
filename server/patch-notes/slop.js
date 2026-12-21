@@ -72,14 +72,28 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const BANNED_RE = new RegExp(`(?<![\\w-])(?:${BANNED.map(escapeRe).join('|')})(?![\\w-])`, 'gi');
 const BANNED_SET = new Set(BANNED);
 
-/**
- * The sections that quote someone else: the full list, "Also shipped" (commit subjects) and "What's next"
- * (PR titles). A product name in them ("Showcase S2", "a token cap") is not the writer's filler.
- */
+// The two headings introduce attributed source names, not the writer's prose.
+const SOURCE_HEADING = /^(?:also shipped|what['’]s next)[:.!?]?$/i;
+function sourceScope() {
+    let level = null;
+    return (heading, text) => {
+        if (heading && (level === null || heading <= level)) level = SOURCE_HEADING.test(text) ? heading : null;
+        return level !== null;
+    };
+}
+
+// The writer's Markdown cleanup uses the same headings as the editorial check.
+function sourcedLines() {
+    const sourced = sourceScope();
+    return (line) => {
+        const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+        return sourced(heading?.[1].length, heading?.[2].replace(/[*_\x60]/g, '').trim());
+    };
+}
+
 function withoutSourced(text) {
-    return String(text || '')
-        .replace(/^##\s+Also shipped[\s\S]*?(?=^##\s|(?![\s\S]))/gim, ' ')
-        .replace(/^##\s+What's next[\s\S]*?(?=^##\s|(?![\s\S]))/gim, ' ');
+    const sourced = sourcedLines();
+    return String(text || '').split('\n').map((line) => sourced(line) ? '' : line).join('\n');
 }
 
 function withoutQuotedBlocks(text) {
@@ -98,9 +112,9 @@ function withoutQuotedBlocks(text) {
 
 /** The prose of a Markdown body excludes quotes, source lists, code, URLs and markup. */
 function proseOf(body) {
-    return withoutSourced(withoutQuotedBlocks(body))
+    return withoutSourced(withoutQuotedBlocks(body)
         .replace(/<details[\s\S]*?<\/details>/gi, ' ')
-        .replace(/<blockquote\b[^>]*>[\s\S]*?<\/blockquote>/gi, ' ')
+        .replace(/<blockquote\b[^>]*>[\s\S]*?<\/blockquote>/gi, ' '))
         .replace(/`[^`\n]*`/g, ' ')
         .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -180,21 +194,28 @@ function renderedBlocks(body) {
         }
     }
     finish();
-    return blocks;
+    const sourced = sourceScope();
+    return blocks.filter(({ tag, text }) => !sourced(/^h[1-6]$/.test(tag) ? Number(tag[1]) : null, text));
 }
 
 // Match the retired composer. Short fragments such as "to see it, open" are normal copy.
 const TEMPLATE_RE = /\b(?:(?:one change|\d[\d,]* changes) worth a look this round\.\s+the short version,? then the details\.|(?:one change|\d[\d,]* changes) on [^\n;]+;\s+each is in the full list below\.)/gi;
-const COUNT_WORD = '(?:changes?|commits?|updates?|fix(?:es)?|sites?|patch(?:es)?|items?)';
+const COUNT_WORD = '(?:changes?|commits?|updates?|fix(?:es)?|sites?|patch(?:es)?|items?|bugs?)';
 const COUNT = '(?:\\d[\\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)';
+// Short categories such as "accessibility fixes" are still just counts. The
+// anchor matters: "2 fixes for viewers keep chat in view" is not a category.
+const MODIFIER = '(?!(?:can|could|will|would|may|might|must|now|not|people|users|viewers|members'
+    + '|let|keep|show|share|play|open|save|read|publish|remove|display|see|find|get)\\b)[\\p{L}][\\p{L}-]*';
+const COUNT_NOUN = '(?:' + MODIFIER + '\\s+){0,2}' + COUNT_WORD;
 const WHERE = '(?:across|in|on|to|for)';
-const COUNT_ALONE = new RegExp(String.raw`^${COUNT}(?:\s+${COUNT_WORD})?(?:\s+total)?$`, 'iu');
-const COUNT_BREAKDOWN = new RegExp(String.raw`^${COUNT}\s+${COUNT_WORD}\s*:\s*(.+)$`, 'iu');
+const TOTAL = String.raw`${COUNT}(?:\s+${COUNT_NOUN})?(?:\s+total)?`;
+const COUNT_ALONE = new RegExp(String.raw`^${TOTAL}$`, 'iu');
+const COUNT_BREAKDOWN = new RegExp(String.raw`^(?:${COUNT}\s+${COUNT_NOUN}|(?:(?:release|weekly|overall)\s+)?totals?)\s*:\s*(.+)$`, 'iu');
 const COUNT_FIELDS = [
-    String.raw`^${COUNT}(?:\s+${COUNT_WORD})?\s+${WHERE}\s+(.+)$`,
-    String.raw`^${COUNT}\s+(.+?)\s+${COUNT_WORD}$`,
-    String.raw`^(.+?)(?:\s*[:—–]\s*|\s+-\s+|\s+)${COUNT}(?:\s+${COUNT_WORD})?(?:\s+total)?$`,
-    String.raw`^(.+?)\s*\(\s*${COUNT}(?:\s+${COUNT_WORD})?(?:\s+total)?\s*\)$`,
+    String.raw`^${COUNT}(?:\s+${COUNT_NOUN})?\s+${WHERE}\s+(.+)$`,
+    String.raw`^${COUNT}\s+(${MODIFIER}(?:\s+${MODIFIER}){0,3})\s+${COUNT_WORD}$`,
+    String.raw`^(.+?)(?:\s*[:—–]\s*|\s+-\s+|\s+)${TOTAL}$`,
+    String.raw`^(.+?)\s*\(\s*${TOTAL}\s*\)$`,
 ].map((pattern) => new RegExp(pattern, 'iu'));
 
 // A roster field is just a label, not the remainder of a sentence. A single
@@ -206,10 +227,23 @@ const countField = (text) => COUNT_ALONE.test(text) || COUNT_FIELDS.some((re) =>
     return field && countLabel(field[1]);
 });
 
+const MONTH = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?'
+    + '|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+const DAY = String.raw`\d{1,2}(?:st|nd|rd|th)?`;
+const DATE = String.raw`(?:\d{4}-\d{2}-\d{2}|${MONTH}\s+${DAY}(?:,?\s+\d{4})?|${DAY}\s+${MONTH}(?:\s+\d{4})?)`;
+const SPAN = String.raw`(?:today|yesterday|this (?:week|round|release|month)|last week|the last release|(?:the )?week of ${DATE}|${DATE})`;
+const DATED = String.raw`(?:on |as of |for |since )?${SPAN}`;
+const TIME_LEAD = new RegExp(String.raw`^${DATED}(?:\s*[:,—–]\s*|\s+)`, 'i');
+const TIME_TAIL = new RegExp(String.raw`(?:[\s,]+${DATED}|\s*\(${DATED}\))$`, 'i');
+const MONTH_DOT = new RegExp(String.raw`\b(${MONTH})\.(?=\s+\d{1,2}\b)`, 'gi');
+
 function countSummary(text) {
     const summary = text
-        .replace(/^(?:(?:today|this (?:week|round|release|month)),?\s+)?(?:(?:we(?:['’]ve| have)?|this release) (?:shipped|made|released|landed|added|pushed|rolled out|includes?)|there (?:are|were|was|is))\s+/i, '')
-        .replace(/\s+(?:today|this (?:week|round|release|month)|since (?:last week|the last release))$/i, '');
+        .replace(TIME_LEAD, '')
+        .replace(/^(?:across|in|on|for) [^,]+,\s+/i, '')
+        .replace(/^(?:(?:we(?:['’]ve| have)?|this release) (?:shipped|made|released|landed|added|pushed|rolled out|changed|fixed|updated|includes?)|there (?:are|were|was|is))\s+/i, '')
+        .replace(TIME_TAIL, '')
+        .replace(/\s+(?:were )?(?:shipped|made|released|landed|rolled out)$/i, '');
     const breakdown = COUNT_BREAKDOWN.exec(summary);
     const fragments = (breakdown?.[1] || summary).split(/[,;]\s+(?:(?:and|or)\s+)?|\s+(?:and|or|&|\/|\+)\s+/i);
     return fragments.every((fragment, i) => countField(fragment)
@@ -217,18 +251,18 @@ function countSummary(text) {
 }
 
 const CAPTION_SUBJECT = "(?:(?:the |all (?:the )?|this (?:week|round|release|month)['’]s )?(?:full |complete )?"
-    + "(?:list|changes|details|updates|patch notes|release notes|highlights|sources|links|totals)"
+    + "(?:list|table|changes|details|updates|patch notes|release notes|highlights|sources|source links|links|totals)"
     + "|what (?:we shipped|shipped|changed|landed|went out|is new)|what['’]s new)";
-const CAPTION_TIME = '(?:(?:for )?(?:today|this (?:week|round|release|month))|since (?:last week|the last release))';
-const CAPTION_LOCATION = '(?:(?:is |are )?(?:listed |shown |provided |available )?(?:below|here)|follows?)';
+const CAPTION_LOCATION = '(?:below|above|here|(?:in|from) (?:the )?(?:table|list|sources|source notes)(?: below| above| here)?)';
 const GENERIC_CAPTION = new RegExp("^(?:for (?:details|more), )?(?:(?:(?:here|there)(?:['’]s| is| are) "
-    + "|(?:see|read|check out|scroll down (?:for|to (?:see|read|find))) |(?:below|following) (?:is|are) "
+    + "|(?:(?:you can )?(?:see|read|find|check out)|scroll down (?:for|to (?:see|read|find))) |(?:below|following) (?:is|are) "
     + "|(?:the )?(?:following (?:table|list)|(?:table|list) below) (?:lists|shows|contains) )?"
     + "(?:a (?:quick )?(?:list|summary|rundown|look) (?:of|at) )?"
-    + CAPTION_SUBJECT + '(?: ' + CAPTION_TIME + ')?(?: ' + CAPTION_LOCATION + ')?(?: for (?:details|more))?)$', 'i');
+    + CAPTION_SUBJECT + '(?: ' + DATED + ')?'
+    + '(?: (?:follows?|(?:is |are )?(?:listed |shown |provided |available )?' + CAPTION_LOCATION + '))?(?: for (?:details|more))?)$', 'i');
 
 function hasEditorialSentence(text) {
-    return text.split(/(?<=[.!?])\s+/).some((sentence) => {
+    return text.replace(MONTH_DOT, '$1').split(/(?<=[.!?])\s+/).some((sentence) => {
         const line = sentence.replace(/^[—–-]\s+|[.!?:]+$/g, '').trim();
         return /\p{L}{2}/u.test(line) && !GENERIC_CAPTION.test(line) && !countSummary(line);
     });
@@ -320,4 +354,4 @@ function scan({ title = '', dek = '', body = '', tags = [], captions = [] } = {}
     return { blocking, warnings };
 }
 
-module.exports = { scan, templateIssues, hasNarrative, phrasesIn, structuresIn, proseOf, withoutSourced, BANNED, REWRITES };
+module.exports = { scan, templateIssues, hasNarrative, phrasesIn, structuresIn, proseOf, withoutSourced, sourcedLines, BANNED, REWRITES };

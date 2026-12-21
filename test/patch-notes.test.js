@@ -136,8 +136,11 @@ const entry = (service, sha, subject, body = null) => ({
     });
 
     await check('a product name in a sourced line is not the writer\'s slop; the story still is', async () => {
-        const sourced = scan({ body: "## What's next\n\n- **Next:** Showcase S2: seed rounds for the ten showcase tasks ([#19](https://github.com/OpenVibers/OpenVibe.Bench/pull/19)).\n\n## Also shipped\n\n- **Bench:** showcase: real outputs from two models.\n" });
-        assert.strictEqual(sourced.blocking.length, 0);
+        const sources = "## What's next\n\n- **Next:** Showcase S2: seed rounds for the ten showcase tasks ([#19](https://github.com/OpenVibers/OpenVibe.Bench/pull/19)).\n\n## Also shipped\n\n- **Bench:** showcase: real outputs from two models.\n";
+        const sourced = scan({ body: 'Bench now shows answers from both models side by side.\n\n' + sources });
+        assert.deepStrictEqual(sourced.blocking, [], 'attributed product names are not editorial filler');
+        assert.deepStrictEqual(scan({ body: sources }).blocking.map((b) => b.code), ['slop.patch_counts'],
+            'source sections alone have neither filler nor qualifying prose');
         const story = scan({ body: '## A section\n\nWe showcase the new button.' });
         assert.ok(story.blocking.some((b) => b.phrase === 'showcase'));
     });
