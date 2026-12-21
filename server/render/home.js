@@ -176,10 +176,10 @@ ${memberItems.length ? h`<section class="sc-sec bh-sec" aria-labelledby="bh-memb
 ${raw(showcase.steps({
         title: 'How it works',
         items: [
-            { title: 'Sign in and name your blog', text: 'Your OpenVibe account is all it takes. Pick a title and the address your blog lives at.', href: start.href },
+            { title: 'Sign in and name your blog', text: 'Choose a title and address for your blog.', href: start.href },
             { title: 'Write, or start from an AI draft', text: 'Markdown, pictures from OpenVibe.Media, tags, categories and series. Every save is a revision.' },
             { title: 'Publish now or schedule it', text: 'Public, unlisted, for your VIP members or private, one post at a time.' },
-            { title: 'Readers follow along', text: 'Feeds in the formats your blog switches on, and comments on OpenVibe.Community where the author leaves them on.' },
+            { title: 'Readers follow along', text: 'Enable feeds and let readers comment on OpenVibe.Community.' },
         ],
     }))}<p class="bh-fold-go"><a class="sc-btn sc-primary" href="${start.href}">${start.label}</a></p></details></div>
 ${raw(foldBlock({
