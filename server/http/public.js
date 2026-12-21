@@ -555,8 +555,14 @@ function createPublicRoutes(ctx) {
         });
     }
 
+    function redirectPost(req, res, path, asJson) {
+        const cursor = req.query.comments_after;
+        const search = typeof cursor === 'string' ? `?comments_after=${encodeURIComponent(cursor)}` : '';
+        return res.redirect(301, `${path}${asJson ? '.json' : ''}${search}`);
+    }
+
     /** Resolve /@handle/:slug to a readable post, or answer (301 / 404 / 403 / 410) and return null. */
-    async function resolvePost(req, res, blog, slug) {
+    async function resolvePost(req, res, blog, slug, asJson) {
         // Custom addresses ignore case: slugs are stored lowercase, so a mixed-case spelling
         // resolves to the same post (and the same lowercase redirect/gone keys below) — and a
         // readable post answers 301 to its canonical spelling instead of a duplicate 200.
@@ -572,7 +578,7 @@ function createPublicRoutes(ctx) {
                 const decision = await access.canReadPost(store, req.viewer, await blogs.get(target.blog_id), target, entitlements, sharing);
                 if (decision.allowed) {
                     cacheHeaders(res, { cacheable: target.state === 'published' && target.visibility === 'public' && req.viewer.kind === 'anonymous' });
-                    res.redirect(301, r.location + (req.path.endsWith('.json') ? '.json' : ''));
+                    redirectPost(req, res, r.location, asJson);
                     return null;
                 }
             }
@@ -608,7 +614,7 @@ function createPublicRoutes(ctx) {
             // access, exactly like the old-address redirect above, so restricted posts never
             // leak their canonical path to a viewer who cannot read them).
             cacheHeaders(res, { cacheable: post.state === 'published' && post.visibility === 'public' && req.viewer.kind === 'anonymous' });
-            res.redirect(301, publication.postPath(blog, post) + (req.path.endsWith('.json') ? '.json' : ''));
+            redirectPost(req, res, publication.postPath(blog, post), asJson);
             return null;
         }
         return post;
@@ -619,7 +625,7 @@ function createPublicRoutes(ctx) {
         if (!blog) return notFound(req, res);
         const asJson = req.params.slug.endsWith('.json');
         const slug = asJson ? req.params.slug.slice(0, -5) : req.params.slug;
-        const post = await resolvePost(req, res, blog, slug);
+        const post = await resolvePost(req, res, blog, slug, asJson);
         if (!post) return;
         // Readers see the published revision; members looking at an unpublished post see its head.
         const rev = post.state === 'published' ? await store.revisions.get(post.id, post.published_revision) : await store.revisions.head(post.id);

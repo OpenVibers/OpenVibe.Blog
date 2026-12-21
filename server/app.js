@@ -337,7 +337,7 @@ async function createApp(opts = {}) {
     app.use('/write', rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHeaders: false }), createEditorRoutes({ ...ctx, publicRoutes }));
     app.use(publicRoutes.router);
     // A short link (12-17): /<slug> an admin set on a post, answered only after every real route above has passed.
-    app.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/, async (req, res, next) => {
+    app.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/i, async (req, res, next) => {
         let to = null;
         try { to = await shortLinks.resolve(req.params[0]); } catch { to = null; }
         if (!to) return next();
