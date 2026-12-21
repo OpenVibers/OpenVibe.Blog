@@ -185,11 +185,35 @@ function renderedBlocks(body) {
 
 // Match the retired composer. Short fragments such as "to see it, open" are normal copy.
 const TEMPLATE_RE = /\b(?:(?:one change|\d[\d,]* changes) worth a look this round\.\s+the short version,? then the details\.|(?:one change|\d[\d,]* changes) on [^\n;]+;\s+each is in the full list below\.)/gi;
-const ROSTER_LINE = /^(?:(?:on\s+)?\d[\d,]*\s+(?:sites?|changes?|commits?|updates?|fixes?)\s*:\s*.+|[\w. -]{1,60}(?:\s*[:—–]\s*|\s+-\s+)\d[\d,]*(?:\s+(?:changes?|commits?|updates?|fixes?))?|\d[\d,]*\s+(?:changes?|commits?|updates?|fixes?)(?:\s+(?:across|in|to|for)\s*.+)?)\.?$/i;
-const narrative = ({ tag, text, outsideLink }) => (tag === 'p' || tag === 'li')
-    && /\p{L}{2}/u.test(outsideLink.replace(/<[^>]+>/g, ' '))
-    && !/^\s*[—–]\s*(?:the\s+)?OpenVibe crew\b/i.test(text)
-    && !ROSTER_LINE.test(text.replace(/^[—–-]\s+/, ''));
+const COUNT_WORD = '(?:changes?|commits?|updates?|fix(?:es)?|sites?)';
+const COUNT = '\\d[\\d,]*';
+const SITE_LABEL = '[\\p{L}\\p{N}.& /-]{1,60}';
+const ROSTER_LINE = new RegExp(`^(?:(?:on\\s+)?${COUNT}\\s+${COUNT_WORD}\\s*:\\s*.+`
+    + `|${SITE_LABEL}(?:\\s*[:—–]\\s*|\\s+-\\s+)${COUNT}(?:\\s+${COUNT_WORD})?`
+    + `|${COUNT}\\s+${COUNT_WORD}(?:\\s+(?:across|in|to|for)\\s+.+)?)\\.?$`, 'iu');
+const COUNT_FRAGMENT = new RegExp(`^(?:${COUNT}\\s+(?:${SITE_LABEL}\\s+)?${COUNT_WORD}(?:\\s+(?:total|(?:across|in|on|to|for)\\s+${SITE_LABEL}))?`
+    + `|${COUNT}\\s+total`
+    + `|${SITE_LABEL}\\s*\\(\\s*${COUNT}(?:\\s+${COUNT_WORD})?(?:\\s+total)?\\s*\\))$`, 'iu');
+const CAPTION_SUBJECT = '(?:(?:the )?(?:full |complete )?(?:list|changes|details|updates|patch notes|release notes|highlights|sources|links)'
+    + "|what (?:we shipped|shipped|changed|landed|went out|is new)|what['’]s new)";
+const CAPTION_TIME = '(?:(?:for )?(?:today|this (?:week|round|release|month))|since (?:last week|the last release))';
+const GENERIC_CAPTION = new RegExp(`^(?:(?:here(?:['’]s| is| are) |(?:see|read|check out) |a (?:quick )?look at )?${CAPTION_SUBJECT}`
+    + `(?: ${CAPTION_TIME})?(?: (?:is |are )?(?:below|here))?|below (?:is|are) ${CAPTION_SUBJECT}(?: ${CAPTION_TIME})?)$`, 'i');
+
+function hasEditorialSentence(text) {
+    return text.split(/(?<=[.!?])\s+/).some((sentence) => {
+        const line = sentence.replace(/^[—–-]\s+|[.!?:]+$/g, '').trim();
+        if (!/\p{L}{2}/u.test(line) || GENERIC_CAPTION.test(line) || ROSTER_LINE.test(line)) return false;
+        return !line.split(/[,;]\s+|\s+(?:and|&|\/|\+)\s+/i)
+            .every((fragment) => ROSTER_LINE.test(fragment) || COUNT_FRAGMENT.test(fragment));
+    });
+}
+
+function narrative({ tag, text, outsideLink }) {
+    if (tag !== 'p' && tag !== 'li') return false;
+    if (/^[—–]\s*(?:the\s+)?OpenVibe crew\b/i.test(text)) return false;
+    return hasEditorialSentence(text) && hasEditorialSentence(outsideLink.replace(/<[^>]+>/g, ' '));
+}
 
 function hasNarrative(body) { return renderedBlocks(body).some(narrative); }
 

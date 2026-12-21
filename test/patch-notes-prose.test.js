@@ -11,6 +11,13 @@ const { boot, check, done } = require('./helpers/boot');
 const legacyCopy = '2 changes on Live; each is in the full list below.';
 const countsTable = '| Site | Changes |\n| --- | ---: |\n| Live | 2 |\n| Run | 1 |';
 const sourceList = '## The full list\n\n<details>\n<summary>The commits behind these stories</summary>\n\n- Clips keep their conversation.\n</details>';
+const nonNarrative = [
+    ['leading counts', '- 2 Live changes\n- 1 Run fix'],
+    ['parenthesized counts', '- Live (2 changes)\n- Run (1)'],
+    ['mixed totals', '- Live: 2 changes, Run — 1 fix\n- 3 total'],
+    ['caption before table', `Here's what shipped this week.\n\n${countsTable}`],
+    ['caption before sources', `The full list is below.\n\n${sourceList}`],
+];
 const cleanCopy = {
     title: 'Keep the conversation in view',
     dek: 'We kept chat next to the clip so you can watch the moment and see what everyone was saying.',
@@ -24,6 +31,10 @@ const cleanCopy = {
         }
         for (const body of ['To see it, open Live and pick a clip.', 'Two changes on Chat let us keep the thread in view.',
             'The short version, then the details. We kept your conversation next to the clip.',
+            '- 2 clips can now play while you scroll through chat.',
+            '- 2 fixes introduced playback without restarting the clip.',
+            '- Live (2 updates): Your chat now follows the clip.',
+            `Here's what shipped this week. Clips now keep their chat.\n\n${countsTable}`,
             `We kept chat in view while you browse clips.\n\n<details><summary>Quoted sources</summary>${legacyCopy}</details>`,
             `We kept chat in view while you browse clips.\n\n> ${legacyCopy}\n\n~~~text\n${legacyCopy}\n~~~`]) {
             assert.deepEqual(scan({ body }).blocking, [], body);
@@ -42,7 +53,8 @@ const cleanCopy = {
         ]) assert.ok(scan({ body: intro + '\n\n' + body }).blocking.some((b) => b.code === 'slop.patch_template'), body);
         for (const body of [sourceList, countsTable, '- Live — 2 changes\n- Run - 1 change',
             '## Sources\n\n- [Read the complete changes](https://fixture.test/change)',
-            `> ${legacyCopy}\n\n~~~text\n${legacyCopy}\n~~~`]) {
+            'See the full list: [How clips keep their conversation](https://fixture.test/change)',
+            `> ${legacyCopy}\n\n~~~text\n${legacyCopy}\n~~~`, ...nonNarrative.map(([, body]) => body)]) {
             assert.ok(scan({ body }).blocking.some((b) => b.code === 'slop.patch_counts'), body);
         }
         const copy = intro + '\n\n> > ' + legacyCopy + '\n\n~~~text\n' + legacyCopy + '\n~~~\n\n' + countsTable + '\n\n' + sourceList;
@@ -316,8 +328,10 @@ const cleanCopy = {
                 ['source-only', sourceList, { series: 'Patch notes' }, false],
                 ['dash counts', '## The weekly list\n\n- Live — 2 changes\n- Run — 1 change', { tags: ['patch-notes'] }, false],
                 ['table counts', countsTable, { series: 'Patch notes' }, false],
+                ...nonNarrative.map(([label, body]) => [label, body, { tags: ['patch-notes'] }, false]),
                 ['real prose, quotes, fences and a table', `${intro}\n\n> > ${legacyCopy}\n\n~~~text\n${legacyCopy}\n~~~\n\n${countsTable}`, { tags: ['patch-notes'] }, true],
                 ['unlabelled ordinary table', countsTable, {}, true],
+                ['unlabelled ordinary list', nonNarrative[0][1], {}, true],
             ];
             for (const [label, body, terms, allow] of cases) {
                 const create = async (route) => (await t.ctx.posts.create(viewer, memberBlog, {
@@ -372,6 +386,27 @@ const cleanCopy = {
             assert.ok(good.doc.body.includes(fence), 'the writer retains the actual fenced example');
             assert.ok(changeListOf(good.doc.body).includes(hash));
             result = cleanCopy;
+        });
+
+        await check('the automatic writer leaves captioned summaries and count rosters pending', async () => {
+            for (const [i, [label, body_markdown]] of nonNarrative.entries()) {
+                const date = `2026-09-${10 + i}T02:00:00.000Z`;
+                const hash = 'cab'.padEnd(39, '0') + i;
+                await addEntry(hash, date);
+                const entry = (await t.ctx.changelog.pendingEntries()).find((e) => e.sha === hash);
+                result = { ...cleanCopy, body_markdown };
+                try {
+                    const before = calls;
+                    const drafted = await t.ctx.patchNotes.draftPending({ entries: [entry], bounded: true });
+                    assert.equal(drafted.created, false, label);
+                    assert.equal(drafted.reason, 'writer_missing_prose', label);
+                    assert.equal(calls, before + 1, label);
+                    assert.ok((await t.ctx.changelog.pendingEntries()).some((e) => e.sha === hash), label);
+                } finally {
+                    await db.prepare('DELETE FROM changelog_entries WHERE id = ?').run(entry.id);
+                    result = cleanCopy;
+                }
+            }
         });
 
         await check('aging drains all release days without weakening the minimum gap or per-day attempt cap', async () => {
