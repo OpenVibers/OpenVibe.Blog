@@ -1,7 +1,63 @@
 'use strict';
-const assert=require('assert'),fs=require('fs'),os=require('os'),path=require('path');
-const h=require('openvibe-shared/browser-harness');
-const { boot }=require('./helpers/boot');
-const { seedOfficialPost }=require('../server/seed');
-if(process.env.OV_SKIP_BROWSER==='1'||!h.findChrome()){console.log('mobile-write-real-chrome: skipped');process.exit(0)}
-(async()=>{const t=await boot();const reviewer=t.network.addUser('reviewer');await seedOfficialPost(t.ctx,{publish:true,reviewer:reviewer.subject});const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'blog-real-'));const b=await h.launch({tmpDir:tmp});try{const p=await h.openPage(b,await b.newContext(),{width:390,height:844});await p.goto(t.base+'/',{maxMs:20000});const r=await p.evaluate(`(()=>{const a=document.querySelector('.bh-start-mobile a').getBoundingClientRect(),f=document.querySelector('.bh-banner-top').getBoundingClientRect(),d=document.documentElement;return {top:a.top,bottom:a.bottom,left:a.left,right:a.right,height:a.height,featured:f.top,doc:d.scrollWidth,client:d.clientWidth}})()`);assert.ok(r.height>=44,`height ${r.height}`);assert.ok(r.top>=0&&r.bottom<=844,`visible ${r.top}..${r.bottom}`);assert.ok(r.left>=0&&r.right<=390,'within width');assert.ok(r.bottom<=r.featured,`CTA ends before featured post (${r.bottom} <= ${r.featured})`);const href=await p.evaluate(`document.querySelector('.bh-start-mobile a').getAttribute('href')`);assert.strictEqual(href,'/write','CTA links to /write');assert.strictEqual(r.doc,r.client,'no horizontal overflow');console.log(`mobile-write-real-chrome: 390px real homepage /write ${r.height}px, ${r.left}..${r.right}, visible, no overflow`)}finally{await b.close();await (t.close ? t.close() : Promise.resolve());fs.rmSync(tmp,{recursive:true,force:true})}})().catch(e=>{console.error(e);process.exit(1)});
+
+const assert = require('node:assert/strict');
+const browser = require('openvibe-shared/browser-harness');
+const { BUILTIN_THEMES } = require('openvibe-shared/builtin-themes');
+const { boot } = require('./helpers/boot');
+const { seedOfficialPost } = require('../server/seed');
+
+if (process.env.OV_SKIP_BROWSER === '1' || !browser.findChrome()) {
+    console.log('mobile-write-real-chrome: skipped (no Chrome)');
+    process.exit(0);
+}
+
+(async () => {
+    const app = await boot();
+    let chrome;
+    try {
+        const reviewer = app.network.addUser('reviewer');
+        await seedOfficialPost(app.ctx, { publish: true, reviewer: reviewer.subject });
+        chrome = await browser.launch({ args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+        for (const width of [390, 1280]) {
+            const context = await chrome.newContext();
+            const page = await browser.openPage(chrome, context, { width, height: 844, js: false });
+            try {
+                await page.goto(app.base + '/', { maxMs: 16000 });
+                for (const { variables } of BUILTIN_THEMES.filter(({ id }) => ['paper', 'vibe'].includes(id))) {
+                    const facts = await page.evaluate(`(() => {
+                        for (const [name, color] of Object.entries(${JSON.stringify(variables)})) {
+                            document.documentElement.style.setProperty(name, color);
+                        }
+                        const anchor = document.querySelector('.bh-start-mobile a');
+                        const rect = anchor.getBoundingClientRect();
+                        const documentWidth = document.documentElement;
+                        return { href: anchor.getAttribute('href'), fill: getComputedStyle(anchor).backgroundImage,
+                            width: rect.width, height: rect.height, left: rect.left, right: rect.right, top: rect.top,
+                            bottom: rect.bottom, featured: document.querySelector('.bh-banner-top').getBoundingClientRect().top,
+                            overflow: documentWidth.scrollWidth - documentWidth.clientWidth };
+                    })()`);
+                    assert.equal(facts.href, '/auth/login?next=%2Fwrite');
+                    assert.equal(facts.overflow, 0);
+                    if (width === 390) {
+                        assert.match(facts.fill, /^linear-gradient/, 'uses the shared primary button styling');
+                        assert.ok(facts.width >= 44 && facts.height >= 44, 'mobile tap target is at least 44×44');
+                        assert.ok(facts.top >= 0 && facts.bottom <= facts.featured, 'button is visible above the featured post');
+                        assert.ok(facts.left >= 0 && facts.right <= width, 'button fits the phone viewport');
+                    } else {
+                        assert.equal(facts.height, 0, 'the extra mobile link is hidden on desktop');
+                    }
+                }
+            } finally {
+                await page.close();
+                await context.dispose();
+            }
+        }
+        const signedInHome = await app.get('/', { as: reviewer });
+        assert.doesNotMatch(signedInHome.text, /class="bh-start-mobile"/);
+        assert.match(signedInHome.text, /href="\/write"/);
+        console.log('mobile-write-real-chrome: public mobile CTA uses the login return path and primary button');
+    } finally {
+        if (chrome) await chrome.close();
+        await app.close();
+    }
+})().catch((err) => { console.error(err); process.exitCode = 1; });
