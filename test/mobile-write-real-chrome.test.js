@@ -50,6 +50,13 @@ if (process.env.OV_SKIP_BROWSER === '1' || !browser.findChrome()) {
                         assert.equal(facts.height, 0, 'the extra mobile link is hidden on desktop');
                     }
                 }
+                for (const theme of ['paper', 'vibe']) {
+                    await page.goto(app.base + '/write?ov-try=' + theme, { maxMs: 16000 });
+                    const href = await page.evaluate(
+                        "document.querySelector('.ovk-gone-ways a').getAttribute('href')"
+                    );
+                    assert.equal(href, '/auth/login?next=%2Fwrite', `guest editor at ${width}px in ${theme}`);
+                }
             } finally {
                 await page.close();
                 await context.dispose();
