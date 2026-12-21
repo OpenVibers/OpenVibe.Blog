@@ -245,8 +245,15 @@ draft is the only artifact, and publishing it needs a person's approval of the r
   unresolved `[TODO]`, a broken link, an image without alt text, AI-only text without approval, or
   no named person's approval at all.
 
-`node scripts/patch-notes.js` files a draft from the pending commits (`--dry-run` prints it,
-`--no-ai` uses the deterministic post).
+`node scripts/patch-notes.js` files a draft from the pending commits. The OpenVibe.AI writer must supply
+prose that passes the editorial checks. If writing fails, the worker keeps the changes pending and
+logs up to four attempts per release day, at least an hour apart. A manual run can retry after that.
+
+Use `--template-archive` to list affected public patch notes, with `--after` to continue from the
+returned cursor. Use `--rewrite <post-id>` to prepare one revision or `--rewrite-archive` to work through
+the archive in pages of ten posts. Each revision keeps the original collapsible list.
+After approving that revision in the editor, `--publish-rewrite <post-id> --revision <number>`
+publishes it at the original URL and date.
 
 `GET /api/v1/changelog?service=&kind=&area=&q=&limit=&before=` is public (CORS `*`, cached for 60 s). It returns:
 

@@ -15,7 +15,22 @@ const entry = (service, sha, subject, day) => ({
 });
 
 (async () => {
-    const t = await boot();
+    const t = await boot({ aiDrafts: {
+        enabled: true,
+        rawDraft: async (_viewer, _blog, { sources }) => {
+            const signIn = sources.some((s) => /sign-in module/.test(s.title));
+            return {
+                workflow: { id: 'blog.draft_post', runId: 'test-auto-publish' },
+                output: {
+                    title: signIn ? 'A familiar sign-in screen' : 'The page stays readable',
+                    dek: 'We worked on a detail that makes the page easier to use when you open it on your phone.',
+                    body_markdown: signIn
+                        ? 'We brought the same sign-in controls to more pages. You can get back to what you opened the site to do.\n\n## The sign-in screen\n\nIt looks familiar on each page.'
+                        : 'We kept the content readable on this page. Try it when you next open the site on your phone.',
+                },
+            };
+        },
+    } });
     const db = t.ctx.store.db;
     const cfg = t.ctx.config.patchNotes;
     const insert = async (list) => {
@@ -29,7 +44,7 @@ const entry = (service, sha, subject, day) => ({
 
     await check('off: a finished day\'s draft waits for a person', async () => {
         await insert([entry('design', 'd'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#24)', day(1)), entry('codes', 'c'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#157)', day(1))]);
-        clean = await t.ctx.patchNotes.draftPending({ entries: await t.ctx.changelog.pendingEntries(), pullRequests: [], useAi: false, reason: 'test' });
+        clean = await t.ctx.patchNotes.draftPending({ entries: await t.ctx.changelog.pendingEntries(), pullRequests: [], reason: 'test' });
         assert.ok(clean.created, JSON.stringify(clean));
         // Each part is credited to its sites (the devblog look's author chip), not the blog's owner.
         const head = await t.ctx.posts.head(await t.ctx.posts.get(clean.post.id));
@@ -77,7 +92,7 @@ const entry = (service, sha, subject, day) => ({
     await check('a publish that failed after the AI editor approved is tried again, approved once', async () => {
         await insert([entry('chat', 'b'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#80)', day(2))]);
         const rows = await t.ctx.changelog.pendingEntries();
-        const d = await t.ctx.patchNotes.draftPending({ entries: rows.filter((r) => r.sha === 'b'.repeat(40)), pullRequests: [], useAi: false, reason: 'test', noFold: true });
+        const d = await t.ctx.patchNotes.draftPending({ entries: rows.filter((r) => r.sha === 'b'.repeat(40)), pullRequests: [], reason: 'test', noFold: true });
         const real = t.ctx.posts.publish;
         t.ctx.posts.publish = async () => { throw Object.assign(new Error('at most 50 provenance references'), { code: 'request.invalid' }); };
         let out;
@@ -93,8 +108,8 @@ const entry = (service, sha, subject, day) => ({
     await check('a draft something else blocks stays a draft; today\'s waits', async () => {
         await insert([entry('play', 'e'.repeat(40), 'Uploads: delve into the tapestry of file pickers (#87)', day(2)), entry('help', 'f'.repeat(40), 'Touch targets on phones (#135)', day(0))]);
         const rows = await t.ctx.changelog.pendingEntries();
-        const old = await t.ctx.patchNotes.draftPending({ entries: rows.filter((r) => r.sha === 'e'.repeat(40)), pullRequests: [], useAi: false, reason: 'test', noFold: true });
-        const now = await t.ctx.patchNotes.draftPending({ entries: rows.filter((r) => r.sha === 'f'.repeat(40)), pullRequests: [], useAi: false, reason: 'test', noFold: true });
+        const old = await t.ctx.patchNotes.draftPending({ entries: rows.filter((r) => r.sha === 'e'.repeat(40)), pullRequests: [], reason: 'test', noFold: true });
+        const now = await t.ctx.patchNotes.draftPending({ entries: rows.filter((r) => r.sha === 'f'.repeat(40)), pullRequests: [], reason: 'test', noFold: true });
         // AI prose can trip a check the deterministic writer never does: a banned phrase in the story.
         const real = t.ctx.patchNotes.gate;
         t.ctx.patchNotes.gate = async (post, rev) => {
@@ -122,7 +137,7 @@ const entry = (service, sha, subject, day) => ({
     await check('the backlog (11-29): an old day\'s waiting draft is published at its day, quietly', async () => {
         cfg.autoPublish = true;
         await insert([entry('wiki', 'f'.repeat(40), 'Wiki pages keep their headings (#88)', day(12))]);
-        const old = await t.ctx.patchNotes.draftPending({ entries: await t.ctx.changelog.pendingEntries(), pullRequests: [], useAi: false, reason: 'test' });
+        const old = await t.ctx.patchNotes.draftPending({ entries: await t.ctx.changelog.pendingEntries(), pullRequests: [], reason: 'test' });
         assert.ok(old.created, JSON.stringify(old));
         assert.deepStrictEqual((await t.ctx.patchNotes.autoPublish({ days: 3 })).filter((x) => x.post === old.post.id), [], 'outside the usual three days');
         const out = await t.ctx.patchNotes.autoPublish({ days: 30, force: true });

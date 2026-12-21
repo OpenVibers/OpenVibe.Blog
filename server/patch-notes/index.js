@@ -1,31 +1,31 @@
 'use strict';
-/**
- * Patch notes v2 (devblog §3). One module owns the pipeline:
- *
- *   collect (server/changelog.js) → enrich (commit body, files, PR) → cluster and rank (stories.js)
- *   → draft (draft.js: the template, with OpenVibe.AI's story prose when it is configured)
- *   → check (review.js: slop, looks, links, alt, review) → a DRAFT for a person; never a publish.
- *
- * The draft is a post in the "Patch notes" series, authored as AI-generated (workflow blog.draft_post) when the
- * AI wrote the prose, else imported from the repositories; in both cases it stays a draft and noindex, and a
- * blocking check or a missing person's approval stops posts.publish.
- */
 const { build } = require('./stories');
 const shotsMod = require('./shots');
-const { compose, briefFor, mergeAi } = require('./draft');
+const { briefFor, mergeAi, fullList, changeListOf } = require('./draft');
+const { proseOf, templateIssues } = require('./slop');
+const { headline, sentenceCase } = require('./text');
 const review = require('./review');
 const { createVoiceCards } = require('./voice');
 const { sectionsOf } = require('./credits');
 
 const clean = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+const MAX_PROSE_ATTEMPTS = 4;
+const PROSE_RETRY_MS = 60 * 60 * 1000;
 const asJson = (v) => (v && typeof v === 'object' ? JSON.stringify(v) : v);
 
 function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts = null, voiceCards = null, changelog = null, media = null, covers = null, fetchImpl = globalThis.fetch, log = console }) {
     const db = store.db;
     const voice = voiceCards || createVoiceCards({ store });
     const maxStories = Math.max(2, Math.min(8, (config.patchNotes && config.patchNotes.maxStories) || 6));
-    const sampleCount = Math.max(0, Math.min(4, (config.patchNotes && config.patchNotes.samples) || 2));
+    const sampleCount = Math.max(0, Math.min(4, (config.patchNotes && config.patchNotes.samples) ?? 2));
     const q = {
+        reserveProse: db.prepare(`INSERT INTO blog_patch_prose_attempts (day, attempts, retry_after)
+            VALUES (?, 1, ?) ON CONFLICT (day) DO UPDATE SET
+                attempts = blog_patch_prose_attempts.attempts + 1, retry_after = excluded.retry_after
+            WHERE blog_patch_prose_attempts.attempts < ? AND blog_patch_prose_attempts.retry_after <= ? RETURNING attempts`),
+        resetProse: db.prepare('DELETE FROM blog_patch_prose_attempts WHERE day = ?'),
+        archive: db.prepare(`SELECT p.id FROM blog_patch_note_drafts d JOIN blog_posts p ON p.id = d.post_id
+            WHERE d.blog_id = ? AND p.state = 'published' AND p.visibility = 'public' AND p.id > ? ORDER BY p.id LIMIT ?`),
         get: db.prepare('SELECT * FROM blog_patch_note_drafts WHERE post_id = ?'),
         put: db.prepare(`INSERT INTO blog_patch_note_drafts (post_id, blog_id, stories, entries, checks, voice_card, override, created_at, updated_at)
             VALUES (@post_id, @blog_id, @stories, @entries, @checks, @voice_card, @override, @now, @now)
@@ -34,7 +34,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         checks: db.prepare('UPDATE blog_patch_note_drafts SET checks = ?, updated_at = ? WHERE post_id = ?'),
         override: db.prepare('UPDATE blog_patch_note_drafts SET override = ?, updated_at = ? WHERE post_id = ?'),
         waiting: db.prepare(`SELECT d.post_id FROM blog_patch_note_drafts d JOIN blog_posts p ON p.id = d.post_id
-            WHERE d.blog_id = ? AND p.state = 'draft' ORDER BY d.created_at DESC`),
+            WHERE d.blog_id = ? AND p.state = 'draft' ORDER BY d.created_at DESC LIMIT 200`),
         reviewed: db.prepare('SELECT 1 AS x FROM blog_post_reviews WHERE entity_id = ? LIMIT 1'),
         // A review by anyone but OpenVibe's AI editor (auto-publish's own approval does not take a draft out of its hands).
         reviewedByOthers: db.prepare("SELECT 1 AS x FROM blog_post_reviews WHERE entity_id = ? AND NOT (reviewer = 'svc:blog-editor') LIMIT 1"),
@@ -53,7 +53,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const out = [];
         for (const p of rows) {
             const rev = p.published_revision ? await posts.revision(p, p.published_revision) : null;
-            if (!rev) continue;
+            if (!rev || templateIssues({ title: rev.fields.title, dek: rev.fields.summary, body: rev.content }).length) continue;
             out.push({ title: rev.fields.title, dek: rev.fields.summary || '', body: String(rev.content || '').slice(0, 3000), url: publication.postUrl(blog, p) });
         }
         return out;
@@ -92,50 +92,62 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         return out.filter((s) => s.source_type !== 'blog.post.sample' || s.url);
     }
 
-    /**
-     * The whole draft without writing it: { doc, map, checks, card, samples, usedAi }.
-     * `useAi: false` always gives the deterministic post (the CLI's --no-ai, and tests).
-     */
-    async function plan({ entries, blog, pullRequests = null, account = 'official', useAi = true, traceparent = null }) {
+    async function plan({ entries, blog, account = 'official', useAi = true, traceparent = null, originalList = null }) {
+        const list = entries || [];
+        if (!list.length) return null;
         const owner = ownerSubject();
         if (!owner) throw Object.assign(new Error('BLOG_OFFICIAL_OWNERS names no usr_ owner to file the draft as'), { code: 'patch_notes.author_required' });
-        const list = (entries || []).map((e) => ({ ...e }));
-        if (!list.length) return null;
+        if (!useAi || config.patchNotes.ai === false || !aiDrafts?.enabled || !aiDrafts.rawDraft) return { reason: 'writer_unavailable' };
+
         const map = build(list, { maxStories });
         const card = await voice.get(account);
         const samples = await samplesOf(blog);
-        const pulls = pullRequests || (changelog && changelog.openPulls ? await changelog.openPulls().catch(() => []) : []);
-        const det = compose({ map, voice: card, pulls });
-        let usedAi = false;
-        let ai = null;
-        if (useAi && aiDrafts && aiDrafts.enabled && aiDrafts.rawDraft) {
-            try {
-                ai = await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, {
-                    topic: det.title, brief: briefFor({ map, voice: card, blog, recent: await recentTitles(blog) }), tone: 'warm, plain and friendly, first person plural, like telling a friend what is new',
-                    audience: 'OpenVibe members and contributors, many on a phone', sources: sourcesFor(list, samples),
-                }, { traceparent });
-                if (ai && ai.output && String(ai.output.body_markdown || '').trim()) {
-                    det.body = mergeAi(ai.output.body_markdown, det, card);
-                    // One short idea a person wants to click (12-13): a list or a run-on keeps only its first clause.
-                    const said = require('./text').headline(clean(ai.output.title, 200));
-                    det.title = (said && require('./text').sentenceCase(said, list)) || det.title;
-                    det.dek = clean(ai.output.dek, 400) || det.dek;
-                    if (Array.isArray(ai.output.tags)) det.tags = ['patch-notes', ...ai.output.tags.map((t) => clean(t, 50)).filter(Boolean)].slice(0, 8);
-                    usedAi = true;
-                }
-            } catch (err) {
-                log.warn && log.warn(`[patch-notes] AI prose not used: ${err.message}`);
-            }
+        let ai;
+        try {
+            ai = await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, {
+                topic: map.stories[0]?.title || 'What changed in OpenVibe',
+                brief: briefFor({ map, voice: card, blog, recent: await recentTitles(blog) }),
+                tone: 'Warm, specific and excited about what we are building together. First person plural.',
+                audience: 'OpenVibe members and contributors, many on a phone', sources: sourcesFor(list, samples),
+            }, { traceparent });
+        } catch {
+            return { reason: 'writer_failed' };
         }
-        const authorship = usedAi
-            ? { mode: 'ai', workflow: ai.workflow, stubProvider: Boolean(ai.synthetic), source: { label: 'Commit messages from the OpenVibers repositories on GitHub' } }
-            : { mode: 'imported', importedFrom: { label: 'Commit messages from the OpenVibers repositories on GitHub', originalAuthor: 'OpenVibers' } };
+        if (ai?.synthetic || !ai?.workflow?.runId) return { reason: 'writer_missing_prose' };
+        const output = ai.output || {};
+        const title = sentenceCase(headline(clean(output.title, 200)), list);
+        const dek = clean(output.dek, 400);
+        const tags = ['patch-notes', ...(Array.isArray(output.tags) ? output.tags.map((t) => clean(t, 50)).filter(Boolean) : [])].slice(0, 8);
+        const body = mergeAi(output.body_markdown, originalList || fullList(map), card);
+        const opening = proseOf(body.split(/^##\s+The full list|<details/i)[0])
+            .split('\n').find((line) => line.trim() && !/^\s*(?:#|[-*]|—|\d+\.)/.test(line));
+        if (!title || !dek || !opening || !/[a-z\p{L}]{2}/iu.test(opening)) return { reason: 'writer_missing_prose' };
+
+        const authorship = { mode: 'ai', workflow: ai.workflow, source: { label: 'Commit messages from the OpenVibers repositories on GitHub' } };
         const checks = await review.evaluate({
-            title: det.title, dek: det.dek, body: det.body, tags: det.tags, attachments: [], entries: list,
-            storyMap: map.stories.map((s) => ({ key: s.key, title: s.title, kind: s.kind, sites: s.sites, commits: s.entries.length })),
-            review: null, authorship, override: null,
+            title, dek, body, tags, entries: list,
+            storyMap: storyMapOf(map), authorship,
         });
-        return { doc: det, map, card, samples, usedAi, ai, authorship, checks, owner, entries: list };
+        const blocking = contentBlocks(checks);
+        if (blocking.length) return { reason: 'writer_rejected', blocking };
+        return { doc: { title, dek, body, tags }, map, card, samples, usedAi: true, ai, authorship, checks, owner, entries: list };
+    }
+
+    const contentBlocks = (result) => [...new Set((result?.blocking || []).filter((b) => !/^review\./.test(b.code)).map((b) => b.code))];
+    const storyMapOf = (map) => map.stories.map((s) => ({ key: s.key, title: s.title, kind: s.kind, sites: s.sites, commits: s.entries.map((e) => e.sha) }));
+
+    async function attempt(day, bounded, write) {
+        if (!bounded || !day) {
+            const p = await write();
+            if (!p.doc) log.warn?.(`[patch-notes] prose waiting: ${p.reason}${p.blocking ? ` (${p.blocking.join(', ')})` : ''}`);
+            return p;
+        }
+        const now = store.now();
+        const reservation = await q.reserveProse.get(day, now + PROSE_RETRY_MS, MAX_PROSE_ATTEMPTS, now);
+        if (!reservation) return { reason: 'writer_retry_wait' };
+        const p = await write();
+        if (!p.doc) log.warn?.(`[patch-notes] ${day} prose waiting after attempt ${reservation.attempts}/${MAX_PROSE_ATTEMPTS}: ${p.reason}${p.blocking ? ` (${p.blocking.join(', ')})` : ''}`);
+        return p;
     }
 
     /**
@@ -229,7 +241,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             const post = await posts.get(r.post_id);
             if (!post || post.state !== 'draft') continue;
             const head = await posts.head(post);
-            if (!head || head.number !== 1 || !pipelineAuthor(head)) continue;
+            if (!pipelineAuthor(head)) continue;
             // 11-29: auto-publish's own approval keeps a draft in its hands (a publish that failed after it, as the 50
             // sources did, is tried again); any other review gives it to that person.
             if (await (editorOk ? q.reviewedByOthers : q.reviewed).get(post.id)) continue;
@@ -253,7 +265,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const owner = ownerSubject();
         if (!blog || !owner) return [];
         const today = new Date(store.now()).toISOString().slice(0, 10);
-        const since = new Date(store.now() - days * 86400000).toISOString().slice(0, 10);
+        const since = new Date(store.now() - Math.max(1, Math.min(60, Number(days) || 3)) * 86400000).toISOString().slice(0, 10);
         const out = [];
         const latest = new Map();
         for (const d of await waitingDrafts(blog, { editorOk: true })) {
@@ -261,10 +273,16 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             if (!latest.has(d.day)) latest.set(d.day, d);
         }
         for (const [day, d] of latest) {
-            const rev = await posts.head(d.post);
-            const result = await api.gate(d.post, rev);
-            const left = ((result && result.blocking) || []).filter((b) => !/^review\./.test(b.code));
-            if (left.length) { out.push({ post: d.post.id, day, published: false, blocking: [...new Set(left.map((b) => b.code))] }); continue; }
+            let rev = await posts.head(d.post);
+            let left = contentBlocks(await api.gate(d.post, rev));
+            if (left.some((code) => /^slop\.patch_|^draft\.patch_writer$/.test(code))) {
+                const rewritten = await rewrite(d.post.id, { bounded: true });
+                if (rewritten.rewritten) {
+                    rev = await posts.head(await posts.get(d.post.id));
+                    left = contentBlocks(await api.gate(d.post, rev));
+                }
+            }
+            if (left.length) { out.push({ post: d.post.id, day, published: false, blocking: left }); continue; }
             if (!await q.editorApproved.get(d.post.id, rev.number)) {
                 await posts.reviewAsEditor(d.post, { revision: rev.number, decision: 'approved', note: 'Automatic: the voice, links, alt text and content checks passed (BLOG_AUTO_PUBLISH).' });
             }
@@ -282,69 +300,81 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         return out;
     }
 
-    /**
-     * Rewrite one of the pipeline's own posts from the commits it was made of (v3, 11-29: v2's posts announced October's
-     * rollouts as each day's news). A post a person edited is left alone. A published post gets a new revision that
-     * passes the same gate as auto-publish (the AI editor approves; anything else blocking leaves the old revision
-     * live), keeps its day, and moves to a slug from its new title with a redirect from the old one.
-     * → { post, rewritten, published?, title?, blocking?, reason? }
-     */
-    async function rewrite(postId, { useAi = true, traceparent = null } = {}) {
+    const archivedIssues = (rev) => templateIssues({ body: rev?.content });
+    const legacyTemplate = (rev) => pipelineAuthor(rev) && publication.authorshipOf(rev)?.mode === 'imported';
+
+    /** Page through the published pipeline posts. Report only the affected URLs. */
+    async function templateArchive({ after = '', limit = 50 } = {}) {
         const blog = await blogs.byHandle(config.changelog.blogHandle);
-        let post = await posts.get(postId);
-        if (!blog || !post || post.state === 'deleted') return { post: postId, rewritten: false, reason: 'no such post' };
-        if (!await q.get.get(post.id)) return { post: post.id, rewritten: false, reason: 'not a Patch notes post' };
-        const head = await posts.head(post);
-        if (!head || !pipelineAuthor(head)) return { post: post.id, rewritten: false, reason: 'a person edited it' };
-        let entries = changelog && changelog.entriesOf ? await changelog.entriesOf(post.id) : [];
-        if (!entries.length) return { post: post.id, rewritten: false, reason: 'no commits on record' };
-        if (changelog.enrich) {
-            try { entries = await changelog.enrich(entries); } catch (err) { log.warn && log.warn(`[patch-notes] enrichment skipped: ${err.message}`); }
+        if (!blog) return { posts: [], next: null };
+        const size = Math.max(1, Math.min(100, Number.parseInt(limit, 10) || 50));
+        const rows = await q.archive.all(blog.id, String(after).slice(0, 120), size + 1);
+        const affected = [];
+        for (const row of rows.slice(0, size)) {
+            const post = await posts.get(row.id);
+            if (!post?.published_revision) continue;
+            const rev = await posts.revision(post, post.published_revision);
+            const issues = archivedIssues(rev);
+            if (issues.length) affected.push({ post: post.id, url: publication.postUrl(blog, post), revision: rev.number, phrases: [...new Set(issues.map((issue) => issue.phrase || issue.code))] });
         }
-        const p = await plan({ entries, blog, pullRequests: [], useAi, traceparent });
-        if (!p) return { post: post.id, rewritten: false, reason: 'nothing to write' };
-        const viewer = { kind: 'service', service: 'svc:patch-notes', origin: p.usedAi ? 'ai' : 'patch-notes', subject: p.owner };
-        const sections = sectionsOf(p.doc.body, p.map.stories);
-        const wasPublished = post.state === 'published';
-        const publishedAt = post.published_at ? Number(post.published_at) || Date.parse(post.published_at) : null;
-        // The address moves only with the words: a draft moves at once, a published post only once its rewrite is live
-        // (11-29: a held rewrite moved the address while the old title stayed live).
-        const out = await posts.update(viewer, post, {
-            title: p.doc.title, summary: p.doc.dek, body: p.doc.body, tags: p.doc.tags, ...(sections.length ? { sections } : {}),
-            authorship: p.authorship, citations: citationsOf(p), ...(wasPublished ? {} : { slug: p.doc.title }), expectedRevision: head.number,
-            message: `Rewritten from its ${entries.length} commits (patch notes v3: this round's own changes)`,
-        }, { traceparent });
-        post = out.post;
-        await q.put.run({
-            post_id: post.id, blog_id: blog.id, stories: asJson(p.map.stories.map((s) => ({ key: s.key, title: s.title, kind: s.kind, sites: s.sites, commits: s.entries.map((e) => e.sha) }))),
-            entries: asJson(entries.map(entryView)), checks: asJson(p.checks), voice_card: asJson(p.card.card), override: null, now: store.now(),
-        });
-        if (!wasPublished) return { post: post.id, rewritten: true, published: false, title: p.doc.title };
-        const rev = await posts.head(post);
-        const result = await api.gate(post, rev);
-        const left = ((result && result.blocking) || []).filter((b) => !/^review\./.test(b.code));
-        if (left.length) return { post: post.id, rewritten: true, published: false, title: p.doc.title, blocking: [...new Set(left.map((b) => b.code))] };
-        if (!await q.editorApproved.get(post.id, rev.number)) {
-            await posts.reviewAsEditor(post, { revision: rev.number, decision: 'approved', note: 'Automatic: rewritten from its commits; the voice, news, links, alt text and content checks passed.' });
-        }
-        await posts.publish({ kind: 'user', subject: p.owner }, post, { revision: rev.number, ...(publishedAt ? { at: Math.min(store.now(), publishedAt) } : {}) });
-        await posts.update(viewer, await posts.get(post.id), { slug: p.doc.title }, { traceparent });
-        log.log && log.log(`[patch-notes] rewrote ${post.id}: ${p.doc.title}`);
-        return { post: post.id, rewritten: true, published: true, title: p.doc.title };
+        return { posts: affected, next: rows.length > size ? rows[size - 1].id : null };
     }
 
-    /** The pipeline's published posts of the last `days` days, oldest first: what rewriteRecent goes through. */
-    async function rewriteRecent({ days = 14, useAi = true } = {}) {
+    /** Prepare an in-place revision. A published post keeps serving the live revision until approved. */
+    async function rewrite(postId, { useAi = true, traceparent = null, bounded = false } = {}) {
         const blog = await blogs.byHandle(config.changelog.blogHandle);
-        if (!blog) return [];
-        const since = store.now() - days * 86400000;
-        const rows = await db.prepare(`SELECT d.post_id FROM blog_patch_note_drafts d JOIN blog_posts p ON p.id = d.post_id
-            WHERE d.blog_id = ? AND p.state = 'published' AND p.published_at >= ? ORDER BY p.published_at ASC`).all(blog.id, since);
-        const out = [];
-        for (const r of rows) {
-            try { out.push(await rewrite(r.post_id, { useAi })); } catch (err) { out.push({ post: r.post_id, rewritten: false, error: err.code || err.message }); }
+        const post = await posts.get(postId);
+        const unchanged = (reason, details = {}) => ({ post: postId, rewritten: false, reason, ...details });
+        if (!blog || !post || post.blog_id !== blog.id || !['draft', 'published'].includes(post.state)) return unchanged('no such post');
+        if (!await q.get.get(post.id)) return unchanged('not a Patch notes post');
+        const head = await posts.head(post);
+        if (!head) return unchanged('no revision on record');
+        if (post.state === 'draft' && !pipelineAuthor(head)) return unchanged('a person edited it');
+        if (post.state === 'published') {
+            const live = await posts.revision(post, post.published_revision);
+            if (!archivedIssues(live).length) return unchanged('published prose is already clean');
+            if (head.number !== live.number) return unchanged('a revision already waits for review', { revision: head.number });
         }
-        return out;
+        const originalList = changeListOf(head.content);
+        if (!originalList) return unchanged('no collapsible change list on record');
+        let entries = changelog?.entriesOf ? await changelog.entriesOf(post.id) : [];
+        if (!entries.length) return unchanged('no commits on record');
+        const day = dayOf(entries);
+        const p = await attempt(day, bounded, async () => {
+            if (changelog.enrich) {
+                try { entries = await changelog.enrich(entries); } catch { log.warn?.('[patch-notes] enrichment skipped'); }
+            }
+            return await plan({ entries, blog, useAi, traceparent, originalList });
+        });
+        if (!p.doc) return unchanged(p.reason, { blocking: p.blocking });
+        const viewer = { kind: 'service', service: 'svc:patch-notes', origin: 'ai', subject: p.owner };
+        const out = await posts.update(viewer, post, {
+            title: p.doc.title, summary: p.doc.dek, body: p.doc.body, sections: sectionsOf(p.doc.body, p.map.stories),
+            authorship: p.authorship, citations: citationsOf(p), expectedRevision: head.number,
+            message: 'Rewrite the patch notes prose from the original changes',
+        }, { traceparent });
+        if (day) await q.resetProse.run(day);
+        log.log?.(`[patch-notes] prepared rewrite of ${post.id}, revision ${out.revision.number}`);
+        return { post: post.id, rewritten: true, revision: out.revision.number, url: publication.postUrl(blog, out.post), title: p.doc.title, dek: p.doc.dek, prose: p.doc.body.split(originalList)[0].trim() };
+    }
+
+    /** Publish a prepared archive rewrite after a named person approves its exact revision. */
+    async function publishRewrite(postId, revision) {
+        const blog = await blogs.byHandle(config.changelog.blogHandle);
+        const owner = ownerSubject();
+        if (!blog || !owner) return false;
+        return await store.tx(async () => {
+            const post = await posts.get(postId);
+            if (!post || post.blog_id !== blog.id || post.state !== 'published' || !await q.get.get(post.id)) return false;
+            const head = await posts.head(post);
+            const live = await posts.revision(post, post.published_revision);
+            if (!head || head.number !== revision || head.number === live?.number || !archivedIssues(live).length ||
+                !changeListOf(live.content) || changeListOf(live.content) !== changeListOf(head.content)) return false;
+            const approval = await publication.reviewOf(post, head);
+            if (approval?.decision !== 'approved' || !/^usr_/.test(String(approval.reviewer))) return false;
+            await posts.publish({ kind: 'user', subject: owner }, post, { revision, at: Number(post.published_at) });
+            return true;
+        });
     }
 
     /** A fresh draft from the drafts' commits and any new ones; the drafts it replaces are soft-deleted. */
@@ -375,30 +405,31 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const done = [];
         for (const [day, list] of byDay) {
             if (list.length < 2) continue;
-            const out = await fold(list);
+            const out = await fold(list, [], { bounded: true });
             if (out && out.created) done.push(day);
         }
         return done;
     }
 
     /** Write the draft (never publish). Returns { created, post, url, checks, doc }. */
-    async function draftPending({ entries = null, pullRequests = null, reason = 'manual', account = 'official', useAi = true, traceparent = null, noFold = false } = {}) {
+    async function draftPending({ entries = null, reason = 'manual', account = 'official', useAi = true, traceparent = null, noFold = false, bounded = false } = {}) {
         const blog = await blogs.byHandle(config.changelog.blogHandle) || await blogs.ensureOfficial();
         let list = entries;
         if (!list) list = changelog ? await changelog.pendingEntries() : [];
         if (!noFold && list.length) {
             const same = (await waitingDrafts(blog)).filter((d) => d.day === dayOf(list));
-            if (same.length) return await fold(same, list, { pullRequests, reason, account, useAi, traceparent });
-        }
-        if (changelog && changelog.enrich && list.length && list.some((e) => e.id != null)) {
-            try { list = await changelog.enrich(list); } catch (err) { log.warn && log.warn(`[patch-notes] enrichment skipped: ${err.message}`); }
+            if (same.length) return await fold(same, list, { reason, account, useAi, traceparent, bounded });
         }
         if (!list.length) return { created: false, reason: 'nothing pending' };
-        const p = await plan({ entries: list, blog, pullRequests, account, useAi, traceparent });
-        if (!p) return { created: false, reason: 'nothing pending' };
-        const viewer = p.usedAi
-            ? { kind: 'service', service: 'svc:patch-notes', origin: 'ai', subject: p.owner }
-            : { kind: 'service', service: 'svc:patch-notes', origin: 'patch-notes', subject: p.owner };
+        const day = dayOf(list);
+        const p = await attempt(day, bounded, async () => {
+            if (changelog?.enrich && list.some((e) => e.id != null)) {
+                try { list = await changelog.enrich(list); } catch { log.warn?.('[patch-notes] enrichment skipped'); }
+            }
+            return await plan({ entries: list, blog, account, useAi, traceparent });
+        });
+        if (!p.doc) return { created: false, reason: p.reason, blocking: p.blocking };
+        const viewer = { kind: 'service', service: 'svc:patch-notes', origin: 'ai', subject: p.owner };
         const citations = citationsOf(p);
         const sections = sectionsOf(p.doc.body, p.map.stories);
         const { post, revision } = await posts.create(viewer, blog, {
@@ -408,7 +439,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             authorship: p.authorship, citations, message: `Patch notes draft from ${list.length} commits (${reason})`,
         }, { traceparent });
         await q.put.run({
-            post_id: post.id, blog_id: blog.id, stories: asJson(p.map.stories.map((s) => ({ key: s.key, title: s.title, kind: s.kind, sites: s.sites, commits: s.entries.map((e) => e.sha) }))),
+            post_id: post.id, blog_id: blog.id, stories: asJson(storyMapOf(p.map)),
             entries: asJson(list.map(entryView)), checks: asJson(p.checks), voice_card: asJson(p.card.card), override: null, now: store.now(),
         });
         const shotResult = await attachShots(viewer, post, { entries: list, stories: p.map.stories });
@@ -423,6 +454,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             }
         }
         if (changelog && changelog.markEntries) await changelog.markEntries(list, post.id);
+        if (day) await q.resetProse.run(day);
         log.log && log.log(`[patch-notes] drafted ${post.id} from ${list.length} commits${p.usedAi ? ' (AI prose)' : ''}`);
         return { created: true, post, revision, url: publication.postUrl(blog, post), doc: p.doc, checks: p.checks, usedAi: p.usedAi, stories: p.map.stories, shots: shotResult, cover: coverResult };
     }
@@ -448,6 +480,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             captions: attachments.map((a) => a.caption).filter(Boolean), attachments,
             entries: row.entries, storyMap: row.stories, review: revReview, authorship: rec, override: row.override, verifyLinks,
         });
+        if (legacyTemplate(rev)) result.blocking.push({ code: 'draft.patch_writer', message: 'This draft uses the old patch notes template. Rewrite it before publishing.' });
         await q.checks.run(asJson(result), store.now(), postId);
         return { row, post, rev, result, review: revReview };
     }
@@ -464,6 +497,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             captions: attachments.map((a) => a.caption).filter(Boolean), attachments,
             entries: row.entries, storyMap: row.stories, review: revReview, authorship: rec, override: row.override,
         });
+        if (legacyTemplate(rev)) result.blocking.push({ code: 'draft.patch_writer', message: 'This draft uses the old patch notes template. Rewrite it before publishing.' });
         await q.checks.run(asJson(result), store.now(), post.id);
         return result;
     }
@@ -481,8 +515,8 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
     async function storyMap(postId) { const row = await load(postId); return row ? row.stories : []; }
     async function isPatchNotes(postId) { return Boolean(await q.get.get(String(postId))); }
 
-    const api = { plan, draftPending, compact, autoPublish, rewrite, rewriteRecent, waitingDrafts, check, gate, load, setOverride, storyMap, isPatchNotes, attach, voice, ownerSubject, samplesOf };
+    const api = { plan, draftPending, compact, autoPublish, rewrite, templateArchive, publishRewrite, waitingDrafts, check, gate, load, setOverride, storyMap, isPatchNotes, attach, voice, ownerSubject, samplesOf };
     return api;
 }
 
-module.exports = { createPatchNotes };
+module.exports = { createPatchNotes, MAX_PROSE_ATTEMPTS };

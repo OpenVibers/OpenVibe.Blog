@@ -504,6 +504,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 const rev = revisionNumber ? await store.revisions.get(post.id, revisionNumber) : await store.revisions.head(post.id);
                 if (!rev) throw new ApiError(404, 'revision.not_found', `No revision ${revisionNumber} of this post`);
                 if (post.state === 'published' && post.published_revision === rev.number) return { changed: false, post };
+                const template = require('../patch-notes/slop').templateIssues({ title: rev.fields.title, dek: rev.fields.summary, body: rev.content });
+                if (template.length) throw new ApiError(409, 'post.patch_template', template[0].message);
                 await devblogReview(post, rev);
                 const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));
                 if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} is AI-generated and needs a person's or the AI editor's approval before it can be published (${ok.reason})`);

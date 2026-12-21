@@ -76,6 +76,11 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
         recentPosts: db.prepare('SELECT * FROM changelog_posts ORDER BY created_at DESC LIMIT ?'),
         sites: db.prepare(`SELECT service, COUNT(*) AS entries, MAX(deployed_at) AS latest_at FROM changelog_entries GROUP BY service ORDER BY latest_at DESC`),
         pending: db.prepare("SELECT * FROM changelog_entries WHERE post_id IS NULL AND (kind IS NULL OR kind <> 'internal') ORDER BY deployed_at, committed_at, id"),
+        eligiblePending: db.prepare(`SELECT e.* FROM changelog_entries e
+            LEFT JOIN blog_patch_prose_attempts a ON a.day = LEFT(e.deployed_at, 10)
+            WHERE e.post_id IS NULL AND (e.kind IS NULL OR e.kind <> 'internal')
+                AND (a.day IS NULL OR (a.attempts < ? AND a.retry_after <= ?))
+            ORDER BY e.deployed_at, e.committed_at, e.id`),
         mark: db.prepare('UPDATE changelog_entries SET post_id = ? WHERE id = ? AND post_id IS NULL'),
         ownedBy: db.prepare('SELECT * FROM changelog_entries WHERE post_id = ? ORDER BY deployed_at, committed_at, id'),
         move: db.prepare('UPDATE changelog_entries SET post_id = ? WHERE post_id = ?'),
@@ -379,7 +384,7 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
     async function fileDraft(list, reason) {
         if (!patchNotes) return null;
         try {
-            const out = await patchNotes.draftPending({ entries: list, reason });
+            const out = await patchNotes.draftPending({ entries: list, reason, bounded: true });
             if (out && out.created) {
                 stats.drafts++;
                 await q.putPost.run({ post_id: out.post.id, blog_id: out.post.blog_id, entries: list.length, from_at: list[0].deployed_at, to_at: list[list.length - 1].deployed_at, reason, ai_draft_id: null, created_at: nowMs() });
@@ -405,9 +410,14 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
                 try { await patchNotes.autoPublish(); } catch (err) { log.warn && log.warn(`[changelog] auto-publish skipped: ${err.code || err.message}`); }
             }
             if (devblog) await devblog.tick();
-            const list = await q.pending.all();
+            const { MAX_PROSE_ATTEMPTS } = require('./patch-notes');
+            const list = await q.eligiblePending.all(MAX_PROSE_ATTEMPTS, nowMs());
             const d = await due(list);
-            if (d.due) return await fileDraft(list.slice(0, c.batchSize * 3), d.reason);
+            if (d.due) {
+                const day = list[0].deployed_at.slice(0, 10);
+                const sameDay = list.filter((entry) => entry.deployed_at.startsWith(day));
+                return await fileDraft(sameDay.slice(0, c.batchSize * 3), d.reason);
+            }
             return null;
         } catch (err) { stats.lastError = err.message; log.warn && log.warn(`[changelog] ${err.message}`); return null; }
     }

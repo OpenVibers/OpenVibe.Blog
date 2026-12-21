@@ -115,6 +115,27 @@ function phrasesIn(text) {
     return out;
 }
 
+const TEMPLATE_RE = /\b(?:each\s+is\s+in\s+the\s+full\s+list\s+below|to\s+see\s+it,?\s+open|(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)\s+changes?\s+on|worth\s+a\s+look\s+this\s+round|the\s+short\s+version,?\s+then\s+the\s+details)\b/gi;
+const ROSTER_LINE = /^(?:(?:on\s+)?\d[\d,]*\s+(?:sites?|changes?|commits?|updates?|fixes?)\s*:\s*.+|[\w. -]{1,60}\s*:\s*\d[\d,]*(?:\s+(?:changes?|commits?|updates?|fixes?))?|\d[\d,]*\s+(?:changes?|commits?|updates?|fixes?)(?:\s+(?:across|in|to|for)\s*.+)?)\.?$/i;
+
+function templateIssues({ title = '', dek = '', body = '' } = {}) {
+    const issues = [];
+    for (const [where, text] of [['title', title], ['dek', dek], ['body', body]]) {
+        const prose = proseOf(text).replace(/[*_]/g, '');
+        for (const match of prose.matchAll(TEMPLATE_RE)) {
+            issues.push({ code: 'slop.patch_template', where, phrase: match[0], line: lineAt(prose, match.index),
+                message: 'This line repeats the old patch notes template. Say what changed for the reader.' });
+        }
+    }
+    const lines = proseOf(body).split('\n')
+        .map((line) => line.trim().replace(/^(?:[-*]|\d+\.)\s+/, '').replace(/[*_]/g, ''))
+        .filter((line) => line && !/^#{1,6}\s|^—/.test(line));
+    if (lines.length && lines.every((line) => ROSTER_LINE.test(line))) {
+        issues.push({ code: 'slop.patch_counts', where: 'body', message: 'The body lists counts and sites. Tell the reader what changed.' });
+    }
+    return issues;
+}
+
 const paragraphs = (prose) => prose.split(/\n{2,}/).map((p) => p.trim()).filter((p) => p && !/^#{1,6}\s/.test(p) && !/^[-*]\s/.test(p));
 const sentencesOf = (prose) => prose.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.split(/\s+/).length > 2);
 const stddev = (xs) => { if (!xs.length) return 0; const mean = xs.reduce((a, b) => a + b, 0) / xs.length; return Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length); };
@@ -165,7 +186,7 @@ function structuresIn(body) {
 
 /** Everything the slop check says about a post: blocking phrases and warning structures. */
 function scan({ title = '', dek = '', body = '', tags = [], captions = [] } = {}) {
-    const blocking = [];
+    const blocking = templateIssues({ title, dek, body });
     const texts = [['title', title], ['dek', dek], ['body', body], ...[...tags].map((t, i) => [`tag ${i + 1}`, String(t)]), ...[...captions].map((c, i) => [`caption ${i + 1}`, String(c)])];
     for (const [where, text] of texts) {
         for (const p of phrasesIn(text)) blocking.push({ code: 'slop.phrase', where, ...p });
@@ -176,4 +197,4 @@ function scan({ title = '', dek = '', body = '', tags = [], captions = [] } = {}
     return { blocking, warnings };
 }
 
-module.exports = { scan, phrasesIn, structuresIn, proseOf, withoutSourced, BANNED, REWRITES };
+module.exports = { scan, templateIssues, phrasesIn, structuresIn, proseOf, withoutSourced, BANNED, REWRITES };
