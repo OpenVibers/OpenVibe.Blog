@@ -23,7 +23,6 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             VALUES (?, 1, ?) ON CONFLICT (day) DO UPDATE SET
                 attempts = blog_patch_prose_attempts.attempts + 1, retry_after = excluded.retry_after
             WHERE blog_patch_prose_attempts.attempts < ? AND blog_patch_prose_attempts.retry_after <= ? RETURNING attempts`),
-        resetProse: db.prepare('DELETE FROM blog_patch_prose_attempts WHERE day = ?'),
         archive: db.prepare(`SELECT p.id FROM blog_patch_note_drafts d JOIN blog_posts p ON p.id = d.post_id
             WHERE d.blog_id = ? AND p.state = 'published' AND p.visibility = 'public' AND p.id > ? ORDER BY p.id LIMIT ?`),
         get: db.prepare('SELECT * FROM blog_patch_note_drafts WHERE post_id = ?'),
@@ -92,24 +91,33 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         return out.filter((s) => s.source_type !== 'blog.post.sample' || s.url);
     }
 
-    async function plan({ entries, blog, account = 'official', useAi = true, traceparent = null, originalList = null }) {
+    const writerAvailable = (useAi = true) => useAi && config.patchNotes.ai !== false && aiDrafts?.enabled && typeof aiDrafts.rawDraft === 'function';
+
+    async function plan({ entries, blog, account = 'official', useAi = true, traceparent = null, originalList = null, automaticDay = null }) {
         const list = entries || [];
         if (!list.length) return null;
         const owner = ownerSubject();
         if (!owner) throw Object.assign(new Error('BLOG_OFFICIAL_OWNERS names no usr_ owner to file the draft as'), { code: 'patch_notes.author_required' });
-        if (!useAi || config.patchNotes.ai === false || !aiDrafts?.enabled || !aiDrafts.rawDraft) return { reason: 'writer_unavailable' };
+        if (!writerAvailable(useAi)) return { reason: 'writer_unavailable' };
 
         const map = build(list, { maxStories });
         const card = await voice.get(account);
         const samples = await samplesOf(blog);
+        const brief = {
+            topic: map.stories[0]?.title || 'What changed in OpenVibe',
+            brief: briefFor({ map, voice: card, blog, recent: await recentTitles(blog) }),
+            tone: 'Warm, specific and excited about what we are building together. First person plural.',
+            audience: 'OpenVibe members and contributors, many on a phone', sources: sourcesFor(list, samples),
+        };
+        if (!writerAvailable(useAi)) return { reason: 'writer_unavailable' };
+        if (automaticDay) {
+            const now = store.now();
+            const reservation = await q.reserveProse.get(automaticDay, now + PROSE_RETRY_MS, MAX_PROSE_ATTEMPTS, now);
+            if (!reservation) return { reason: 'writer_retry_wait' };
+        }
         let ai;
         try {
-            ai = await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, {
-                topic: map.stories[0]?.title || 'What changed in OpenVibe',
-                brief: briefFor({ map, voice: card, blog, recent: await recentTitles(blog) }),
-                tone: 'Warm, specific and excited about what we are building together. First person plural.',
-                audience: 'OpenVibe members and contributors, many on a phone', sources: sourcesFor(list, samples),
-            }, { traceparent });
+            ai = await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, brief, { traceparent });
         } catch {
             return { reason: 'writer_failed' };
         }
@@ -136,18 +144,10 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
     const contentBlocks = (result) => [...new Set((result?.blocking || []).filter((b) => !/^review\./.test(b.code)).map((b) => b.code))];
     const storyMapOf = (map) => map.stories.map((s) => ({ key: s.key, title: s.title, kind: s.kind, sites: s.sites, commits: s.entries.map((e) => e.sha) }));
 
-    async function attempt(day, bounded, write) {
-        if (!bounded || !day) {
-            const p = await write();
-            if (!p.doc) log.warn?.(`[patch-notes] prose waiting: ${p.reason}${p.blocking ? ` (${p.blocking.join(', ')})` : ''}`);
-            return p;
+    function logWaiting(day, result) {
+        if (result.reason !== 'writer_retry_wait' && result.reason !== 'writer_unavailable') {
+            log.warn?.(`[patch-notes] ${day} prose waiting: ${result.reason}${result.blocking ? ` (${result.blocking.join(', ')})` : ''}`);
         }
-        const now = store.now();
-        const reservation = await q.reserveProse.get(day, now + PROSE_RETRY_MS, MAX_PROSE_ATTEMPTS, now);
-        if (!reservation) return { reason: 'writer_retry_wait' };
-        const p = await write();
-        if (!p.doc) log.warn?.(`[patch-notes] ${day} prose waiting after attempt ${reservation.attempts}/${MAX_PROSE_ATTEMPTS}: ${p.reason}${p.blocking ? ` (${p.blocking.join(', ')})` : ''}`);
-        return p;
     }
 
     /**
@@ -300,7 +300,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         return out;
     }
 
-    const archivedIssues = (rev) => templateIssues({ body: rev?.content });
+    const archivedIssues = (rev) => templateIssues({ body: rev?.content }, { patchNotes: true });
     const legacyTemplate = (rev) => pipelineAuthor(rev) && publication.authorshipOf(rev)?.mode === 'imported';
 
     /** Page through the published pipeline posts. Report only the affected URLs. */
@@ -339,21 +339,22 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         if (!originalList) return unchanged('no collapsible change list on record');
         let entries = changelog?.entriesOf ? await changelog.entriesOf(post.id) : [];
         if (!entries.length) return unchanged('no commits on record');
+        if (!writerAvailable(useAi)) return unchanged('writer_unavailable');
         const day = dayOf(entries);
-        const p = await attempt(day, bounded, async () => {
-            if (changelog.enrich) {
-                try { entries = await changelog.enrich(entries); } catch { log.warn?.('[patch-notes] enrichment skipped'); }
-            }
-            return await plan({ entries, blog, useAi, traceparent, originalList });
-        });
-        if (!p.doc) return unchanged(p.reason, { blocking: p.blocking });
+        if (changelog.enrich) {
+            try { entries = await changelog.enrich(entries); } catch { log.warn?.('[patch-notes] enrichment skipped'); }
+        }
+        const p = await plan({ entries, blog, useAi, traceparent, originalList, automaticDay: bounded ? day : null });
+        if (!p.doc) {
+            logWaiting(day, p);
+            return unchanged(p.reason, { blocking: p.blocking });
+        }
         const viewer = { kind: 'service', service: 'svc:patch-notes', origin: 'ai', subject: p.owner };
         const out = await posts.update(viewer, post, {
             title: p.doc.title, summary: p.doc.dek, body: p.doc.body, sections: sectionsOf(p.doc.body, p.map.stories),
             authorship: p.authorship, citations: citationsOf(p), expectedRevision: head.number,
             message: 'Rewrite the patch notes prose from the original changes',
         }, { traceparent });
-        if (day) await q.resetProse.run(day);
         log.log?.(`[patch-notes] prepared rewrite of ${post.id}, revision ${out.revision.number}`);
         return { post: post.id, rewritten: true, revision: out.revision.number, url: publication.postUrl(blog, out.post), title: p.doc.title, dek: p.doc.dek, prose: p.doc.body.split(originalList)[0].trim() };
     }
@@ -421,14 +422,16 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             if (same.length) return await fold(same, list, { reason, account, useAi, traceparent, bounded });
         }
         if (!list.length) return { created: false, reason: 'nothing pending' };
+        if (!writerAvailable(useAi)) return { created: false, reason: 'writer_unavailable' };
         const day = dayOf(list);
-        const p = await attempt(day, bounded, async () => {
-            if (changelog?.enrich && list.some((e) => e.id != null)) {
-                try { list = await changelog.enrich(list); } catch { log.warn?.('[patch-notes] enrichment skipped'); }
-            }
-            return await plan({ entries: list, blog, account, useAi, traceparent });
-        });
-        if (!p.doc) return { created: false, reason: p.reason, blocking: p.blocking };
+        if (changelog?.enrich && list.some((e) => e.id != null)) {
+            try { list = await changelog.enrich(list); } catch { log.warn?.('[patch-notes] enrichment skipped'); }
+        }
+        const p = await plan({ entries: list, blog, account, useAi, traceparent, automaticDay: bounded ? day : null });
+        if (!p.doc) {
+            logWaiting(day, p);
+            return { created: false, reason: p.reason, blocking: p.blocking };
+        }
         const viewer = { kind: 'service', service: 'svc:patch-notes', origin: 'ai', subject: p.owner };
         const citations = citationsOf(p);
         const sections = sectionsOf(p.doc.body, p.map.stories);
@@ -454,7 +457,6 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             }
         }
         if (changelog && changelog.markEntries) await changelog.markEntries(list, post.id);
-        if (day) await q.resetProse.run(day);
         log.log && log.log(`[patch-notes] drafted ${post.id} from ${list.length} commits${p.usedAi ? ' (AI prose)' : ''}`);
         return { created: true, post, revision, url: publication.postUrl(blog, post), doc: p.doc, checks: p.checks, usedAi: p.usedAi, stories: p.map.stories, shots: shotResult, cover: coverResult };
     }

@@ -115,10 +115,12 @@ function phrasesIn(text) {
     return out;
 }
 
-const TEMPLATE_RE = /\b(?:each\s+is\s+in\s+the\s+full\s+list\s+below|to\s+see\s+it,?\s+open|(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)\s+changes?\s+on|worth\s+a\s+look\s+this\s+round|the\s+short\s+version,?\s+then\s+the\s+details)\b/gi;
+// Match the stock two-sentence opening and the count-only story sentence from the retired
+// composer. Short fragments such as "to see it, open" are also normal editorial prose.
+const TEMPLATE_RE = /\b(?:(?:one change|\d[\d,]* changes) worth a look this round\.\s+the short version,? then the details\.|(?:one change|\d[\d,]* changes) on [^\n;]+;\s+each is in the full list below\.)/gi;
 const ROSTER_LINE = /^(?:(?:on\s+)?\d[\d,]*\s+(?:sites?|changes?|commits?|updates?|fixes?)\s*:\s*.+|[\w. -]{1,60}\s*:\s*\d[\d,]*(?:\s+(?:changes?|commits?|updates?|fixes?))?|\d[\d,]*\s+(?:changes?|commits?|updates?|fixes?)(?:\s+(?:across|in|to|for)\s*.+)?)\.?$/i;
 
-function templateIssues({ title = '', dek = '', body = '' } = {}) {
+function templateIssues({ title = '', dek = '', body = '' } = {}, { patchNotes = false } = {}) {
     const issues = [];
     for (const [where, text] of [['title', title], ['dek', dek], ['body', body]]) {
         const prose = proseOf(text).replace(/[*_]/g, '');
@@ -130,7 +132,7 @@ function templateIssues({ title = '', dek = '', body = '' } = {}) {
     const lines = proseOf(body).split('\n')
         .map((line) => line.trim().replace(/^(?:[-*]|\d+\.)\s+/, '').replace(/[*_]/g, ''))
         .filter((line) => line && !/^#{1,6}\s|^—/.test(line));
-    if (lines.length && lines.every((line) => ROSTER_LINE.test(line))) {
+    if (patchNotes && lines.length && lines.every((line) => ROSTER_LINE.test(line))) {
         issues.push({ code: 'slop.patch_counts', where: 'body', message: 'The body lists counts and sites. Tell the reader what changed.' });
     }
     return issues;
@@ -186,7 +188,7 @@ function structuresIn(body) {
 
 /** Everything the slop check says about a post: blocking phrases and warning structures. */
 function scan({ title = '', dek = '', body = '', tags = [], captions = [] } = {}) {
-    const blocking = templateIssues({ title, dek, body });
+    const blocking = templateIssues({ title, dek, body }, { patchNotes: true });
     const texts = [['title', title], ['dek', dek], ['body', body], ...[...tags].map((t, i) => [`tag ${i + 1}`, String(t)]), ...[...captions].map((c, i) => [`caption ${i + 1}`, String(c)])];
     for (const [where, text] of texts) {
         for (const p of phrasesIn(text)) blocking.push({ code: 'slop.phrase', where, ...p });
