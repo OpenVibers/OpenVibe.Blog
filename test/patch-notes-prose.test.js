@@ -32,6 +32,17 @@ const nonNarrative = [
     ['site totals only', 'We changed 2 sites this week.'],
     ['only table directions', 'The changes are in the table below.\n\n' + countsTable],
     ['only source directions', 'You can see all the changes below.\n\n' + sourceList],
+    ['multiword category labels', '- Playback quality: 2 fixes\n- Reader controls: 1 update'],
+    ['multiword count category', 'Live: 2 user-facing response time fixes.'],
+    ['reported grand total', 'We shipped a total of 3 updates across Live and Run.'],
+    ['dated inverted total', 'On December 20, 2 updates shipped across Live and Run.'],
+    ['scoped total', 'We shipped 3 fixes across these two sites.'],
+    ['inverted multi-site label', 'Live and Run: 3 updates in all.'],
+    ['counts with a source direction', 'We shipped 3 updates; see the full list below.'],
+    ['generic direction to table', "See the table below for the full list.\n\n" + countsTable],
+    ['generic release caption', 'Here’s what changed in this release.\n\n' + sourceList],
+    ['generic highlights caption', "Release highlights are listed below.\n\n" + countsTable],
+    ['generic breakdown caption', "See the breakdown below.\n\n" + countsTable],
     ['only a sourced commit', alsoShipped],
     ['only a sourced PR title', nextUp],
     ['quotes and fenced text alone', '> Clips keep the conversation nearby while you watch.\n\n~~~text\nThis is a code example.\n~~~'],
@@ -45,6 +56,10 @@ const readerProse = [
     ['numeric and dated reader result', 'Dec. 20, 2026: 2 fixes for viewers stop chat disappearing when a clip restarts.'],
     ['editorial inverse with scope', 'Across Live and Run, we changed 2 screens so keyboard focus stays with the player.'],
     ['table explains reader choice', 'The table now shows which clips keep their conversation while you watch.\n\n' + countsTable],
+    ['total with a concrete result', 'We shipped a total of 3 updates so clips keep playing while you scroll.'],
+    ['count and effect after a label', 'Playback quality: 2 fixes keep the captions in sync when a clip restarts.'],
+    ['counts with reader benefit', 'We shipped 3 updates; clips now keep playing while you scroll.'],
+    ['table direction with reader benefit', 'See the table below to find which clips keep their captions when you rewind.'],
     ['reader prose and quoted commit', 'Chat now stays beside the clip while you watch.\n\n' + alsoShipped],
     ['reader prose and quoted PR', 'Chat now stays beside the clip while you watch.\n\n' + nextUp],
     ['same-level editorial reset after quotes', "## What's next\n\n### Live\n\n- " + legacyCopy
@@ -383,6 +398,7 @@ const cleanCopy = {
                 ]),
                 ['unlabelled ordinary table', countsTable, {}, true],
                 ['unlabelled ordinary list', nonNarrative[0][1], {}, true],
+                ['unlabelled release caption', 'See the table below for the full list.\n\n' + countsTable, {}, true],
             ];
             for (const [i, [label, body, terms, allow]] of cases.entries()) {
                 const { member, memberBlog } = writers[i % writers.length];
@@ -447,9 +463,12 @@ const cleanCopy = {
                 ...nonNarrative.map(([label, body]) => [label, body, false]),
                 ...readerProse.map(([label, body]) => [label, body, true]),
             ];
+            // Keep this matrix separate from earlier writer reservations and the next test's 26–31-day window.
+            t.clock.advance(70 * 86400000);
+            const ages = Array.from({ length: 60 }, (_, i) => i + 1).filter((age) => age < 26 || age > 31);
+            assert.ok(cases.length <= ages.length, 'each writer case has a distinct day inside the publish window');
             for (const [i, [label, body_markdown, allow]] of cases.entries()) {
-                // Keep the attempts on distinct release days, away from the next test's 26–31-day window.
-                const age = 10 + i + (i >= 14 ? 11 : 0);
+                const age = ages[i];
                 const date = new Date(t.clock.now() - age * 86400000).toISOString();
                 const hash = ('cabb' + i.toString(16)).padEnd(40, '0');
                 await addEntry(hash, date);

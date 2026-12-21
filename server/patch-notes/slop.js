@@ -201,65 +201,83 @@ function renderedBlocks(body) {
 // Match the retired composer. Short fragments such as "to see it, open" are normal copy.
 const TEMPLATE_RE = /\b(?:(?:one change|\d[\d,]* changes) worth a look this round\.\s+the short version,? then the details\.|(?:one change|\d[\d,]* changes) on [^\n;]+;\s+each is in the full list below\.)/gi;
 const COUNT_WORD = '(?:changes?|commits?|updates?|fix(?:es)?|sites?|patch(?:es)?|items?|bugs?)';
-const COUNT = '(?:\\d[\\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)';
-// Short categories such as "accessibility fixes" are still just counts. The
-// anchor matters: "2 fixes for viewers keep chat in view" is not a category.
-const MODIFIER = '(?!(?:can|could|will|would|may|might|must|now|not|people|users|viewers|members'
-    + '|let|keep|show|share|play|open|save|read|publish|remove|display|see|find|get)\\b)[\\p{L}][\\p{L}-]*';
-const COUNT_NOUN = '(?:' + MODIFIER + '\\s+){0,2}' + COUNT_WORD;
+const COUNT = '(?:\\d[\\d,]*|zero|one|two|three|four|five|six|seven|eight|nine|ten|no|several|a few|a couple of)';
 const WHERE = '(?:across|in|on|to|for)';
-const TOTAL = String.raw`${COUNT}(?:\s+${COUNT_NOUN})?(?:\s+total)?`;
+const TOTAL_PREFIX = /^(?:an? (?:overall )?total of)\s+/i;
+// Keep short editorial sentences such as "2 tabs show updates" and "2 fixes for viewers keep chat in view".
+const READER_CLAUSE = '(?:are|is|was|were|can|could|will|would|may|might|must|now|not|that|which|while|when|because|so'
+    + '|people|users|viewers|members|let(?:s)?|keep(?:s)?|show(?:s)?|share(?:s)?|play(?:s)?|open(?:s)?|save(?:s)?'
+    + '|read(?:s)?|publish(?:es)?|remove(?:s)?|display(?:s)?|see(?:s)?|find(?:s)?|get(?:s)?)';
+const MODIFIER = '(?!' + READER_CLAUSE + '\\b)[\\p{L}][\\p{L}-]*';
+const COUNT_NOUN = '(?:' + MODIFIER + '\\s+){0,6}' + COUNT_WORD;
+const TOTAL = String.raw`${COUNT}(?:\s+${COUNT_NOUN})?(?:\s+(?:in )?(?:all|total))?`;
 const COUNT_ALONE = new RegExp(String.raw`^${TOTAL}$`, 'iu');
 const COUNT_BREAKDOWN = new RegExp(String.raw`^(?:${COUNT}\s+${COUNT_NOUN}|(?:(?:release|weekly|overall)\s+)?totals?)\s*:\s*(.+)$`, 'iu');
-const COUNT_FIELDS = [
-    String.raw`^${COUNT}(?:\s+${COUNT_NOUN})?\s+${WHERE}\s+(.+)$`,
-    String.raw`^${COUNT}\s+(${MODIFIER}(?:\s+${MODIFIER}){0,3})\s+${COUNT_WORD}$`,
-    String.raw`^(.+?)(?:\s*[:—–]\s*|\s+-\s+|\s+)${TOTAL}$`,
-    String.raw`^(.+?)\s*\(\s*${TOTAL}\s*\)$`,
-].map((pattern) => new RegExp(pattern, 'iu'));
+const COUNT_SCOPE = new RegExp(String.raw`^${COUNT}(?:\s+${COUNT_NOUN})?\s+${WHERE}\s+(.+)$`, 'iu');
+const COUNT_ROSTER = new RegExp(String.raw`^(.+?)\s+${TOTAL}$`, 'iu');
+const LABELED_COUNT = new RegExp(String.raw`^(.+?)(?:\s*[:—–]\s*|\s+-\s+)${TOTAL}$|^(.+?)\s*\(\s*${TOTAL}\s*\)$`, 'iu');
 
-// A roster field is just a label, not the remainder of a sentence. A single
-// site/audience word or a multiword proper name fits; "Live lets you watch" does not.
+// Category labels get a broader vocabulary only when punctuation marks them as labels.
+// The undelimited tail of a count gets only an ordinary site name or a structural scope.
 const PROPER_LABEL = /^\p{Lu}[\p{L}\p{N}.-]*(?:\s+\p{Lu}[\p{L}\p{N}.-]*){0,3}$/u;
-const countLabel = (s) => /^[\p{L}\p{N}][\p{L}\p{N}.-]*$/u.test(s) || PROPER_LABEL.test(s);
-const countField = (text) => COUNT_ALONE.test(text) || COUNT_FIELDS.some((re) => {
-    const field = re.exec(text);
-    return field && countLabel(field[1]);
-});
+const AREA = new RegExp(String.raw`^(?:(?:all|both)(?: (?:the|these|those))?|the|these|those) (?:${COUNT} )?(?:apps?|sites?|services?|projects?|teams?|areas?)$`, 'iu');
+const countScope = (s) => /^[\p{L}\p{N}][\p{L}\p{N}.-]*$/u.test(s) || PROPER_LABEL.test(s) || AREA.test(s);
+const CLAUSE_IN_LABEL = new RegExp(String.raw`\b${READER_CLAUSE}\b`, 'iu');
+const label = (s) => /^[\p{L}\p{N}][\p{L}\p{N} .,&/’'-]{0,79}$/u.test(s)
+    && !CLAUSE_IN_LABEL.test(s);
+function countField(text) {
+    if (COUNT_ALONE.test(text)) return true;
+    const marked = LABELED_COUNT.exec(text);
+    if (marked && label(marked[1] || marked[2])) return true;
+    const field = COUNT_SCOPE.exec(text) || COUNT_ROSTER.exec(text);
+    return Boolean(field && countScope(field[1]));
+}
 
 const MONTH = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?'
     + '|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
 const DAY = String.raw`\d{1,2}(?:st|nd|rd|th)?`;
 const DATE = String.raw`(?:\d{4}-\d{2}-\d{2}|${MONTH}\s+${DAY}(?:,?\s+\d{4})?|${DAY}\s+${MONTH}(?:\s+\d{4})?)`;
-const SPAN = String.raw`(?:today|yesterday|this (?:week|round|release|month)|last week|the last release|(?:the )?week of ${DATE}|${DATE})`;
-const DATED = String.raw`(?:on |as of |for |since )?${SPAN}`;
+const SPAN = String.raw`(?:today|yesterday|this (?:week|round|release|month|time)|last week|the (?:last |latest )?release|(?:the )?week of ${DATE}|${DATE})`;
+const DATED = String.raw`(?:on |as of |for |since |in |during )?${SPAN}`;
 const TIME_LEAD = new RegExp(String.raw`^${DATED}(?:\s*[:,—–]\s*|\s+)`, 'i');
 const TIME_TAIL = new RegExp(String.raw`(?:[\s,]+${DATED}|\s*\(${DATED}\))$`, 'i');
 const MONTH_DOT = new RegExp(String.raw`\b(${MONTH})\.(?=\s+\d{1,2}\b)`, 'gi');
+const REPORT_VERB = '(?:shipped|made|released|landed|added|pushed|rolled out|changed|fixed|updated|includes?)';
+const REPORT_LEAD = new RegExp(String.raw`^(?:(?:we(?:['’]ve| have)?|this release) ${REPORT_VERB}|there (?:are|were|was|is))\s+`, 'i');
+const REPORT_TAIL = new RegExp(String.raw`\s+(?:(?:was|were) )?${REPORT_VERB}$`, 'i');
+const REPORT_INVERSION = new RegExp(String.raw`^(${COUNT}\s+${COUNT_NOUN})\s+(?:(?:was|were) )?${REPORT_VERB}\s+(?=${WHERE}\b)`, 'iu');
 
 function countSummary(text) {
     const summary = text
         .replace(TIME_LEAD, '')
         .replace(/^(?:across|in|on|for) [^,]+,\s+/i, '')
-        .replace(/^(?:(?:we(?:['’]ve| have)?|this release) (?:shipped|made|released|landed|added|pushed|rolled out|changed|fixed|updated|includes?)|there (?:are|were|was|is))\s+/i, '')
+        .replace(REPORT_LEAD, '')
+        .replace(TOTAL_PREFIX, '')
         .replace(TIME_TAIL, '')
-        .replace(/\s+(?:were )?(?:shipped|made|released|landed|rolled out)$/i, '');
+        .replace(REPORT_TAIL, '')
+        .replace(REPORT_INVERSION, '$1 ');
+    if (countField(summary)) return true;
     const breakdown = COUNT_BREAKDOWN.exec(summary);
     const fragments = (breakdown?.[1] || summary).split(/[,;]\s+(?:(?:and|or)\s+)?|\s+(?:and|or|&|\/|\+)\s+/i);
-    return fragments.every((fragment, i) => countField(fragment)
+    // A generic direction appended to counts is still only a list introduction.
+    return fragments.every((fragment, i) => countField(fragment) || (i > 0 && GENERIC_CAPTION.test(fragment))
         || ((breakdown || i > 0) && PROPER_LABEL.test(fragment)));
 }
 
-const CAPTION_SUBJECT = "(?:(?:the |all (?:the )?|this (?:week|round|release|month)['’]s )?(?:full |complete )?"
-    + "(?:list|table|changes|details|updates|patch notes|release notes|highlights|sources|source links|links|totals)"
-    + "|what (?:we shipped|shipped|changed|landed|went out|is new)|what['’]s new)";
-const CAPTION_LOCATION = '(?:below|above|here|(?:in|from) (?:the )?(?:table|list|sources|source notes)(?: below| above| here)?)';
-const GENERIC_CAPTION = new RegExp("^(?:for (?:details|more), )?(?:(?:(?:here|there)(?:['’]s| is| are) "
-    + "|(?:(?:you can )?(?:see|read|find|check out)|scroll down (?:for|to (?:see|read|find))) |(?:below|following) (?:is|are) "
-    + "|(?:the )?(?:following (?:table|list)|(?:table|list) below) (?:lists|shows|contains) )?"
+// Directions, a document kind and a location or purpose still don't explain what changed.
+// Anchor the entire caption so a direction followed by an actual reader benefit stays prose.
+const CAPTION_SUBJECT = "(?:(?:the |all (?:the )?|this (?:week|round|release|month)['’]s )?(?:(?:full|complete|release|weekly) )*"
+    + "(?:list|table|breakdown|changes|details|updates|patch notes|release notes|highlights|sources|source links|links|totals)"
+    + "|(?:what|everything) (?:we shipped|shipped|changed|landed|went out|is new)|what['’]s new)";
+const CAPTION_LOCATION = '(?:below|above|here|(?:in|from) (?:the )?(?:table|list|breakdown|sources|source notes)(?: below| above| here)?)';
+const CAPTION_PURPOSE = '(?:details|more|' + CAPTION_SUBJECT + ')';
+const GENERIC_CAPTION = new RegExp("^(?:for (?:details|more), )?(?:(?:here|there)(?:['’]s| is| are) "
+    + "|(?:(?:you can )?(?:see|read|find|check out)|scroll down (?:for|to (?:see|read|find))|we (?:list|show|summarize)) "
+    + "|(?:below|following) (?:is|are) |(?:the )?(?:following (?:table|list)|(?:table|list) below) (?:lists|shows|contains) )?"
     + "(?:a (?:quick )?(?:list|summary|rundown|look) (?:of|at) )?"
     + CAPTION_SUBJECT + '(?: ' + DATED + ')?'
-    + '(?: (?:follows?|(?:is |are )?(?:listed |shown |provided |available )?' + CAPTION_LOCATION + '))?(?: for (?:details|more))?)$', 'i');
+    + '(?: (?:follows?|(?:is |are )?(?:listed |shown |provided |available )?' + CAPTION_LOCATION + '))?'
+    + '(?: for ' + CAPTION_PURPOSE + ')?$', 'i');
 
 function hasEditorialSentence(text) {
     return text.replace(MONTH_DOT, '$1').split(/(?<=[.!?])\s+/).some((sentence) => {
