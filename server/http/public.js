@@ -557,9 +557,13 @@ function createPublicRoutes(ctx) {
 
     /** Resolve /@handle/:slug to a readable post, or answer (301 / 404 / 403 / 410) and return null. */
     async function resolvePost(req, res, blog, slug) {
-        const post = await posts.bySlug(blog, slug);
+        // Custom addresses ignore case: slugs are stored lowercase, so a mixed-case spelling
+        // resolves to the same post (and the same lowercase redirect/gone keys below) — and a
+        // readable post answers 301 to its canonical spelling instead of a duplicate 200.
+        const canonical = String(slug).toLowerCase();
+        const post = await posts.bySlug(blog, canonical);
         if (!post) {
-            const path = `/@${blog.handle}/${slug}`;
+            const path = `/@${blog.handle}/${canonical}`;
             const r = await store.redirects.resolve(path, {
                 currentPath: async (id) => { const p = await posts.get(id); return p && p.state !== 'deleted' ? publication.postPath(await blogs.get(p.blog_id), p) : null; },
             });
@@ -572,7 +576,7 @@ function createPublicRoutes(ctx) {
                     return null;
                 }
             }
-            if ((r && r.status === 410) || await posts.deletedBySlug(blog, slug)) {
+            if ((r && r.status === 410) || await posts.deletedBySlug(blog, canonical)) {
                 messagePage(req, res, 410, 'Gone', 'This post was deleted.', { href: publication.blogPath(blog), label: `More from ${blog.title}` });
                 return null;
             }
@@ -597,6 +601,14 @@ function createPublicRoutes(ctx) {
                 }
             }
             notFound(req, res);
+            return null;
+        }
+        if (canonical !== slug) {
+            // Mixed-case spelling of a readable post: canonicalize with a 301 (checked after
+            // access, exactly like the old-address redirect above, so restricted posts never
+            // leak their canonical path to a viewer who cannot read them).
+            cacheHeaders(res, { cacheable: post.state === 'published' && post.visibility === 'public' && req.viewer.kind === 'anonymous' });
+            res.redirect(301, publication.postPath(blog, post) + (req.path.endsWith('.json') ? '.json' : ''));
             return null;
         }
         return post;

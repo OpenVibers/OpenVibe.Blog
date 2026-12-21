@@ -297,8 +297,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         VISIBILITIES, MEDIA_ROLES,
 
         get: async (id) => await q.byId.get(String(id || '')) || null,
-        bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '')) || null,
-        deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '')) || null,
+        // Stored slugs are lowercase (slugify + the editor pattern); lookups ignore case so a
+        // custom address typed/pasted in any case still resolves (the public layer 301s to the
+        // canonical spelling — see resolvePost).
+        bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
+        deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
         blogOf,
 
         /** Must exist and not be deleted, else 404. */
