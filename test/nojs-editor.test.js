@@ -21,12 +21,20 @@ const idFrom = (location) => (location.match(/\/write\/posts\/(pst_[0-9A-Z]+)/) 
         assert.strictEqual(r.status, 401);
         assert.match(r.headers.get('x-robots-tag'), /noindex/);
         assert.match(r.text, /<meta name="robots" content="noindex, nofollow">/);
-        assert.match(r.text, /href="\/auth\/login\?next=%2Fwrite"/, 'one click from signing in');
+        const signIn = (html) => {
+            const actions = html.match(/<p class="ovk-gone-ways">([\s\S]*?)<\/p>/)?.[1];
+            assert.match(actions || '', /Sign in with OpenVibe/);
+            return actions.match(/<a\b[^>]*\bhref="([^"]+)"/)?.[1];
+        };
+        assert.strictEqual(signIn(r.text), '/auth/login?next=%2Fwrite', 'the in-body link returns to the editor');
+        const nested = await t.get('/write/@eve/new');
+        assert.strictEqual(nested.status, 401);
+        assert.strictEqual(signIn(nested.text), '/auth/login?next=%2Fwrite%2F%40eve%2Fnew');
         // The rule (SEO-7): a gated page never names another origin as its canonical, so a crawler that
         // reads this page is not told the Network login page is the page it asked for.
         const canon = (/<link rel="canonical" href="([^"]+)"/.exec(r.text) || [])[1];
         assert.ok(!canon || new URL(canon).origin === 'https://openvibe.blog', `canonical ${canon}`);
-        const login = await t.get('/auth/login?next=/write');
+        const login = await t.get(signIn(r.text));
         assert.strictEqual(login.status, 302);
         assert.match(login.headers.get('location'), /\/oauth\/authorize\?.*client_id=blog/);
     });
