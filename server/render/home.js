@@ -177,9 +177,9 @@ ${raw(showcase.steps({
         title: 'How it works',
         items: [
             { title: 'Sign in and name your blog', text: 'Choose a title and address for your blog.', href: start.href },
-            { title: 'Write, or start from an AI draft', text: 'Markdown, pictures from OpenVibe.Media, tags, categories and series. Every save is a revision.' },
-            { title: 'Publish now or schedule it', text: 'Public, unlisted, for your VIP members or private, one post at a time.' },
-            { title: 'Readers follow along', text: 'Enable feeds and let readers comment on OpenVibe.Community.' },
+            { title: 'Write, or start from an AI draft', text: 'Markdown, Media, tags, categories and series. Every save creates a revision.' },
+            { title: 'Publish now or schedule it', text: 'Public, unlisted, VIP-only or private, per post.' },
+            { title: 'Readers follow along', text: 'Feeds in the formats your blog switches on. Enable OpenVibe.Community comments per post.' },
         ],
     }))}<p class="bh-fold-go"><a class="sc-btn sc-primary" href="${start.href}">${start.label}</a></p></details></div>
 ${raw(foldBlock({
