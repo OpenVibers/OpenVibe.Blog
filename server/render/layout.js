@@ -20,7 +20,7 @@ const { escapeHtml: esc } = require('openvibe-publishing/ssr');
 const NETWORK_URL = 'https://openvibe.network';
 const SITE_NAME = 'OpenVibe.Blog';
 // One site summary, shared by /llms.txt, /llms-full.txt and the home page's ai-summary.
-const SITE_SUMMARY = 'The official OpenVibe blog and a blog for every OpenVibe member: server-rendered posts with feeds, sitemaps and a JSON representation of every post.';
+const SITE_SUMMARY = 'The OpenVibe Blog: official announcements and release notes, plus a blog for every member — posts with feeds each blog switches on, sitemaps and JSON twins.';
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const PUBLISHING_BLOCKS_CSS = require.resolve('openvibe-publishing/blocks.css');
 
@@ -98,8 +98,8 @@ function renderPage(o) {
         siteName: SITE_NAME,
         lang: o.lang,
         // fullTitle: a page whose title already names the site (the home); everything else is "<page> · OpenVibe.Blog".
-        title: o.fullTitle || (o.title ? `${o.title} · ${SITE_NAME}` : SITE_NAME),
-        description: o.description || 'The official OpenVibe blog and a blog for every member.',
+        title: o.fullTitle || (o.title ? `${o.title} · ${SITE_NAME}` : 'OpenVibe Blog: Announcements, Release Notes & Member Blogs'),
+        description: o.description || SITE_SUMMARY,
         canonical: o.canonical,
         decision: o.decision,
         summary: o.summary,
