@@ -218,6 +218,7 @@ async function createApp(opts = {}) {
                 id: i.post.id, type: 'post', kind: 'update', title: i.rev.fields.title, text: i.rev.fields.summary || '',
                 url: publication.abs(i.url), picture: covers.get(i.post.id) || (i.art && i.art.url) || null,
                 actor: i.author ? { subject: i.post.author_subject, name: i.author.name } : null,
+                ...(i.tags.length ? { topics: i.tags.map((tag) => tag.slug) } : {}),
                 at: new Date(Number(i.post.first_published_at || i.post.published_at)).toISOString(),
             }));
         } }));
