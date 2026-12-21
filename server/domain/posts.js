@@ -363,6 +363,17 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             return { total, posts };
         },
 
+        /** The Network feed reads the public row and its ordered tag slugs in the same database snapshot. */
+        async listPublicFeed(limit) {
+            return db.prepare(`SELECT p.*, ARRAY(
+                SELECT t.slug FROM blog_term_links l JOIN blog_terms t ON t.id = l.term_id
+                WHERE l.entity_id = p.id AND t.vocabulary = 'tag' ORDER BY l.position, t.name
+            ) AS feed_topics
+                FROM blog_posts p WHERE p.state = 'published' AND p.visibility = 'public'
+                AND EXISTS (SELECT 1 FROM blogs b WHERE b.id = p.blog_id AND b.status = 'active')
+                ORDER BY p.published_at DESC, p.id DESC LIMIT ?`).all(limit);
+        },
+
         /** Every non-deleted post of a blog, for its members' dashboard (authors: their own). */
         /** Each post's cover (its first unbroken cover attachment), in one query: Map post id → media id (the Studio). */
         async coversOf(postIds) {
