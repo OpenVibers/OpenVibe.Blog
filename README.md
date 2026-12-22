@@ -230,11 +230,9 @@ draft is the only artifact, and publishing it needs a person's approval of the r
   intent, a `Workstream:` trailer or a shared package, split at 72 hours, classified feature / fix /
   chore / internal and ranked by player impact. Lockfiles and version bumps fold into one "Under the
   hood" paragraph.
-- **draft** — the §3.1 template: a title and dek, three player outcomes, one H2 per story with what
-  changed, why and how to see it, Under the hood, What's next from the open PRs (at most three, each
-  linked), and the full commit list under `<details>`. OpenVibe.AI's `blog.draft_post` writes the
-  prose from the numbered commits plus the voice card and the two newest published posts; without AI
-  the deterministic post is filed.
+- **draft** — OpenVibe.AI's `blog.draft_post` writes the title, dek, and story prose from the numbered
+  commits, the voice card, and the newest published posts. Blog adds the full commit list under
+  `<details>`. Changes stay pending until the writer returns prose that passes the editorial checks.
 - **voice** — one card per author account (`blog_voice_cards`; `official` is seeded), edited at
   **Write → How I write**. It is private unless the author publishes it.
 - **slop** and **no-looks** — the banned phrases and the structures (a three-item list in every
@@ -245,8 +243,16 @@ draft is the only artifact, and publishing it needs a person's approval of the r
   unresolved `[TODO]`, a broken link, an image without alt text, AI-only text without approval, or
   no named person's approval at all.
 
-`node scripts/patch-notes.js` files a draft from the pending commits (`--dry-run` prints it,
-`--no-ai` uses the deterministic post).
+`node scripts/patch-notes.js` files a draft from the pending commits. The OpenVibe.AI writer must supply
+prose that passes the editorial checks. The worker shares a limit of four automatic writer calls per
+release day across drafting, folding, and rewriting. It waits at least an hour between calls, including
+after a successful call or a restart. An unavailable writer uses no attempts. Manual retries remain available.
+
+Use `--template-archive` to list affected public patch notes, with `--after` to continue from the
+returned cursor. Use `--rewrite <post-id>` to prepare one revision or `--rewrite-archive` to work through
+the archive in pages of ten posts. Each revision keeps the original collapsible list.
+After approving that revision in the editor, `--publish-rewrite <post-id> --revision <number>`
+publishes it at the original URL and date.
 
 `GET /api/v1/changelog?service=&kind=&area=&q=&limit=&before=` is public (CORS `*`, cached for 60 s). It returns:
 

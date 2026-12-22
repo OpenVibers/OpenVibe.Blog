@@ -296,6 +296,24 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
 
     // Patch notes v2 (server/patch-notes/index.js): refuses a publish the reviewer's checks block.
     let publishGate = null;
+    async function validatePublication(post, rev) {
+        const { tags } = await publication.termsOf(post);
+        const series = post.series_id ? await blogs.seriesById(post.series_id) : null;
+        const patchNotes = [...tags, series?.title].some((label) => /^patch[\s_-]+notes$/i.test(String(label || '').trim()));
+        const template = require('../patch-notes/slop').templateIssues({ title: rev.fields.title, dek: rev.fields.summary, body: rev.content }, { patchNotes });
+        if (template.length) throw new ApiError(409, 'post.patch_template', template[0].message);
+        await devblogReview(post, rev);
+        const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));
+        if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} is AI-generated and needs a person's or the AI editor's approval (${ok.reason})`);
+        if (publishGate) {
+            const gate = await publishGate(post, rev);
+            if (gate && gate.blocking && gate.blocking.length) {
+                const codes = [...new Set(gate.blocking.map((b) => b.code))].join(', ');
+                throw new ApiError(409, 'post.patch_notes_blocked', `This Patch notes draft has ${gate.blocking.length} blocking problem${gate.blocking.length === 1 ? '' : 's'} (${codes}). Fix them, or have the editor override a banned phrase with a reason, then publish.`);
+            }
+        }
+    }
+
     function setPublishGate(fn) { publishGate = typeof fn === 'function' ? fn : null; }
 
     async function devblogReview(post, rev) {
@@ -576,16 +594,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     return { changed: false, post: cur, receipt: await currentReceipt(cur) };
                 };
                 if (post.state === 'published' && post.published_revision === rev.number) return await unchanged();
-                await devblogReview(post, rev);
-                const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));
-                if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} is AI-generated and needs a person's or the AI editor's approval before it can be published (${ok.reason})`);
-                if (publishGate) {
-                    const gate = await publishGate(post, rev);
-                    if (gate && gate.blocking && gate.blocking.length) {
-                        const codes = [...new Set(gate.blocking.map((b) => b.code))].join(', ');
-                        throw new ApiError(409, 'post.patch_notes_blocked', `This Patch notes draft has ${gate.blocking.length} blocking problem${gate.blocking.length === 1 ? '' : 's'} (${codes}). Fix them, or have the editor override a banned phrase with a reason, then publish.`);
-                    }
-                }
+                await validatePublication(post, rev);
                 const before = await publication.beforeChange(await blogOf(post), post);
                 const now = store.now();
                 const when = Number.isFinite(at) && at > 0 && at < now ? at : now;
@@ -660,9 +669,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const rev = action === 'publish' ? (revision ? await store.revisions.get(post.id, parseInt(revision, 10)) : await store.revisions.head(post.id)) : null;
             if (action === 'publish') {
                 if (!rev) throw new ApiError(404, 'revision.not_found', 'No such revision');
-                await devblogReview(post, rev);
-                const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));
-                if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} needs a person's or the AI editor's approval before it can be scheduled (${ok.reason})`);
+                await validatePublication(post, rev);
             }
             return await store.tx(async () => {
                 const { job, created } = await store.scheduler.schedule({ entityId: post.id, action, runAt: t, revision: rev ? rev.number : null });

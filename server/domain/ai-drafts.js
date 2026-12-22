@@ -40,7 +40,7 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
      * One AI run, no post written: Patch notes composes the post itself (title, list, sign-off). Returns the raw
      * answer and the workflow record for the authorship of the post it creates.
      */
-    async function rawDraft(viewer, blog, input = {}, { traceparent } = {}) {
+    async function rawDraft(viewer, blog, input = {}, { traceparent, beforeDispatch } = {}) {
         if (!viewer || !viewer.subject) throw new ApiError(401, 'subject.required', 'Sign in to ask for an AI draft');
         if (!await access.canWrite(store, viewer, blog, 'create')) throw new ApiError(403, 'blog.forbidden', 'You cannot write on this blog');
         const topic = clean(input.topic, 300);
@@ -49,8 +49,18 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         const tone = clean(input.tone, 200);
         const audience = clean(input.audience, 300);
         const sources = sourcesOf(input.sources);
+        let admitted = false;
+        const writer = beforeDispatch ? createAiClient({ baseUrl: config.aiUrl, tokenClient, fetch: async (url, options) => {
+            // The SDK acquires OAuth credentials before invoking fetch. GETs and an internal 401 retry
+            // belong to the same draft request and must not reserve another attempt.
+            if (options.method === 'POST' && !admitted) {
+                await beforeDispatch();
+                admitted = true;
+            }
+            return fetchImpl(url, options);
+        } }) : ai;
         try {
-            const r = await ai.run('blog.draft_post', { topic, ...(brief ? { brief } : {}), ...(tone ? { tone } : {}), ...(audience ? { audience } : {}), ...(sources.length ? { sources } : {}) }, {
+            const r = await writer.run('blog.draft_post', { topic, ...(brief ? { brief } : {}), ...(tone ? { tone } : {}), ...(audience ? { audience } : {}), ...(sources.length ? { sources } : {}) }, {
                 onBehalfOf: { type: 'user', id: viewer.subject }, target: { service: 'blog', type: 'blog', id: String(blog.id) }, traceparent,
             });
             return { runId: r.runId, output: r.output, workflow: r.workflow, synthetic: r.synthetic, citations: r.citations };
