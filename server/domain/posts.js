@@ -171,7 +171,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (list.length) out.sections = list;
         }
         const autolink = has('autolink') ? input.autolink : head.autolink;
-        if (autolink !== undefined && autolink !== null) {
+        if (autolink !== undefined) {
             if (typeof autolink !== 'boolean') throw new ApiError(422, 'post.autolink', 'autolink is true or false');
             out.autolink = autolink;
         }

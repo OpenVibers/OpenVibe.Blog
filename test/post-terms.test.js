@@ -116,6 +116,19 @@ const { createTermsLinker } = require('../server/domain/terms');
             const edit = await t.get(`/api/v1/posts/${post.id}`, { as: alice, method: 'PATCH', json: { expected_revision: 1, autolink: false } });
             assert.strictEqual(edit.status, 200, edit.text);
             assert.strictEqual(edit.json().revision, 2, 'autolink:false saves as a revision');
+            for (const [label, value] of [['null', null], ['string', 'false'], ['number', 1]]) {
+                const badCreate = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: { title: `Bad autolink ${label}`, body: 'Body text', autolink: value } });
+                assert.strictEqual(badCreate.status, 422, `create rejects autolink: ${label} — ${badCreate.text}`);
+                const badEdit = await t.get(`/api/v1/posts/${post.id}`, { as: alice, method: 'PATCH', json: { expected_revision: 2, autolink: value } });
+                assert.strictEqual(badEdit.status, 422, `PATCH rejects autolink: ${label} — ${badEdit.text}`);
+            }
+            const revisions = await t.get(`/api/v1/posts/${post.id}/revisions`, { as: alice });
+            assert.strictEqual(revisions.json().revisions.length, 2, 'a rejected autolink creates no revision');
+            const kept = await t.get(`/api/v1/posts/${post.id}`, { as: alice, method: 'PATCH', json: { expected_revision: 2, title: 'Hero terms, omitted autolink' } });
+            assert.strictEqual(kept.status, 200, kept.text);
+            assert.strictEqual(kept.json().revision, 3, 'a title edit that omits autolink keeps the saved choice');
+            const keptRev = await t.get(`/api/v1/posts/${post.id}/revisions/3`, { as: alice });
+            assert.strictEqual(keptRev.json().revision.fields.autolink, false, 'omitted autolink preserves the saved false');
             const preview = await t.get(`/write/posts/${post.id}/preview?revision=2`, { as: alice });
             assert.ok(preview.status === 200, preview.text.slice(0, 200));
             assert.ok(!preview.text.includes('class="ov-term"'), 'draft preview stays unlinked');
