@@ -2,6 +2,7 @@
 
 const { siteLabel, normaliseSubject } = require('./text');
 const { sitesSentence } = require('./stories');
+const { FILLER } = require('./slop');
 
 const sentence = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
@@ -61,9 +62,11 @@ function briefFor({ map, voice, blog, recent = [] }) {
         '- Give it a headline a person wants to click, 3 to 7 words, at most 48 characters. One idea, never a list, no commas. No technical words, counts or versions.',
         '- The title says, in everyday words, what a reader can now do or will notice. Never reuse the wording of a change listed above: a title that repeats one is refused.',
         ...(recent.length ? [`- Use a different lead and framing from these. Recent titles: ${recent.slice(0, 10).map((t) => `"${String(t).slice(0, 70)}"`).join('; ')}.`] : []),
-        '- Write a real post in first person plural. Start with a moment a member will recognise. Tell us what we changed, what it lets people do and why we care. Let excitement come from what the work makes possible. Mention plans only if a source supports them.',
-        '- Write a one-sentence dek about what the reader gets. In the body, give the change people will feel most some room. Add a concrete example and use headings if they help readers skim.',
-        '- Write like someone on the team talking to a friend. Use plain words and contractions. Vary how paragraphs open. For maintenance, explain the problem it prevents.',
+        '- Write a real post, first person plural. Open with the change people will notice most: what it does now, in one plain sentence. No question to the reader, no scene-setting.',
+        '- Then the next three or four changes people can see, each under its own short heading: what was wrong or missing, what happens now, where to find it. Two to four sentences each, then stop. Never explain why a fix is nice to have.',
+        '- Write like someone on the team telling a friend: plain words, contractions, the exact number when the sources give one. One dry line at most in the whole post. End on the last fact, never on a wrap-up or a promise.',
+        `- Refused outright: ${FILLER.slice(0, 12).join(', ')}, exclamation marks and praise for our own work.`,
+        '- The dek is one sentence with the most useful fact in it.',
         '- Skip counts-as-prose, site rosters, stock directions and sign-offs. Blog adds the original change list in a collapsible block. Write only the prose that goes above it.',
         '',
         'Stories this round (each with its own changes):',

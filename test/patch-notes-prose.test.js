@@ -388,6 +388,16 @@ const cleanCopy = {
             assert.equal(prepared.url, url);
             assert.ok((await t.get(path)).text.includes('each is in the full list below'), 'the pending rewrite stays out of the public body');
             assert.equal(await t.ctx.patchNotes.publishRewrite(post.id, prepared.revision), false);
+            // Prose handed in replaces the writer's waiting revision, is held to the same checks and still waits for a person.
+            const given = { ...cleanCopy, title: 'Chat follows you to the clip', runId: 'given-1' };
+            const refused = await t.ctx.patchNotes.rewrite(post.id, { given: { ...given, body_markdown: 'Ever noticed the chat going missing? We’re excited to bring it back.' } });
+            assert.equal(refused.reason, 'writer_rejected');
+            const handed = await t.ctx.patchNotes.rewrite(post.id, { given });
+            assert.equal(calls, before + 1, 'handed-in prose asks no writer');
+            assert.equal(handed.title, given.title, JSON.stringify(handed));
+            assert.equal(await t.ctx.patchNotes.publishRewrite(post.id, handed.revision), false);
+            assert.ok((await t.get(path)).text.includes('each is in the full list below'), 'it stays out of the public body until approved');
+            prepared.revision = handed.revision;
             const current = await t.ctx.posts.get(post.id);
             await t.ctx.posts.review(owner, current, { revision: prepared.revision, decision: 'approved', note: 'Checked against the changes' });
             assert.equal(await t.ctx.patchNotes.publishRewrite(post.id, prepared.revision), true);
