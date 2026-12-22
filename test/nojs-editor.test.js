@@ -150,6 +150,46 @@ function signInLink(html) {
         }
     });
 
+    await check('a form sent after the session ended returns to the page the form was on, never elsewhere', async () => {
+        const origin = 'https://openvibe.blog';
+        const signedOut = async (action, referer) => {
+            const r = await t.get(action, { form: { _csrf: csrf, revision: '2' }, headers: referer ? { referer } : {} });
+            assert.strictEqual(r.status, 401, action);
+            assert.match(r.text, /Your session ended, so this was not saved/);
+            assert.doesNotMatch(r.text, /Another draft|Plain <em>text/, 'no editor content before sign-in');
+            const actions = r.text.match(/<p class="ovk-gone-ways">([\s\S]*?)<\/p>/)?.[1] || '';
+            const href = (actions.match(/href="(\/auth\/login\?next=[^"]+)"/) || [])[1];
+            assert.ok(href, `a sign-in link on ${action}`);
+            return new URL(href.replace(/&amp;/g, '&'), t.base).searchParams.get('next');
+        };
+        const post = `/write/posts/${postId}`;
+        // The Referer names the editor page (and its view) the form was on.
+        assert.strictEqual(await signedOut(`${post}/publish`, `${origin}${post}`), post);
+        assert.strictEqual(await signedOut(`${post}/revert`, `${origin}${post}/revisions?from=1&to=2&x=1`), `${post}/revisions?from=1&to=2`);
+        assert.strictEqual(await signedOut('/write/@eve/sharing', `${origin}/write/@eve?tab=settings&next=//evil.example`), '/write/@eve?tab=settings');
+        // No Referer, another origin, or a page outside the editor: the page that hosts the form.
+        assert.strictEqual(await signedOut(`${post}/publish`), post);
+        assert.strictEqual(await signedOut('/write/@eve/members/remove'), '/write/@eve/settings');
+        assert.strictEqual(await signedOut('/write/@eve/new', 'https://evil.example/write/keys'), '/write/@eve/new');
+        assert.strictEqual(await signedOut('/write/@eve/notes', `${origin}/@eve/notes-without-script`), '/write/@eve');
+        assert.strictEqual(await signedOut('/write/start', `${origin}/writer/x`), '/write');
+
+        // Sign-in follows through to that page, signed in.
+        const next = await signedOut(`${post}/publish`, `${origin}${post}`);
+        const quiet = await t.get(`/auth/login?next=${encodeURIComponent(next)}`);
+        const quietAuth = new URL(quiet.headers.get('location'));
+        const retry = await t.get('/auth/callback?' + new URLSearchParams({ error: 'login_required', state: quietAuth.searchParams.get('state') }), { headers: { cookie: cookieHeader(quiet) } });
+        const retryPath = new URL(retry.headers.get('location'), t.base);
+        const interactive = await t.get(retryPath.pathname + retryPath.search);
+        const auth = new URL(interactive.headers.get('location'));
+        const callback = await t.get('/auth/callback?' + new URLSearchParams({ code: t.network.authorizeUser(eve, auth), state: auth.searchParams.get('state') }), { headers: { cookie: cookieHeader(interactive) } });
+        assert.strictEqual(callback.status, 302);
+        assert.strictEqual(callback.headers.get('location'), post);
+        const returned = await t.get(post, { headers: { cookie: cookieHeader(callback) } });
+        assert.strictEqual(returned.status, 200);
+        assert.match(returned.text, /name="expectedRevision" value="2"/, 'the same post, nothing changed by the refused form');
+    });
+
     await check('the post page shows the Community thread and takes a comment by form', async () => {
         const page = await t.get('/@eve/notes-without-script', { as: eve });
         assert.match(page.text, /No comments yet\./);
