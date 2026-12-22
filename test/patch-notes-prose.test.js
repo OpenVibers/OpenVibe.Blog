@@ -210,6 +210,8 @@ const cleanCopy = {
                 assert.equal(new URL(url).hostname, 'writer.test');
                 if (options.method === 'GET') return Response.json({ citations: [] });
                 sent++;
+                // the Blog's own request, on nobody's allowance (12-22: as the owner's it ran on one free source, which was empty)
+                assert.ok(!options.body.includes(t.official.subject) && !options.body.includes('on_behalf_of'), 'the patch notes are asked for by the Blog itself');
                 return Response.json({ run: { id: 'test-patch-oauth', status: 'succeeded', workflow: { key: 'blog.draft_post' }, output: cleanCopy } }, { status: 201 });
             };
             const initWriter = () => createAiDrafts({ ...t.ctx, config: { ...t.ctx.config, aiUrl: 'http://writer.test' }, fetchImpl });

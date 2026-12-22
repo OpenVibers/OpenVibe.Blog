@@ -61,7 +61,9 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         } }) : ai;
         try {
             const r = await writer.run('blog.draft_post', { topic, ...(brief ? { brief } : {}), ...(tone ? { tone } : {}), ...(audience ? { audience } : {}), ...(sources.length ? { sources } : {}) }, {
-                onBehalfOf: { type: 'user', id: viewer.subject }, target: { service: 'blog', type: 'blog', id: String(blog.id) }, traceparent,
+                // OpenVibe's own writing, asked for by no one: the Blog's request, as a desk's digest is. Named as the owner's own
+                // it ran on one person's free allowance, whose only source was out of balance, and failed every time (12-21, 12-22).
+                target: { service: 'blog', type: 'blog', id: String(blog.id) }, traceparent,
             });
             return { runId: r.runId, output: r.output, workflow: r.workflow, synthetic: r.synthetic, citations: r.citations };
         } catch (err) {
