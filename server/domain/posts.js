@@ -504,7 +504,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
          * on conflict); slug, visibility, taxonomy, series and flags change the post row. A slug
          * change leaves a 301 from the old path.
          */
-        async update(viewer, post, input = {}, { traceparent } = {}) {
+        async update(viewer, post, input = {}, { traceparent, slugFromTitle = false } = {}) {
             actingSubject(viewer);
             const blog = await blogOf(post);
             if (!await access.canWrite(store, viewer, blog, 'edit', post)) throw new ApiError(403, 'post.forbidden', 'You cannot edit this post');
@@ -540,8 +540,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     }
                 }
                 const sets = {};
-                const explicit = Boolean(input.slug && input.slug !== post.slug);
-                let wantSlug = explicit ? input.slug : null;
+                // slugFromTitle: a caller's address made from a title (the Patch notes pipeline), not one a person
+                // chose, takes the next free suffix like any title instead of a 409.
+                const explicit = Boolean(input.slug && input.slug !== post.slug && !slugFromTitle);
+                let wantSlug = input.slug && input.slug !== post.slug ? input.slug : null;
                 // 12-18 (the owner: a renamed post kept its old title in the link): a post that was never published has no
                 // link out in the world yet, so it follows its title unless the edit chose an address of its own.
                 if (!wantSlug && !post.first_published_at && input.title !== undefined && title(input.title) !== head.fields.title) wantSlug = title(input.title);

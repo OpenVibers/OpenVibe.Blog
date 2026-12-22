@@ -326,7 +326,7 @@ async function createApp(opts = {}) {
         }));
         require('openvibe-shared/agent-layer').mount(agentRouter, {
             descriptor: require('./agent-descriptor'),
-            render: require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname }).renderPublicPage,
+            render: require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname, shortLinks }).renderPublicPage,
         });
         app.use((req, res, next) => {
             // The manifest and MCP card exactly: the rest of /.well-known/ (security.txt) belongs to the app.

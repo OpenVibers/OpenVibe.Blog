@@ -37,6 +37,8 @@ const HOME_DESCRIPTION = 'Start a blog with drafts, scheduling, feeds and commen
 const { csrfToken, checkCsrf } = require('../auth/forms');
 
 const PER_PAGE = 15;
+// The query a reader asked with (the comments cursor, ?comments_after=…) goes along when an address redirects.
+const queryOf = (req) => { const url = String(req.originalUrl || req.url || ''); const at = url.indexOf('?'); return at < 0 ? '' : url.slice(at); };
 
 function createPublicRoutes(ctx) {
     const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing, shortLinks } = ctx;
@@ -572,7 +574,7 @@ function createPublicRoutes(ctx) {
                 const decision = await access.canReadPost(store, req.viewer, targetBlog, target, entitlements, sharing);
                 if (decision.allowed) {
                     cacheHeaders(res, { cacheable: false });
-                    res.redirect(301, r.location + suffix);
+                    res.redirect(301, r.location + suffix + queryOf(req));
                     return null;
                 }
             }
@@ -618,7 +620,7 @@ function createPublicRoutes(ctx) {
         if (req.path !== canonical) {
             // The access decision above is required before we disclose the stored address.
             cacheHeaders(res, { cacheable: false });
-            return res.redirect(301, canonical);
+            return res.redirect(301, canonical + queryOf(req));
         }
         // Readers see the published revision; members looking at an unpublished post see its head.
         const rev = post.state === 'published' ? await store.revisions.get(post.id, post.published_revision) : await store.revisions.head(post.id);
@@ -707,7 +709,7 @@ function createPublicRoutes(ctx) {
         const canonicalAlias = `/${slug}`;
         if (req.path !== canonicalAlias) {
             cacheHeaders(res, { cacheable: false });
-            return res.redirect(301, canonicalAlias);
+            return res.redirect(301, canonicalAlias + queryOf(req));
         }
         const rev = await store.revisions.get(post.id, post.published_revision);
         if (!rev) return notFound(req, res);

@@ -313,7 +313,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             title: p.doc.title, summary: p.doc.dek, body: p.doc.body, tags: p.doc.tags, ...(sections.length ? { sections } : {}),
             authorship: p.authorship, citations: citationsOf(p), ...(wasPublished ? {} : { slug: p.doc.title }), expectedRevision: head.number,
             message: `Rewritten from its ${entries.length} commits (patch notes v3: this round's own changes)`,
-        }, { traceparent });
+        }, { traceparent, slugFromTitle: true });
         post = out.post;
         await q.put.run({
             post_id: post.id, blog_id: blog.id, stories: asJson(p.map.stories.map((s) => ({ key: s.key, title: s.title, kind: s.kind, sites: s.sites, commits: s.entries.map((e) => e.sha) }))),
@@ -328,7 +328,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
             await posts.reviewAsEditor(post, { revision: rev.number, decision: 'approved', note: 'Automatic: rewritten from its commits; the voice, news, links, alt text and content checks passed.' });
         }
         await posts.publish({ kind: 'user', subject: p.owner }, post, { revision: rev.number, ...(publishedAt ? { at: Math.min(store.now(), publishedAt) } : {}) });
-        await posts.update(viewer, await posts.get(post.id), { slug: p.doc.title }, { traceparent });
+        await posts.update(viewer, await posts.get(post.id), { slug: p.doc.title }, { traceparent, slugFromTitle: true });
         log.log && log.log(`[patch-notes] rewrote ${post.id}: ${p.doc.title}`);
         return { post: post.id, rewritten: true, published: true, title: p.doc.title };
     }

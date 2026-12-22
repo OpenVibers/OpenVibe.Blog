@@ -93,10 +93,38 @@ const { boot, check, done } = require('./helpers/boot');
             assert.match(taken.text, /already points to another post\. Choose another address/);
         });
 
+        await check('current, old and short-link redirects keep the comments cursor', async () => {
+            const cursor = '?comments_after=cmt_page2';
+            await redirect('/@ALEX/Updated-STORY' + cursor, '/@alex/updated-story' + cursor);
+            await redirect('/@alex/updated-story/' + cursor, '/@alex/updated-story' + cursor);
+            await redirect(originalPath + cursor, '/@alex/updated-story' + cursor);
+            await redirect('/@AlEX/Supreme-MISINFORMATION' + cursor, '/@alex/updated-story' + cursor);
+            await redirect('/SUPREME-misinformation' + cursor, '/supreme-misinformation' + cursor);
+        });
+
+        await check('a public noindex post keeps its Markdown twin at its short link', async () => {
+            const quiet = await create('Quiet public notes', 'quiet-public-notes');
+            assert.equal(quiet.status, 201, quiet.text);
+            const post = quiet.json().post;
+            const flagged = await t.get(postApi(post), { as: author, method: 'PATCH', json: { noindex: true } });
+            assert.equal(flagged.status, 200, flagged.text);
+            assert.equal((await publish(post)).status, 200);
+            assert.equal((await alias(post, 'quiet-notes')).status, 200);
+            for (const [path, opts] of [['/quiet-notes.md'], ['/quiet-notes', { headers: { accept: 'text/markdown' } }], ['/@alex/quiet-public-notes.md']]) {
+                const md = await t.get(path, opts);
+                assert.equal(md.status, 200, `${path}: ${md.text}`);
+                assert.match(md.headers.get('content-type'), /^text\/markdown/, path);
+                assert.ok(md.text.includes('Quiet public notes'), path);
+            }
+            const html = await serves('/quiet-notes', 'Quiet public notes');
+            assert.match(html.headers.get('x-robots-tag') || '', /noindex/);
+            await redirect('/Quiet-Notes', '/quiet-notes');
+        });
+
         await check('making a post private leaves no address redirect through alias, current slug, or history', async () => {
             const cutoff = await t.get(postApi(first), { as: author, method: 'PATCH', json: { visibility: 'private' } });
             assert.equal(cutoff.status, 200, cutoff.text);
-            for (const path of ['/supreme-misinformation', '/SuPrEmE-MiSiNfOrMaTiOn', originalPath, '/@AlEX/Supreme-MISINFORMATION', '/@ALEx/Updated-STORY', '/@ALEx/Updated-STORY.JSON']) {
+            for (const path of ['/supreme-misinformation', '/supreme-misinformation.md', '/SuPrEmE-MiSiNfOrMaTiOn', originalPath, '/@AlEX/Supreme-MISINFORMATION', '/@ALEx/Updated-STORY', '/@ALEx/Updated-STORY.JSON']) {
                 await hidden(path);
             }
             await serves('/@alex/another-public', 'Another public post');
@@ -118,13 +146,17 @@ const { boot, check, done } = require('./helpers/boot');
             const legacy = await published('The legacy spelling', 'legacy-seed');
             const legacyAlone = await published('Only legacy', 'legacy-alone-seed');
             const db = t.ctx.store.db;
-            await db.exec('ALTER TABLE blog_posts DISABLE TRIGGER blog_posts_new_address');
-            try {
-                await db.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('Legacy-Collision', legacy.id);
-                await db.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('Legacy-Alone', legacyAlone.id);
-            } finally {
-                await db.exec('ALTER TABLE blog_posts ENABLE TRIGGER blog_posts_new_address');
-            }
+            // Rows from before the migration: only the table's owner may switch its trigger off. The app's runtime
+            // role (hosted PostgreSQL) is DML only, so the fixture runs on the owner's handle.
+            await t.asOwner(async (owner) => {
+                await owner.exec('ALTER TABLE blog_posts DISABLE TRIGGER blog_posts_new_address');
+                try {
+                    await owner.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('Legacy-Collision', legacy.id);
+                    await owner.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('Legacy-Alone', legacyAlone.id);
+                } finally {
+                    await owner.exec('ALTER TABLE blog_posts ENABLE TRIGGER blog_posts_new_address');
+                }
+            });
             await serves('/@alex/Legacy-Collision', 'The legacy spelling');
             await hidden('/@alex/Legacy-COLLISION');
             await hidden('/@alex/legacy-collision');

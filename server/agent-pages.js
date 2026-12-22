@@ -7,6 +7,9 @@
 // A draft, a private post, a restricted post the anonymous reader may not see and a missing page answers
 // 404 (domain/access.js canReadPost) and has no twin, so a draft's twin never answers.
 const TWIN_PATH_RE = /^\/(?:@[^/]+(?:\/[^/]+)?)?$/;
+// A staff short link (/<slug>, domain/short-links.js) serves its public post's page, so it has that page's twin
+// too, noindex or not, as the post's own address does. Only a slug that resolves to a public post is rendered here.
+const SHORT_LINK_PATH_RE = /^\/[A-Za-z0-9][A-Za-z0-9-]{0,79}$/;
 
 /** A request as an anonymous browser makes it: no session, no cookies, no Authorization header. */
 function anonymousRequest(url, path, query, host) {
@@ -51,10 +54,15 @@ function captureResponse() {
     };
 }
 
-function createAgentPages({ router, host }) {
+function createAgentPages({ router, host, shortLinks = null }) {
+    async function isShortLink(p) {
+        if (!shortLinks || !SHORT_LINK_PATH_RE.test(p)) return false;
+        return Boolean(await shortLinks.resolve(p.slice(1)).catch(() => null));
+    }
+
     async function renderPublicPage(path, { query } = {}) {
         const p = String(path || '/').replace(/\/+$/, '') || '/';
-        if (!TWIN_PATH_RE.test(p)) return null;
+        if (!TWIN_PATH_RE.test(p) && !await isShortLink(p)) return null;
         const search = query ? query.toString() : '';
         const url = search ? `${p}?${search}` : p;
         const req = anonymousRequest(url, p, Object.fromEntries(new URLSearchParams(search)), host);

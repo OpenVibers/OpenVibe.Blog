@@ -12,6 +12,7 @@ const { scan } = require('../server/patch-notes/slop');
 const { evaluate } = require('../server/patch-notes/review');
 const { isExplicit } = require('../server/patch-notes/explicit');
 const { intentOf } = require('../server/patch-notes/text');
+const { slugify } = require('openvibe-publishing/taxonomy');
 const fixture = require('./fixtures/changelog-2026-10-30.json');
 
 const entry = (service, sha, subject, body = null) => ({
@@ -446,6 +447,29 @@ const entry = (service, sha, subject, body = null) => ({
         assert.strictEqual((await t.ctx.posts.get(d.post.id)).slug, slugBefore, 'a held rewrite does not move the address');
         const all = await t.ctx.patchNotes.rewriteRecent({ days: 3650, useAi: false });
         assert.ok(all.some((r) => r.post === d.post.id && r.rewritten), 'rewriteRecent goes through the published ones');
+    });
+
+    // An address a person chose is never silently changed (a clash is a 409), but the pipeline's address is made from
+    // its title: after publishing, a rewrite whose title address a person's post already holds takes the next free one.
+    await check('rewrite: a published post whose title address a person took gets a free suffix, not a 409 after publishing', async () => {
+        const blog = await t.ctx.blogs.byHandle(t.ctx.config.changelog.blogHandle);
+        const row = await db.prepare(`SELECT d.post_id FROM blog_patch_note_drafts d JOIN blog_posts p ON p.id = d.post_id
+            WHERE p.state = 'published' ORDER BY p.published_at DESC LIMIT 1`).get();
+        assert.ok(row, 'a published pipeline post');
+        const pipeline = { kind: 'service', service: 'svc:patch-notes', origin: 'patch-notes', subject: t.official.subject };
+        let post = await t.ctx.posts.get(row.post_id);
+        const titleSlug = slugify((await t.ctx.posts.head(post)).fields.title);
+        await t.ctx.posts.update(pipeline, post, { slug: 'moved-before-the-clash' });
+        const manual = await t.ctx.posts.create(owner, blog, { title: 'A person chose this address', body: 'Their own words.', slug: titleSlug });
+        assert.strictEqual(manual.post.slug, titleSlug);
+        const out = await t.ctx.patchNotes.rewrite(row.post_id, { useAi: false });
+        assert.ok(out.rewritten && out.published, JSON.stringify(out));
+        post = await t.ctx.posts.get(row.post_id);
+        assert.strictEqual(post.state, 'published');
+        assert.strictEqual(post.slug, `${titleSlug}-2`);
+        assert.strictEqual((await t.ctx.posts.get(manual.post.id)).slug, titleSlug, 'the person\'s address is untouched');
+        // A person's explicit address is still refused, never suffixed.
+        await assert.rejects(t.ctx.posts.update(owner, await t.ctx.posts.get(manual.post.id), { slug: `${titleSlug}-2` }), (err) => err.status === 409);
     });
 
     await t.close();
