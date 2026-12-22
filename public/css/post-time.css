@@ -1,5 +1,25 @@
 /* A post's time (12-18): a calendar glyph, the date, and a small "2 h ago" chip (public/js/post-time.js). */
 .ov-ts { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: inherit; }
-.ov-ts-ic { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.ov-ts-ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .ov-ts-ago { display: inline-flex; align-items: center; margin-left: 8px; padding: 1px 9px; border-radius: 999px; font-size: .86em; font-weight: 600; white-space: nowrap;
-    color: var(--accent-light, var(--accent, #60a5fa)); background: color-mix(in srgb, var(--accent, #60a5fa) 13%, transparent); }
+    color: color-mix(in srgb, var(--accent-light, var(--accent, #60a5fa)) 50%, var(--text-primary, #e6edf7)); background: color-mix(in srgb, var(--accent, #60a5fa) 10%, transparent); }
+/* The chip's words read at 4.5:1 on its tint in every built-in theme (Bright's grey accent read at 4.2:1): half accent,
+   half text colour, which darkens it on light themes and lightens it on dark ones. */
+/* The date is a button (post-time.js): a tap shows the exact local time after it. */
+.ov-ts[role="button"] { cursor: pointer; border-radius: 4px; }
+.ov-ts[role="button"]:focus-visible { outline: 2px solid var(--accent-strong, var(--accent, #3b82f6)); outline-offset: 2px; }
+.ov-ts-exact { margin-left: 8px; color: var(--text-secondary, #a8b3c4); font-size: .9em; }
+/* 44 px tall to a finger, as the date's own box: its line grows to hold it, so a republished post's first date and its
+   "Updated" date on the next line never share a strip (a touch area spilling past the box let the lower date take taps
+   meant for the upper one). */
+@media (pointer: coarse) {
+    .ov-ts[role="button"] { min-height: 44px; }
+}
+/* The devblog hero is dark in every theme: there the date, its chip and the exact time use the hero's own ink on its
+   panel (the theme's text colours are dark in Bright and Paper, 1.6 to 2.4:1 on the hero), and the panel keeps them
+   readable over a light screenshot behind the hero too. */
+.ovdb .ov-ts, .ovdb .ov-ts-ago, .ovdb .ov-ts-exact { color: var(--ovdb-ink, #eef1f6); background: var(--ovdb-panel, rgb(8 10 14 / .82)); }
+.ovdb .ov-ts, .ovdb .ov-ts-exact { padding: 4px 9px; border-radius: 3px; }
+.ovdb .ov-ts-ago, .ovdb .ov-ts-exact { margin-left: 0; }
+.ovdb .ov-ts-exact { color: var(--ovdb-dim, #b7bfcc); }
+.ovdb .ov-ts[role="button"]:focus-visible { outline-color: var(--ovdb-ink, #eef1f6); }
