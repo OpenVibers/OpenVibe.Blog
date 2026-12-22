@@ -362,7 +362,8 @@ function createApi(ctx) {
     });
     write('post', '/posts/:id/publish', guard('blog.post.publish'), B('blog.post.publish'), async (req, post, b) => {
         const out = await posts.publish(req.viewer, post, { revision: b.revision }, tp(req));
-        return { post: await postDto(out.post, { full: true }), changed: out.changed };
+        // The receipt: a repeat of the same publish changes nothing and answers with the same one.
+        return { post: await postDto(out.post, { full: true }), changed: out.changed, receipt: await posts.receipt(out.post) };
     });
     write('post', '/posts/:id/schedule', guard('blog.post.schedule'), B('blog.post.publish'), async (req, post, b) => {
         const out = await posts.schedule(req.viewer, post, { at: b.at, revision: b.revision, action: b.action || 'publish' });
@@ -436,6 +437,11 @@ function createApi(ctx) {
         const rev = await posts.revision(post, parseInt(req.params.n, 10));
         if (!rev) throw new ApiError(404, 'revision.not_found', 'No such revision');
         return { revision: rev, citations: await posts.citations(post, rev.number) };
+    }));
+    // Publication receipts (SRC-04): the post's writers and staff only, like its revisions.
+    router.get('/posts/:id/receipts', guard('blog.post.read'), run(async (req) => {
+        const post = await readable(req);
+        return { receipts: await posts.receipts(post, { limit: req.query.limit }) };
     }));
     router.get('/posts/:id/diff', guard('blog.post.read'), B('blog.post.diff'), run(async (req) => {
         const post = await readable(req);

@@ -81,6 +81,16 @@ function listOf(v) {
     return arr.map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean);
 }
 
+function receiptDto(r) {
+    if (!r) return null;
+    return {
+        post_id: r.post_id, revision: Number(r.revision), url: r.url, visibility: r.visibility, public: Boolean(r.public),
+        event: r.event_id ? { id: r.event_id, visibility: r.event_visibility } : null,
+        published_by: { kind: r.publisher_kind, id: r.published_by || null },
+        cover: r.cover_media_id || null, published_at: new Date(Number(r.published_at)).toISOString(),
+    };
+}
+
 function createPosts({ store, blogs, publication, access, outbox, log = console, sharing = null }) {
     const { db } = store;
     const q = {
@@ -291,6 +301,21 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         if (!await db.prepare('SELECT 1 AS x FROM blog_devblog_slots WHERE post_id = ?').get(post.id)) return;
         const review = await publication.reviewOf(post, rev);
         if (!require('./review-kind').isPersonReview(review)) throw new ApiError(409, 'devblog.person_review_required', 'A person must approve this devblog revision before publication');
+    }
+
+    /**
+     * Write the receipt of a publication, in its transaction. "public" is the same test the published event uses (a
+     * public, listable post), so the receipt never says public for an unlisted, members-only or private post.
+     */
+    async function recordReceipt({ post, blog, event, decision }, actor) {
+        const by = actorRef(actor);
+        const cover = (await api.coversOf([post.id])).get(post.id) || null;
+        await db.prepare(`INSERT INTO blog_publication_receipts (post_id, revision, url, visibility, public, event_id, event_visibility,
+                publisher_kind, published_by, cover_media_id, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+            post.id, post.published_revision, publication.postUrl(blog, post), post.visibility,
+            post.visibility === 'public' && Boolean(decision && decision.listable),
+            event ? event.event_id : null, event ? event.visibility : null,
+            by.type === 'user' ? 'person' : 'service', by.id, cover, Number(post.published_at));
     }
 
     const api = {
@@ -534,6 +559,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 if (sharing) await sharing.syncAudience(post.id, post.visibility);
                 // Dated more than two days back: published quietly (no product event; publication.afterChange).
                 const out = await publication.afterChange(before, post.id, { actor, traceparent, quiet: now - when > 2 * 86400000 });
+                await recordReceipt(out, actor);
                 return { changed: true, post: out.post };
             });
         },
@@ -789,6 +815,20 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         },
 
         setPublishGate,
+
+        /** The receipt of the post's current publication (null when it is not published, or was published before receipts). */
+        async receipt(post) {
+            const cur = await q.byId.get(post.id);
+            if (!cur || cur.state !== 'published') return null;
+            return receiptDto(await db.prepare('SELECT * FROM blog_publication_receipts WHERE post_id = ? AND revision = ? ORDER BY id DESC LIMIT 1')
+                .get(cur.id, cur.published_revision));
+        },
+
+        /** Every publication of the post, newest first. */
+        async receipts(post, { limit = 20 } = {}) {
+            const n = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
+            return (await db.prepare('SELECT * FROM blog_publication_receipts WHERE post_id = ? ORDER BY id DESC LIMIT ?').all(post.id, n)).map(receiptDto);
+        },
 
         async detach(viewer, post, attachmentId) {
             actingSubject(viewer);
