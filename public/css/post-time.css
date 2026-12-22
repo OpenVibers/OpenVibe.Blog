@@ -5,10 +5,21 @@
     color: color-mix(in srgb, var(--accent-light, var(--accent, #60a5fa)) 50%, var(--text-primary, #e6edf7)); background: color-mix(in srgb, var(--accent, #60a5fa) 10%, transparent); }
 /* The chip's words read at 4.5:1 on its tint in every built-in theme (Bright's grey accent read at 4.2:1): half accent,
    half text colour, which darkens it on light themes and lightens it on dark ones. */
-/* The date is a button (post-time.js): a tap shows the exact local time after it; 44 px tall to a finger. */
-.ov-ts[role="button"] { position: relative; cursor: pointer; border-radius: 4px; }
+/* The date is a button (post-time.js): a tap shows the exact local time after it. */
+.ov-ts[role="button"] { cursor: pointer; border-radius: 4px; }
 .ov-ts[role="button"]:focus-visible { outline: 2px solid var(--accent-strong, var(--accent, #3b82f6)); outline-offset: 2px; }
 .ov-ts-exact { margin-left: 8px; color: var(--text-secondary, #a8b3c4); font-size: .9em; }
+/* 44 px tall to a finger, as the date's own box: its line grows to hold it, so a republished post's first date and its
+   "Updated" date on the next line never share a strip (a touch area spilling past the box let the lower date take taps
+   meant for the upper one). */
 @media (pointer: coarse) {
-    .ov-ts[role="button"]::after { content: ''; position: absolute; left: 0; right: 0; top: -12px; bottom: -12px; }
+    .ov-ts[role="button"] { min-height: 44px; }
 }
+/* The devblog hero is dark in every theme: there the date, its chip and the exact time use the hero's own ink on its
+   panel (the theme's text colours are dark in Bright and Paper, 1.6 to 2.4:1 on the hero), and the panel keeps them
+   readable over a light screenshot behind the hero too. */
+.ovdb .ov-ts, .ovdb .ov-ts-ago, .ovdb .ov-ts-exact { color: var(--ovdb-ink, #eef1f6); background: var(--ovdb-panel, rgb(8 10 14 / .82)); }
+.ovdb .ov-ts, .ovdb .ov-ts-exact { padding: 4px 9px; border-radius: 3px; }
+.ovdb .ov-ts-ago, .ovdb .ov-ts-exact { margin-left: 0; }
+.ovdb .ov-ts-exact { color: var(--ovdb-dim, #b7bfcc); }
+.ovdb .ov-ts[role="button"]:focus-visible { outline-color: var(--ovdb-ink, #eef1f6); }

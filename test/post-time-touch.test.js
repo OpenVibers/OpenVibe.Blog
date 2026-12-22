@@ -87,12 +87,39 @@ test('Enter and Space work the date from a keyboard', () => {
     assert.equal(stopped, 2, 'Space does not scroll the page');
 });
 
-test('the date is a 44 px target on a touch screen', () => {
+test('the date is a 44 px target of its own on a touch screen', () => {
     const css = read('css', 'post-time.css');
     const touch = (css.match(/@media \(pointer: coarse\) \{[\s\S]*?\n\}/g) || []).join('\n');
-    assert.match(touch, /\.ov-ts\[role="button"\]::after \{[^}]*top: -12px; bottom: -12px;/);
-    assert.match(css, /\.ov-ts\[role="button"\] \{[^}]*position: relative;/);
+    assert.match(touch, /\.ov-ts\[role="button"\] \{[^}]*min-height: 44px;/, 'the box itself is 44 px, so its line grows to hold it');
+    // A touch area spilling past the box overlapped the next line's date: a tap under "December 18" opened "Updated
+    // December 21" (test/post-time-targets-chrome.test.js measures it in Chrome).
+    assert.doesNotMatch(css, /\.ov-ts\[role="button"\]::(after|before)/);
     assert.match(css, /\.ov-ts\[role="button"\]:focus-visible \{[^}]*outline:/);
+});
+
+test('on the dark devblog hero the date, chip and exact time read at 4.5:1 in every theme, over a light picture too', () => {
+    const css = read('css', 'post-time.css');
+    const kit = fs.readFileSync(require.resolve('openvibe-shared/devblog.css'), 'utf8');
+    const ovdb = Object.fromEntries([.../\.ovdb\{([^}]*)\}/.exec(kit)[1].matchAll(/(--ovdb-[a-z]+):([^;]+)/g)].map((m) => [m[1], m[2].trim()]));
+    const rgb = (v) => { const m = /^#([0-9a-f]{6})$/i.exec(v); if (m) return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)).concat(1);
+        const n = /^rgb\((\d+) (\d+) (\d+) \/ ([.\d]+)\)$/.exec(v); assert.ok(n, v); return [+n[1], +n[2], +n[3], +n[4]]; };
+    // var(--ovdb-x, fallback): the kit's value, which is the same in every theme.
+    const value = (expr) => { const m = /^var\((--ovdb-[a-z]+), ([^)]+\)?)\)$/.exec(expr.trim()); assert.ok(m, expr); return rgb(ovdb[m[1]] || m[2]); };
+    const rules = [...css.matchAll(/((?:\.ovdb [^,{]+,?\s*)+)\{([^}]*)\}/g)].map((m) => ({ sel: m[1].split(',').map((x) => x.trim()), body: m[2] }));
+    const decl = (sel, k) => { let out = null; for (const r of rules) if (r.sel.includes(sel)) { const d = new RegExp(`(?:^|;|\\s)${k}:\\s*([^;]+);`).exec(r.body); if (d) out = d[1]; } return out; };
+    const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])).concat(1);
+    const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+    const ratio = (x, y) => { const [p, q] = [lum(x), lum(y)].sort((m, n) => n - m); return (p + 0.05) / (q + 0.05); };
+    for (const sel of ['.ovdb .ov-ts', '.ovdb .ov-ts-ago', '.ovdb .ov-ts-exact']) {
+        const color = decl(sel, 'color'), background = decl(sel, 'background');
+        assert.ok(color && background, `${sel} sets its own colour and panel, not the theme's`);
+        assert.doesNotMatch(color + background, /--(text|accent|bg)-/, `${sel} uses no theme colour on the hero`);
+        for (const ground of [[13, 15, 19, 1], [255, 255, 255, 1]]) {
+            const panel = over(value(background), ground);
+            const c = ratio(value(color), panel);
+            assert.ok(c >= 4.5, `${sel} reads at ${c.toFixed(2)}:1 over rgb(${ground.slice(0, 3)})`);
+        }
+    }
 });
 
 // The chip's colour and tint, worked out from its CSS with each theme's tokens, over each surface it can sit on.
