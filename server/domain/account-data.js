@@ -36,6 +36,8 @@ const TABLES = [
     { table: 'blog_api_keys', subject: 'subject', file: 'keys.json', columns: ['id', 'label', 'prefix', 'ai', 'created_at', 'last_used_at', 'revoked_at'], order: 'created_at' },
     // Publication receipts (SRC-04): who published which revision; deletion clears the name and keeps the receipt.
     { table: 'blog_publication_receipts', subject: 'published_by', file: 'publications.json', columns: ['post_id', 'revision', 'url', 'visibility', 'published_at'], order: 'published_at', erase: anonymize },
+    // Who scheduled a publish (SRC-04): deletion clears the name; the job still runs and is receipted as the service.
+    { table: 'blog_schedule_requesters', subject: 'scheduled_by', file: null, erase: anonymize },
     { table: 'blog_post_reviews', subject: 'reviewer', file: 'reviews.json', columns: ['entity_id', 'revision', 'decision', 'note', 'reviewed_at'], order: 'reviewed_at', erase: { keep: 'a person\'s approval is what lets reviewed text stay published' } },
 ];
 

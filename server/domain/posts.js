@@ -319,6 +319,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         return receiptDto(rows[0]);
     }
 
+    /** The person who scheduled a job, as the receipt's publisher; null (the Blog service) when none is on record. */
+    async function scheduledBy(job) {
+        const row = await db.prepare('SELECT scheduled_by FROM blog_schedule_requesters WHERE job_id = ?').get(job.id);
+        return row && row.scheduled_by ? { type: 'user', id: row.scheduled_by } : null;
+    }
+
     /** The receipt of the publication a published post shows now, read in the caller's transaction. */
     async function currentReceipt(post) {
         if (!post || post.state !== 'published') return null;
@@ -547,7 +553,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
          */
         // at (11-29): when the post counts as published, for the pipeline's own posts only (auto-publish dates a day's
         // update to that day); never later than now. The HTTP routes never pass it.
-        async applyPublish(postId, revisionNumber, actor, { traceparent, at } = {}) {
+        // publisher: who the receipt names when that is not the actor (a due scheduled publish: the person who scheduled it).
+        async applyPublish(postId, revisionNumber, actor, { traceparent, at, publisher = null } = {}) {
             return await store.tx(async () => {
                 const post = await db.prepare('SELECT * FROM blog_posts WHERE id = ? FOR UPDATE').get(postId);
                 if (!post || post.state === 'deleted') throw new ApiError(409, 'post.deleted', 'The post was deleted');
@@ -580,7 +587,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 if (sharing) await sharing.syncAudience(post.id, post.visibility);
                 // Dated more than two days back: published quietly (no product event; publication.afterChange).
                 const out = await publication.afterChange(before, post.id, { actor, traceparent, quiet: now - when > 2 * 86400000 });
-                const receipt = await recordReceipt(out, actor);
+                const receipt = await recordReceipt(out, publisher || actor);
                 return { changed: true, post: out.post, receipt };
             });
         },
@@ -648,6 +655,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             }
             return await store.tx(async () => {
                 const { job, created } = await store.scheduler.schedule({ entityId: post.id, action, runAt: t, revision: rev ? rev.number : null });
+                // The receipt of a due publish names the person who scheduled it; a repeat of the same job keeps the first.
+                const by = actorRef(viewer);
+                if (action === 'publish' && by.type === 'user') {
+                    await db.prepare('INSERT INTO blog_schedule_requesters (job_id, scheduled_by, created_at) VALUES (?, ?, ?) ON CONFLICT (job_id) DO NOTHING')
+                        .run(job.id, by.id, store.now());
+                }
                 const cur = await q.byId.get(post.id);
                 if (action === 'publish' && (cur.state === 'draft' || cur.state === 'unpublished')) {
                     await db.prepare("UPDATE blog_posts SET state = 'scheduled', updated_at = ? WHERE id = ?").run(store.now(), post.id);
@@ -675,7 +688,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const summary = await store.scheduler.runDue({
                 worker,
                 handler: async (job) => (job.action === 'publish'
-                    ? (await api.applyPublish(job.entityId, job.revision, null)).changed
+                    ? (await api.applyPublish(job.entityId, job.revision, null, { publisher: await scheduledBy(job) })).changed
                     : (await api.applyUnpublish(job.entityId, null)).changed),
             });
             for (const job of summary.failed) {
