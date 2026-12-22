@@ -113,7 +113,7 @@ ${tags && tags.length ? h`<p class="tags">${tags.slice(0, 4).map((t) => h`<a hre
  */
 function homeBody(o) {
     const { blog, items, pager, feeds, stats, week = [], latestDesks = new Map(), tags = [], series = [], memberItems = [], signedIn = false, index = {} } = o;
-    const start = { label: signedIn ? 'Start writing' : 'Sign in and start writing', href: '/write', primary: true };
+    const start = { label: signedIn ? 'Start writing' : 'Sign in and start writing', href: signedIn ? '/write' : '/auth/login?next=%2Fwrite', primary: true };
     const top = week.length ? week[0].changes : 0;
     const desks = catalog.ALL.map((d) => ({ desk: d, post: latestDesks.get(d.key) })).filter((x) => x.post);
     // The newest post opens the page as its banner (the owner, 11-28: updates as a devblog people want to read); the
@@ -128,7 +128,7 @@ function homeBody(o) {
         actions: [start, { label: 'Read the OpenVibe blog', href: '#posts' }],
         aside: stats ? { html: statsPanel(stats) } : undefined,
     }));
-    return String(h`${lead ? raw(`<div class="bh-banner bh-banner-top">${devblog.hero(asPost(lead))}</div>`) : ''}
+    return String(h`${!signedIn ? h`<p class="bh-start-mobile"><a class="sc-btn sc-primary" href="${start.href}">Sign in to write</a></p>` : ''}${lead ? raw(`<div class="bh-banner bh-banner-top">${devblog.hero(asPost(lead))}</div>`) : ''}
 <section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
 ${blog.description ? h`<p class="sc-lede">${blog.description}</p>` : ''}
 ${feeds.length ? h`<p class="feeds">Follow: ${feeds.map((f, i) => h`${i ? ' · ' : ''}<a href="${f.href}" type="${f.mime}">${f.label}</a>`)}</p>` : ''}
@@ -167,7 +167,7 @@ ${memberItems.length ? h`<section class="sc-sec bh-sec" aria-labelledby="bh-memb
         items: [
             { icon: 'ov:blog', title: 'Drafts and revisions', text: 'Every save is a revision you can go back to; publish when it is ready.' },
             { icon: 'ov:history', title: 'Scheduling', text: 'Pick the minute a post goes live.' },
-            { icon: 'ov:news', title: 'Feeds', text: 'RSS, Atom and JSON Feed for every blog, series and category.' },
+            { icon: 'ov:news', title: 'Feeds', text: 'RSS, Atom and JSON Feed for your blog, in the formats you switch on.' },
             { icon: 'ov:community', title: 'Comments', text: 'Threads on OpenVibe.Community, moderated by you.' },
             { icon: 'ov:theme', title: 'Your theme', text: 'Pick a theme preset and your blog wears it.' },
             { icon: 'ov:vip', title: 'Members-only posts', text: 'Your OpenVibe.VIP members read the whole post; everyone else sees a teaser.' },
@@ -176,10 +176,10 @@ ${memberItems.length ? h`<section class="sc-sec bh-sec" aria-labelledby="bh-memb
 ${raw(showcase.steps({
         title: 'How it works',
         items: [
-            { title: 'Sign in and name your blog', text: 'Your OpenVibe account is all it takes. Pick a title and the address your blog lives at.', href: '/write' },
-            { title: 'Write, or start from an AI draft', text: 'Markdown, pictures from OpenVibe.Media, tags, categories and series. Every save is a revision.' },
-            { title: 'Publish now or schedule it', text: 'Public, unlisted, for your VIP members or private, one post at a time.' },
-            { title: 'Readers follow along', text: 'Feeds for the blog, each series and each category, and comments on OpenVibe.Community.' },
+            { title: 'Sign in and name your blog', text: 'Choose a title and address for your blog.', href: start.href },
+            { title: 'Write, or start from an AI draft', text: 'Markdown, Media, tags, categories and series. Every save creates a revision.' },
+            { title: 'Publish now or schedule it', text: 'Public, unlisted, VIP-only or private, per post.' },
+            { title: 'Readers follow along', text: 'Feeds in the formats your blog switches on. Enable OpenVibe.Community comments per post.' },
         ],
     }))}<p class="bh-fold-go"><a class="sc-btn sc-primary" href="${start.href}">${start.label}</a></p></details></div>
 ${raw(foldBlock({

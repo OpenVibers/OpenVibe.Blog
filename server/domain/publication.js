@@ -19,8 +19,9 @@ const authorship = require('openvibe-publishing/authorship');
 const reviewKind = require('./review-kind');
 
 // Blog's editorial policy for the gate: sources are optional on a blog; a very short post is
-// served and listed in feeds but not offered to search engines (reason "thin").
-const POLICY = Object.freeze({ minWords: 80, requireSources: false });
+// served and listed in feeds but not offered to search engines (reason "thin"). Blog keeps
+// review for AI-generated text even though Publishing no longer requires it by default.
+const POLICY = Object.freeze({ minWords: 80, requireSources: false, requireAiReview: true });
 const OWNER = 'blog';
 
 /** Blog visibility → the gate's vocabulary (members = entitlement-gated). */
@@ -33,9 +34,14 @@ function gateFacts(rec, review) {
     return out;
 }
 
+/** Apply the same editorial policy on writes, in the editor, and in the review queue. */
+function needsReview(rec) {
+    return Boolean(rec && authorship.needsReview(rec, POLICY));
+}
+
 /** May this revision be published? AI-generated text needs an approval from a person or the AI editor. */
 function canPublish(rec, review) {
-    if (authorship.needsReview(rec) && !reviewKind.approved(review)) {
+    if (needsReview(rec) && !reviewKind.approved(review)) {
         return { ok: false, reason: rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider' };
     }
     return { ok: true, reason: null };
@@ -175,12 +181,24 @@ function createPublication({ store, config, outbox, indexnow }) {
         if (doc.deleted && prev == null) return null;          // never indexed: nothing to remove
         const stamped = await store.sequencer.stamp(db, doc);   // db: joins the ambient transaction
         if (prev != null && stamped.revision === prev) return null;   // unchanged: nothing to send
-        return await outbox.emit(hooks.indexEvent({ document: stamped, now: store.now() }), { traceparent });
+        await outbox.emit(hooks.indexEvent({ document: stamped, now: store.now() }), { traceparent });
+        return stamped;
     }
 
     /** Snapshot for actionFor(before, after). */
     function snapshot(blog, post) {
         return post ? { state: post.state, visibility: post.visibility, revision: post.published_revision, url: postUrl(blog, post) } : null;
+    }
+
+    /** Read the actual prior SEO decision before changing the publication state. */
+    async function beforeChange(blog, post) {
+        const previous = snapshot(blog, post);
+        if (indexnow?.enabled && previous?.state === 'published' && previous.visibility === 'public'
+            && !post.noindex && previous.revision) {
+            const rev = await store.revisions.get(post.id, previous.revision);
+            previous.indexable = Boolean(rev && (await decide(blog, post, rev)).indexable);
+        }
+        return previous;
     }
 
     /**
@@ -196,30 +214,37 @@ function createPublication({ store, config, outbox, indexnow }) {
         let action = hooks.actionFor(before, after);
         if (!action && before && before.state === 'published' && after.state === 'published' && before.url !== after.url) action = 'updated';
         let event = null;
+        let decision = null;
         if (action) {
-            const { doc, decision } = await documentFor(blog, post, { forSearch: false });
+            const current = await documentFor(blog, post, { forSearch: false });
+            const { doc } = current;
+            decision = current.decision;
             if (!quiet) event = await outbox.emit(hooks.publicationEvent({
                 product: OWNER, type: 'post', action, id: post.id, revision: post.published_revision || 0,
                 actor: actorRef(actor), document: doc, decision, now: store.now(),
                 extra: { blog: { id: blog.id, handle: blog.handle }, visibility: post.visibility },
             }), { traceparent });
-            // IndexNow: tell the engines a public, indexable page appeared, changed or went away;
-            // never for drafts, private or noindex pages. The sitemap is pinged alongside the page.
-            if (indexnow && indexnow.enabled) {
-                const sitemap = abs('/sitemap.xml');
-                if (after && after.state === 'published' && decision && decision.indexable) indexnow.pingSoon([after.url, sitemap]);
-                else if (before && before.state === 'published') indexnow.pingSoon([before.url, sitemap]);
+        }
+        const indexChanged = await syncIndex(blog, post, { traceparent });
+        // A review can make a published page indexable without changing its publication state.
+        // A withdrawal may nominate only the URL that was formerly eligible, not a new private path.
+        if (indexnow?.enabled && !post.noindex && (action || indexChanged)) {
+            const indexable = after.state === 'published' && after.visibility === 'public'
+                && (action ? decision?.indexable : indexChanged?.indexability?.decision === 'index');
+            const url = indexable ? after.url : before?.indexable ? before.url : null;
+            if (url) {
+                const urls = [url, abs('/sitemap.xml')];
+                db.afterCommit(() => { indexnow.pingSoon(urls); });
             }
         }
-        await syncIndex(blog, post, { traceparent });
-        return { action, event, post, blog };
+        return { action, event, post, blog, decision };
     }
 
     return {
         POLICY, OWNER, GATE_VISIBILITY,
         blogPath, postPath, postUrl, abs, feedId,
-        gateFacts, canPublish, approvedReview, disclosure,
-        decide, visibleRevision, documentFor, syncIndex, snapshot, afterChange, authorshipOf, reviewOf, reviewsOf, termsOf,
+        gateFacts, needsReview, canPublish, approvedReview, disclosure,
+        decide, visibleRevision, documentFor, syncIndex, beforeChange, afterChange, authorshipOf, reviewOf, reviewsOf, termsOf,
     };
 }
 

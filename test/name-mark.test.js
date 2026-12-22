@@ -66,3 +66,15 @@ assert.ok(read('server/http/public.js').includes('subject: person.subject || pos
 assert.ok(read('server/render/editor.js').includes('Signed in as <strong${markAttr({ subject: viewer.subject, username: viewer.user && viewer.user.username })}>'), 'write home signed-in name marked');
 assert.ok(read('server/render/editor.js').includes('<li><span${markAttr({ subject: m.subject, username: p && p.username })}>'), 'members list name marked');
 console.log('name-mark passed');
+
+
+const archive = String(pages.postList([{
+    post: { published_at: Date.parse(when) }, rev: { number: 1, fields: { title: 'OpenRestream launch', summary: 'S' }, content: '' },
+    url: '/@a/t', author: { name: 'Alice', url: '/@a/authors/alice', subject: S, username: 'alice' },
+}]));
+assert.ok(archive.includes('OpenRe.Stream launch'), 'archive displays modern name');
+assert.ok(!archive.includes('OpenRestream'), 'historical spelling normalized');
+assert.ok(archive.includes('href="/@a/t"'), 'renamed archive title still links to the same post');
+const article = String(pages.postPage({ ...base, rev: { ...base.rev, fields: { ...base.rev.fields, title: 'OpenRestream launch' } } }));
+assert.ok(article.includes('OpenRestream launch'), 'article heading keeps the historical title');
+assert.ok(!article.includes('OpenRe.Stream launch'), 'article heading is not rewritten');

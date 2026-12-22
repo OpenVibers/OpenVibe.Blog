@@ -20,7 +20,7 @@ const { escapeHtml: esc } = require('openvibe-publishing/ssr');
 const NETWORK_URL = 'https://openvibe.network';
 const SITE_NAME = 'OpenVibe.Blog';
 // One site summary, shared by /llms.txt, /llms-full.txt and the home page's ai-summary.
-const SITE_SUMMARY = 'The official OpenVibe blog and a blog for every OpenVibe member: server-rendered posts with feeds, sitemaps and a JSON representation of every post.';
+const SITE_SUMMARY = 'The OpenVibe Blog: official announcements and release notes, plus a blog for every member — posts with feeds each blog switches on, sitemaps and JSON twins.';
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const PUBLISHING_BLOCKS_CSS = require.resolve('openvibe-publishing/blocks.css');
 
@@ -64,14 +64,14 @@ function renderPage(o) {
         links: [
             { label: 'Blog', href: '/' },
             { label: 'AI desks', href: '/desks' },
-            { label: 'Write', href: '/write', icon: 'pencil' },
+            { label: signedIn ? 'Write' : 'Sign in to write', href: signedIn ? '/write' : `/auth/login?next=${encodeURIComponent('/write')}`, icon: 'pencil' },
         ],
         // The phone's bottom bar (12-09, UI note #382: Blog was one of four sites without it, so a phone reached its
         // places only through the menu).
         appBar: [
             { label: 'Blog', href: '/', icon: 'book' },
             { label: 'AI desks', href: '/desks', icon: 'robot' },
-            { label: 'Write', href: '/write', icon: 'pencil' },
+            { label: signedIn ? 'Write' : 'Sign in to write', href: signedIn ? '/write' : `/auth/login?next=${encodeURIComponent('/write')}`, icon: 'pencil' },
         ],
         history: { type: 'page', title: o.title || SITE_NAME },
         silentLogin: `${o.config.baseUrl}/auth/login?silent=1&next={url}`,
@@ -80,7 +80,14 @@ function renderPage(o) {
         logoutUrl: '/auth/logout?next={path}',   // Sign out in the shared navbar ends this site's session too
         notificationsRealtime: true,             // the bell hears new notifications over OpenVibe.Events (Shared 1.22.0)
     };
-    const footer = { service: 'blog', variant: 'auto', path: o.path, mount: '#ov-footer', brandName: SITE_NAME, updates: '/updates' };   // full on the front page only (Shared 4.19)
+    const footer = {
+        service: 'blog', variant: 'auto', path: o.path, mount: '#ov-footer', brandName: SITE_NAME, updates: '/updates',
+        links: [{ heading: 'OpenVibe.Blog', items: [
+            { name: 'Blog API (OpenAPI)', url: '/openapi.json' },
+            { name: 'Developer guide & llms.txt', url: '/llms.txt' },
+            { name: 'Full text for machines', url: '/llms-full.txt' },
+        ] }],
+    };   // full on the front page only (Shared 4.19)
     const vars = o.theme ? themeStyle(o.theme.vars) : '';
     const style = o.theme ? `${vars ? ` style="${esc(vars)}"` : ''} data-blog-theme="${esc(o.theme.slug)}"` : '';
     const account = signedIn
@@ -91,8 +98,8 @@ function renderPage(o) {
         siteName: SITE_NAME,
         lang: o.lang,
         // fullTitle: a page whose title already names the site (the home); everything else is "<page> · OpenVibe.Blog".
-        title: o.fullTitle || (o.title ? `${o.title} · ${SITE_NAME}` : SITE_NAME),
-        description: o.description || 'The official OpenVibe blog and a blog for every member.',
+        title: o.fullTitle || (o.title ? `${o.title} · ${SITE_NAME}` : 'OpenVibe Blog: Announcements, Release Notes & Member Blogs'),
+        description: o.description || SITE_SUMMARY,
         canonical: o.canonical,
         decision: o.decision,
         summary: o.summary,
@@ -110,7 +117,7 @@ function renderPage(o) {
         next: o.next,
         navbar: nav,
         footer,
-        navLinks: [{ label: 'Blog', href: '/' }, { label: 'AI desks', href: '/desks' }, { label: 'Write', href: '/write' }],
+        navLinks: [{ label: 'Blog', href: '/' }, { label: 'AI desks', href: '/desks' }, { label: signedIn ? 'Write' : 'Sign in to write', href: signedIn ? '/write' : `/auth/login?next=${encodeURIComponent('/write')}` }],
         home: '/',
         css: asset('css/blog.css'),
         // The devblog look (openvibe-shared/devblog.css) on every page: the home's banner and cards, a post's parts.

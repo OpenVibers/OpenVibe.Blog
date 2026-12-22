@@ -399,7 +399,7 @@ function createPublicRoutes(ctx) {
         try {
             const threadId = await community.threadFor(post, rev.fields.title, req.ov);
             if (!threadId) return { state: 'off' };
-            const data = await community.readThread(threadId, { after: req.query.comments_after, ctx: req.ov });
+            const data = await community.readThread(threadId, { after: req.query.comments_after, ctx: { ...req.ov, forwardedFor: req.ip } });
             // The article's own discussion on Community (12-08 walk: the link opened Community's home, not this thread).
             // Its public page takes the access id (cth_…), which is what Blog stores; anything else links Community.
             const threadUrl = /^cth_[A-Za-z0-9_-]{6,64}$/.test(String(threadId)) ? `${community.publicUrl}/c/${encodeURIComponent(threadId)}` : null;
@@ -520,7 +520,7 @@ function createPublicRoutes(ctx) {
                 loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
                 bodyOptions: {
                     urlFor: media.urlFor, rel: blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener',
-                    reactions: await community.sectionReactions(post, req.ov),
+                    reactions: await community.sectionReactions(post, { ...req.ov, forwardedFor: req.ip }),
                     reactionAction: path + '/react',
                     csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
                     loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
@@ -632,7 +632,7 @@ function createPublicRoutes(ctx) {
         const value = String((req.body && req.body.reaction) || '').trim().toLowerCase() === 'up' ? 1 : -1;
         if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(section)) return messagePage(req, res, 400, 'Unknown section', 'That is not a section of this post.');
         try {
-            await community.reactToSection(post, null, req.viewer.subject, section, value, req.ov);
+            await community.reactToSection(post, null, req.viewer.subject, section, value, { ...req.ov, forwardedFor: req.ip });
         } catch (err) {
             return messagePage(req, res, err.status === 429 ? 429 : 502, 'Reaction not recorded', `OpenVibe.Community did not accept the reaction: ${err.message}`);
         }
@@ -653,7 +653,7 @@ function createPublicRoutes(ctx) {
         try {
             const rev = await store.revisions.get(post.id, post.published_revision);
             const threadId = await community.threadFor(post, rev && rev.fields.title, req.ov);
-            await community.comment(threadId, req.viewer.subject, { message }, req.ov);
+            await community.comment(threadId, req.viewer.subject, { message }, { ...req.ov, forwardedFor: req.ip });
         } catch (err) {
             return messagePage(req, res, err.status === 429 ? 429 : 502, 'Comment not posted', `OpenVibe.Community did not accept the comment: ${err.message}`);
         }
@@ -672,11 +672,11 @@ function createPublicRoutes(ctx) {
         const id = String(req.params.commentId || '');
         if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return notFound(req, res);
         try {
-            if (req.params.action === 'delete') await community.deleteComment(id, req.viewer.subject, req.ov);
+            if (req.params.action === 'delete') await community.deleteComment(id, req.viewer.subject, { ...req.ov, forwardedFor: req.ip });
             else {
                 const message = String((req.body && req.body.message) || '').trim();
                 if (!message) return res.redirect(303, back);
-                await community.editComment(id, req.viewer.subject, { message }, req.ov);
+                await community.editComment(id, req.viewer.subject, { message }, { ...req.ov, forwardedFor: req.ip });
             }
         } catch (err) {
             const status = err.status === 403 || err.status === 404 ? err.status : err.status === 429 ? 429 : 502;

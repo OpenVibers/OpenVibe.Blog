@@ -33,6 +33,7 @@ async function startNetwork() {
     const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' });
     const directory = new Map();   // subject → { username, display_name }
     const grants = [];
+    const authorizationCodes = new Map();
     let issuer = null;
     const srv = await listen((req, raw, json) => {
         if (req.url === '/api/.well-known/jwks') return json(200, { public_key: publicPem, algorithm: 'RS256' });
@@ -47,6 +48,16 @@ async function startNetwork() {
                 if (scope && typeof scope === 'object') scope = Object.values(scope).join(' ');
                 const cap = String(scope || '').split(/\s+/).filter(Boolean);
                 return json(200, { access_token: signService({ sub: `svc:${body.client_id}`, aud: [body.audience || 'openvibe.events'], cap }), token_type: 'Bearer', expires_in: 300 });
+            }
+            if (body.grant_type === 'authorization_code') {
+                const authorization = authorizationCodes.get(body.code);
+                if (!authorization || body.client_id !== 'blog' || body.redirect_uri !== authorization.redirectUri ||
+                    typeof body.code_verifier !== 'string' ||
+                    crypto.createHash('sha256').update(body.code_verifier).digest('base64url') !== authorization.challenge) {
+                    return json(400, { error: 'invalid_grant' });
+                }
+                authorizationCodes.delete(body.code);
+                return json(200, { access_token: userToken(authorization.user), token_type: 'Bearer', expires_in: 3600 });
             }
             return json(400, { error: 'unsupported_grant_type' });
         }
@@ -95,13 +106,22 @@ async function startNetwork() {
     function serviceToken(client, cap) {
         return signService({ sub: `svc:${client}`, aud: ['openvibe.blog'], cap });
     }
+    function authorizeUser(user, authorizeUrl) {
+        const code = crypto.randomUUID();
+        authorizationCodes.set(code, {
+            user,
+            redirectUri: authorizeUrl.searchParams.get('redirect_uri'),
+            challenge: authorizeUrl.searchParams.get('code_challenge'),
+        });
+        return code;
+    }
     // A delegated person token, as Network's Connect mints one for a first-party app's /mcp (SDK 0.187).
     function delegatedToken(u, { scope = 'write', services = ['blog'], by = 'cli_agentkey' } = {}) {
         const { delegatedClaims } = require('openvibe-sdk/auth/delegated');
         const claims = delegatedClaims({ user: { id: 1, subject_id: u.subject, username: u.username, display_name: u.display_name }, by, services, scope, issuer });
         return jwt.sign(claims, privatePem, { algorithm: 'RS256' });
     }
-    return { ...srv, publicPem, grants, directory, addUser, userToken, serviceToken, signService, delegatedToken };
+    return { ...srv, publicPem, grants, directory, addUser, userToken, authorizeUser, serviceToken, signService, delegatedToken };
 }
 
 async function startCommunity({ network }) {

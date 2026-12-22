@@ -419,3 +419,31 @@
         }
     });
 })();
+
+// 12-18 (the owner: "why is the permanent URL different" after a title change): beside the Address field, a
+// "Match the title" button whenever the two disagree. It fills the field; saving moves the post, and the old address
+// keeps sending people here. The same slug rules as the server's (openvibe-publishing/taxonomy slugify).
+(function () {
+    var slug = document.getElementById('slug');
+    var title = document.getElementById('title');
+    var btn = document.querySelector('[data-slug-match]');
+    var address = document.querySelector('[data-slug-address]');
+    if (!slug || !title || !btn) return;
+    function slugify(text) {
+        return String(text || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['\u2019]/g, '')
+            .replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/g, '');
+    }
+    function sync() {
+        var want = slugify(title.value);
+        btn.hidden = !want || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(want) || want === slug.value.trim();
+        if (address) address.textContent = address.dataset.slugAddress + slug.value.trim();
+    }
+    btn.addEventListener('click', function () {
+        slug.value = slugify(title.value);
+        sync();
+        slug.focus();
+    });
+    title.addEventListener('input', sync);
+    slug.addEventListener('input', sync);
+    sync();
+})();

@@ -21,7 +21,7 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
         const page = await t.get(`/write/posts/${id}`, { as: alice });
         assert.strictEqual(page.status, 200, page.text);
         assert.match(page.text, /data-ov-editor data-post="pst_[^"]+" data-csrf="[^"]+" data-preview="\/write\/preview" data-image="\/write\/make-image" data-find="\/write\/find-images"/);
-        assert.match(page.text, /<script src="\/js\/blog-editor\.js" defer><\/script>/);
+        assert.match(page.text, /<script src="\/js\/blog-editor\.js\?v=[a-f0-9]{10}" defer><\/script>/, 'the editor script changes URL when its content changes');
         assert.match(page.text, /<textarea id="body" name="body" rows="22">A first draft.<\/textarea>/, 'the textarea saves without script');
     });
 

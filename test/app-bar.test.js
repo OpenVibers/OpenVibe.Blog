@@ -12,6 +12,6 @@ test('every page gives the phone app bar Blog, AI desks and Write, each with a g
     const m = html.match(/"appBar":(\[[^\]]*\])/);
     assert.ok(m, 'the navbar is given an app bar');
     const bar = JSON.parse(m[1]);
-    assert.deepEqual(bar.map((t) => t.href), ['/', '/desks', '/write']);
+    assert.deepEqual(bar.map((t) => t.href), ['/', '/desks', '/auth/login?next=%2Fwrite']);
     assert.ok(bar.every((t) => /^[a-z][a-z0-9-]*$/.test(t.icon)), 'each place has a glyph');
 });

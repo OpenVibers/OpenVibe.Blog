@@ -27,11 +27,15 @@ const TABLES = [
     { table: 'blog_memberships', subject: 'added_by', file: null, erase: anonymize },
     { table: 'blog_post_revision_purges', subject: 'purged_by', file: null, erase: anonymize },
     { table: 'blog_post_citation_purges', subject: 'purged_by', file: null, erase: anonymize },
+    // Remove staff attribution without breaking a still-public shortcut.
+    { table: 'blog_short_links', subject: 'created_by', file: 'short-links.json', columns: ['slug', 'post_id', 'created_at'], order: 'created_at', erase: anonymize },
     // Blog keys (11-29): the export lists them by name and start, never the hash; deletion removes them, so a deleted
     // account's bots stop at once.
     // Feed your blog (12-13): what a person fed a blog, with the post it went into; deletion removes it.
     { table: 'blog_notes', subject: 'subject', file: 'notes.json', columns: ['id', 'blog_id', 'via', 'source', 'kind', 'body', 'created_at', 'used_post_id', 'used_at'], order: 'created_at' },
     { table: 'blog_api_keys', subject: 'subject', file: 'keys.json', columns: ['id', 'label', 'prefix', 'ai', 'created_at', 'last_used_at', 'revoked_at'], order: 'created_at' },
+    // Publication receipts (SRC-04): who published which revision; deletion clears the name and keeps the receipt.
+    { table: 'blog_publication_receipts', subject: 'published_by', file: 'publications.json', columns: ['post_id', 'revision', 'url', 'visibility', 'published_at'], order: 'published_at', erase: anonymize },
     { table: 'blog_post_reviews', subject: 'reviewer', file: 'reviews.json', columns: ['entity_id', 'revision', 'decision', 'note', 'reviewed_at'], order: 'reviewed_at', erase: { keep: 'a person\'s approval is what lets reviewed text stay published' } },
 ];
 

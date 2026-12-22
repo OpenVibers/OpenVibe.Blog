@@ -21,8 +21,9 @@ h2 { font-size: 1.35rem; margin: 1.6rem 0 .5rem; }
 .post-item-title a { color: var(--text-primary); text-decoration: none; }
 .post-item-title a:hover { text-decoration: underline; }
 .summary { margin: 6px 0; }
-.tags a, .categories a { margin-right: 6px; }
-.disclosure { border-left: 3px solid var(--warning, #f59e0b); border-radius: 2px; padding: 4px 0 4px 12px; margin: 12px 0; color: var(--text-secondary, #96a7c2); font-size: .92rem; line-height: 1.5; }
+.tags a, .categories a { margin-right: 6px; display:inline-flex; align-items:center; min-height:44px; min-width:44px; justify-content:center; padding:10px 12px; }
+.ov-pagination a, .ov-pagination span { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:10px 12px; }
+.disclosure { border-left: 1px solid color-mix(in srgb, var(--warning, #f59e0b) 55%, var(--border, #1f2d47)); border-radius: 2px; padding: 4px 0 4px 12px; margin: 12px 0; color: var(--text-secondary, #96a7c2); font-size: .92rem; line-height: 1.5; }
 .disclosure strong { color: var(--text-primary); }
 .sources ol { padding-left: 1.2rem; }
 .desk-list { list-style: none; padding: 0; }
@@ -258,6 +259,19 @@ html, body { overflow-x: clip; }
 .post-devblog .ovdb-intro { border-top: 0; padding-top: 8px; padding-bottom: 8px; }
 .post-devblog .ovdb-sec-panel > .post-share, .post-devblog .ovdb-sec-panel details summary { cursor: pointer; }
 .post-devblog-foot { margin-top: 28px; }
+/* Quote blocks in a post's parts (2026-12-18, the owner: the quotes looked "weirdly shaped": the panel styled nothing for
+   them, so a quote was only a bare indent). A bar in the part's hue, a faint panel, and a lead-in label ("From the
+   report, part 9") set small above the words. Moves to openvibe-shared/devblog.css; drop this copy at that pin. */
+.ovdb-sec-panel blockquote { margin: 16px 0; padding: 12px 16px 12px 18px; border-left: 4px solid hsl(var(--ovdb-h, 220) 80% 58%);
+    border-radius: 0 8px 8px 0; background: rgb(255 255 255 / .05); color: #eef1f6; font-size: 15.5px; line-height: 1.6; }
+.ovdb-sec-panel blockquote > :first-child { margin-top: 0; }
+.ovdb-sec-panel blockquote > :last-child { margin-bottom: 0; }
+.ovdb-sec-panel blockquote p { margin: 6px 0; }
+.ovdb-sec-panel blockquote > p:first-child > strong:only-child { display: block; font: 800 11.5px/1.3 var(--ovdb-face, system-ui);
+    letter-spacing: .1em; text-transform: uppercase; color: hsl(var(--ovdb-h, 220) 85% 74%); }
+.ovdb-sec-panel blockquote table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ovdb-sec-panel blockquote th, .ovdb-sec-panel blockquote td { padding: 5px 8px 5px 0; border-bottom: 1px solid rgb(255 255 255 / .08); text-align: left; vertical-align: top; }
+.ovdb-sec-panel blockquote + blockquote { margin-top: -6px; }
 .bh-artcards.ovdb-grid { margin-top: 8px; }
 .bh-tabs { gap: 8px; }
 .bh-tabs a { border-radius: 3px; border-color: transparent; background: color-mix(in srgb, var(--bg-secondary, #121826) 80%, #000); color: var(--text-secondary, #96a7c2); font: 900 15px/1 'OV Brand', 'Nunito', system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
@@ -305,3 +319,27 @@ html, body { overflow-x: clip; }
   .blog-list a { position: relative; }
   .blog-list a::after { content: ''; position: absolute; left: 0; right: 0; top: -11px; bottom: -11px; }
 }
+
+@media (max-width: 720px) { .bh-tabs { flex-wrap: wrap; overflow: visible; } }
+
+/* Task 74 (12-16): the tool and model that made a digest belong in its “how this was made” details (#239, #1699). */
+.desk-tech { margin: 8px 0 12px; color: var(--text-secondary, #96a7c2); font-size: .88rem; line-height: 1.5; }
+.desk-tech summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--text-primary, #e6edf7); font-weight: 600; }
+.desk-tech p { margin: 0 0 6px; }
+
+/* Task 94 (12-16): tag links on tag pages are 44 px tall at every width (#2201). */
+.bh-chips a { min-height: 44px; }
+
+/* Task 155: tag and pagination hit areas on phones */
+.tags a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
+.ov-pagination a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
+
+/* Signed-out first screen: the write action is reachable before the featured post. */
+.bh-start-mobile{display:none}
+@media (max-width:600px){.bh-start-mobile{display:block;margin:0 0 12px}.bh-start-mobile a{display:inline-flex;align-items:center;min-height:44px}}
+
+/* Task 230: inline source citations keep a 44 px touch target without stretching the prose line. */
+.desk-cites { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 24px 4px; vertical-align: middle; }
+.desk-cites a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 44px; margin: -11px 0; padding: 0 6px; line-height: 1; text-align: center; }
+/* Task 94/155: real archive chips and next-page control are 44 px targets. */
+.bh-chips a, a.bh-next { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px !important; padding: 0 10px; }

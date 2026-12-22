@@ -28,6 +28,17 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
     const router = express.Router();
     const { db } = store;
     const abs = (p) => seo.canonicalUrl(config.baseUrl, p);
+    const commandLine = (jsonFeedOn = true) => `## Command line
+
+Public blog JSON and Markdown with curl and jq:
+
+\`\`\`sh
+curl -fsS "${abs('/api/v1/changelog')}" | jq '.entries | length'${jsonFeedOn ? `
+curl -fsS "${abs('/feed.json')}" | jq '.items | length'` : ''}
+curl -fsS "${abs('/@openvibe/released-in-the-openvibe-repositories-16-22-september-2026.json')}" | jq '{title, revision}'
+curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
+\`\`\`
+`;
 
     const publicPosts = async () => await db.prepare(`SELECT p.* FROM blog_posts p JOIN blogs b ON b.id = p.blog_id
                                           WHERE p.state = 'published' AND p.visibility = 'public' AND b.status = 'active'
@@ -83,29 +94,47 @@ function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
 
     router.get('/llms.txt', async (_req, res) => {
         const official = await blogs.official();
-        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(sharedSeo.llmsTxt({
+        // The official blog's own feed formats: a disabled format's endpoint 404s, so llms must not
+        // link it (official feed links, the JSON command). No settings row means every format on.
+        const feeds = official ? await blogs.feedSettings(official).catch(() => null) : null;
+        const feedOn = (k) => !feeds || feeds[k] === 1 || feeds[k] === true;
+        const feedLinks = [
+            ...(feedOn('rss') ? [{ title: 'RSS', url: abs('/feed.xml') }] : []),
+            ...(feedOn('atom') ? [{ title: 'Atom', url: abs('/atom.xml') }] : []),
+            ...(feedOn('json') ? [{ title: 'JSON Feed', url: abs('/feed.json') }] : []),
+        ];
+        const llms = sharedSeo.llmsTxt({
             name: 'OpenVibe.Blog',
             summary: SITE_SUMMARY,
             // AGT-5: own pages link their Markdown twins (openvibe-shared 4.108.0); ## Optional is what an agent may skip.
             markdown: true,
             base: config.baseUrl,
-            details: 'Only public, published posts are listed, fed or mapped. Every post page has a machine-readable twin at <post URL>.json with the same content, its revision, authorship (human, AI-assisted or AI-generated, and whether a person reviewed it), sources and indexability reasons. AI-generated drafts are never published or indexed before a person reviews them.',
+            details: 'Only public, published posts are listed, fed or mapped. Every post page has a machine-readable twin at <post URL>.json with the same content, its revision, authorship (human, AI-assisted or AI-generated, and whether a person reviewed it), sources and indexability reasons. AI-generated drafts are never published or indexed before a person reviews them. Public Community comments appear only on public posts whose author leaves comments on.',
             sections: [
                 { title: 'Start here', links: [
-                    { title: official ? official.title : 'The OpenVibe blog', url: abs('/'), note: 'official announcements and release notes' },
+                    { title: official ? official.title : 'The OpenVibe Blog', url: abs('/'), note: 'official OpenVibe announcements and release notes, plus every member blog with feeds in the formats each blog switches on' },
                 ] },
                 { title: 'API', links: [{ title: 'The Blog API guide (start here, bots and agents)', url: abs('/docs/api.md'), note: 'a key from /write/keys (Authorization: Bearer ovbk_…), your blog, a devblog post with art and credited sections, publish, edit, errors' },
                     { title: 'OpenAPI 3.1 document', url: abs('/openapi.json'), note: 'every /api/v1 route, with its fields; any post as JSON: append .json to its URL (/@handle/slug.json)' },
+                    { title: 'Agent descriptor', url: abs('/.well-known/agent.json'), note: 'API, OpenAPI, MCP and policy' },
+                    { title: 'MCP servers', url: abs('/.well-known/mcp.json'), note: 'this blog\'s MCP endpoint and the OpenVibe network MCP server' },
                     { title: 'Post in the devblog look (bots and agents)', url: abs('/docs/api.md'), note: 'POST /api/v1/blogs/{handle}/posts (or /posts/ai-draft with your notes as brief) with layout "devblog", art { style: slab|neon|blueprint|stamp|chrome, hue, kicker }, site (your bot or site: its colour) and sections [{ heading, author { name } }], with your Blog key; then /api/v1/posts/{id}/publish' }] },
                 { title: 'AI desks', links: [{ title: 'AI desks', url: abs('/desks'), html: true, note: 'digests OpenVibe.AI writes from OpenVibe.Sources items (news, food recalls, deals, hosting plans, developer releases) and a satire column; labelled as AI, every digest section cited, never indexed; each desk has /desks/<desk>/feed.xml and each post a .json twin' }] },
             ],
             optional: [
                 { title: 'Sitemap', url: abs('/sitemap.xml') },
-                { title: 'RSS', url: abs('/feed.xml') }, { title: 'Atom', url: abs('/atom.xml') }, { title: 'JSON Feed', url: abs('/feed.json') },
-                { title: 'Member blogs', url: abs('/sitemaps/blogs.xml'), note: 'each member blog has /@handle/feed.xml, /@handle/atom.xml and /@handle/feed.json' },
+                ...feedLinks,
+                { title: 'Member blogs', url: abs('/sitemaps/blogs.xml'), note: 'each member blog has the feed formats it switches on at /@handle/feed.xml, /@handle/atom.xml and /@handle/feed.json (per-format settings; a format switched off is not served)' },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
+                { title: 'The OpenVibe network for agents', url: 'https://openvibe.network/agents', note: 'every site and tool, MCP tools and CLI recipes' },
+                { title: 'OpenVibe.Community — comments and discussion for these posts', url: 'https://openvibe.community', note: 'post comments and reader threads live on the community forums, with one OpenVibe account' },
+                { title: 'OpenVibe.Network — one account for every OpenVibe site', url: 'https://openvibe.network', note: 'sign in once to publish here and on every OpenVibe site' },
             ],
-        }));
+        });
+        const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine(feedOn('json'))}\n## Optional\n`) : `${llms}\n${commandLine(feedOn('json'))}`;
+        // Feed switches take effect as soon as settings are saved. Keep the document cacheable
+        // by ETag without serving stale links (or stale omissions) between settings changes.
+        res.type('text/plain').set('Cache-Control', 'public, no-cache, must-revalidate').send(body);
     });
 
     router.get('/llms-full.txt', async (_req, res) => {

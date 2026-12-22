@@ -15,7 +15,11 @@
 const { run } = require('openvibe-shared/test-runner');
 
 // VERBOSE=1 also prints every file's output, then the summary again.
-run({ dir: __dirname, timeoutMs: 60000, pad: 34, parallel: 1 }).then((r) => {
+// 12-18 (speed audit): no `parallel: 1` pin. It was kept from the old runner ("one at a time as before") and made the
+// forge run all 92 files back to back (14.5 min, the sum of the files). Each file has its own PGlite and its own free
+// port, so the shared runner's default (min(4, cpus-1), or the forge's OV_TEST_PARALLEL) runs them safely side by side.
+// 120 s a file (was 60): side by side on a busy runner the slowest (security-*, patch-notes: ~37 s alone) stretch.
+run({ dir: __dirname, timeoutMs: 120000, pad: 34 }).then((r) => {
     if (process.env.VERBOSE) {
         for (const t of r.results) console.log(`\n── ${t.file} ──\n${t.output.trimEnd()}`);
         console.log(`\n${r.summary}`);
