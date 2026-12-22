@@ -46,6 +46,10 @@ const nonNarrative = [
     ['only a sourced commit', alsoShipped],
     ['only a sourced PR title', nextUp],
     ['quotes and fenced text alone', '> Clips keep the conversation nearby while you watch.\n\n~~~text\nThis is a code example.\n~~~'],
+    ['qualified count across apps', '3 fixes across the mobile apps.'],
+    ['generic table pointer', 'Check the table below.\n\n' + countsTable],
+    ['generic pointers to everything', 'Everything is in the table. The table has the details.\n\n' + countsTable],
+    ['audience-labelled counts', '- For signed-in members: 2 fixes\n- Mobile users (1 fix)'],
 ];
 const readerProse = [
     ['numeric lead in a paragraph', '2 changes in Live let moderators keep chat beside the clip while the queue catches up.'],
@@ -66,7 +70,19 @@ const readerProse = [
         + '\n\n## Watching clips\n\nChat now stays beside the clip while you watch.'],
     ['real prose with examples and sources', 'Clips now keep the conversation nearby while you watch.'
         + '\n\n> ' + legacyCopy + '\n\n~~~text\n' + legacyCopy + '\n~~~\n\n' + countsTable + '\n\n' + sourceList],
+    ['reader outcome labels a count', 'Captions stay in sync: 2 fixes'],
+    ['reader outcomes label counts', '- Replays load faster — 2 fixes\n- Uploads resumed after a dropped connection (1 fix)'],
 ];
+// The classifier alone, for more shapes than the mounted matrix can afford.
+const qualifiedCounts = ['3 fixes across the mobile apps.', 'Three small fixes in the iOS app.',
+    '5 fixes across the web and mobile apps.', '3 fixes for Android and iOS users.', 'We shipped 3 fixes across the mobile apps; check the table below.',
+    'Check the table below.', 'The table has the details.', 'Everything is in the table.', 'The table below has everything.',
+    'More in the table.', 'Have a look at the table.', 'Take a look at the table below.', 'See the table below for Live and Run.',
+    'What we shipped: 3 fixes', 'Bugs fixed: 3', 'Live scheduled posts: 2 fixes', 'Saved posts: 2 fixes', 'Page loads: 2 fixes',
+    'Video load times: 2 fixes', 'For signed-in members: 2 fixes', 'Viewers: 2 fixes', 'Live for members: 2 fixes', 'Mobile users (3 fixes)'];
+const outcomeLabels = ['Captions stay in sync: 2 fixes', 'Captions stay in sync (2 fixes).', 'Replays load faster — 2 fixes',
+    'Uploads resumed after a dropped connection: 3 fixes', 'Captions synced again: 2 fixes', 'People can rewind: 2 fixes',
+    '3 fixes in Live help streamers.', 'Links open in a new tab.'];
 const cleanCopy = {
     title: 'Keep the conversation in view',
     dek: 'We kept chat next to the clip so you can watch the moment and see what everyone was saying.',
@@ -91,6 +107,13 @@ const cleanCopy = {
         }
         for (const [, body] of readerProse) assert.deepEqual(scan({ body }).blocking, [], body);
         assert.ok(scan({ body: '- Live: 2\n- Run: 1' }).blocking.length);
+    });
+
+    await check('qualified counts and generic pointers are not prose; outcome labels are', () => {
+        for (const body of qualifiedCounts) {
+            assert.ok(scan({ body }).blocking.some((b) => b.code === 'slop.patch_counts'), body);
+        }
+        for (const body of outcomeLabels) assert.deepEqual(scan({ body }).blocking, [], body);
     });
 
     await check('legacy composer and prose exemptions match the reader’s rendered blocks', () => {
@@ -228,7 +251,8 @@ const cleanCopy = {
             t.clock.advance(3599999);
             assert.equal((await file()).reason, 'writer_retry_wait', 'one millisecond before the interval');
             t.clock.advance(1);
-            result = { ...cleanCopy, body_markdown: legacyCopy };
+            // The template sentence alone has no prose (it only points at the list), so pair it with some.
+            result = { ...cleanCopy, body_markdown: cleanCopy.body_markdown + '\n\n' + legacyCopy };
             assert.equal((await file()).reason, 'writer_rejected');
             result = { ...cleanCopy, body_markdown: '## A heading with no body\n\n<details>Filler</details>' };
             t.clock.advance(3600000);
@@ -376,13 +400,13 @@ const cleanCopy = {
             assert.deepEqual((await t.ctx.patchNotes.templateArchive()).posts, []);
         });
         await check('all publication paths reject false prose and preserve actual quotes and fenced examples', async () => {
-            // Exercise the real per-actor publication limiter without letting its unrelated
-            // burst limit mask the editorial checks in this larger matrix.
-            const writers = await Promise.all(Array.from({ length: 8 }, async (_, i) => {
+            // Exercise the real per-actor and per-address limiters without letting their unrelated
+            // burst limits mask the editorial checks in this larger matrix: each writer has its own address.
+            const writers = await Promise.all(Array.from({ length: 10 }, async (_, i) => {
                 const handle = 'patchnotesmatrix' + i;
                 const member = t.network.addUser(handle);
                 const { blog: memberBlog } = await t.ctx.blogs.ensureMemberBlog({ subject: member.subject, handle, title: 'A matrix reader' });
-                return { member, memberBlog };
+                return { member, memberBlog, headers: { 'x-forwarded-for': `198.51.100.${i + 1}` } };
             }));
             const intro = 'We kept the conversation beside the clip while you watch.';
             const cases = [
@@ -399,9 +423,11 @@ const cleanCopy = {
                 ['unlabelled ordinary table', countsTable, {}, true],
                 ['unlabelled ordinary list', nonNarrative[0][1], {}, true],
                 ['unlabelled release caption', 'See the table below for the full list.\n\n' + countsTable, {}, true],
+                ['unlabelled qualified count', '3 fixes across the mobile apps.', {}, true],
+                ['unlabelled table pointer', 'Check the table below.\n\n' + countsTable, {}, true],
             ];
             for (const [i, [label, body, terms, allow]] of cases.entries()) {
-                const { member, memberBlog } = writers[i % writers.length];
+                const { member, memberBlog, headers } = writers[i % writers.length];
                 const viewer = { kind: 'user', subject: member.subject };
                 const create = async (route) => (await t.ctx.posts.create(viewer, memberBlog, {
                     title: `Reader copy for ${label} (${route})`, visibility: 'public', body, ...terms,
@@ -411,8 +437,8 @@ const cleanCopy = {
                 const oldJob = await create('due');
                 const at = t.clock.now() + 60000;
                 const responses = await Promise.all([
-                    t.get(`/api/v1/posts/${immediate.id}/publish`, { as: member, json: {} }),
-                    t.get(`/api/v1/posts/${schedule.id}/schedule`, { as: member, json: { at } }),
+                    t.get(`/api/v1/posts/${immediate.id}/publish`, { as: member, headers, json: {} }),
+                    t.get(`/api/v1/posts/${schedule.id}/schedule`, { as: member, headers, json: { at } }),
                 ]);
                 assert.deepEqual(responses.map((r) => r.status), allow ? [200, 201] : [409, 409], label);
                 if (!allow) assert.deepEqual(responses.map((r) => r.json().code), ['post.patch_template', 'post.patch_template'], label);

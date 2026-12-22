@@ -220,11 +220,45 @@ const LABELED_COUNT = new RegExp(String.raw`^(.+?)(?:\s*[:—–]\s*|\s+-\s+)${T
 // Category labels get a broader vocabulary only when punctuation marks them as labels.
 // The undelimited tail of a count gets only an ordinary site name or a structural scope.
 const PROPER_LABEL = /^\p{Lu}[\p{L}\p{N}.-]*(?:\s+\p{Lu}[\p{L}\p{N}.-]*){0,3}$/u;
-const AREA = new RegExp(String.raw`^(?:(?:all|both)(?: (?:the|these|those))?|the|these|those) (?:${COUNT} )?(?:apps?|sites?|services?|projects?|teams?|areas?)$`, 'iu');
-const countScope = (s) => /^[\p{L}\p{N}][\p{L}\p{N}.-]*$/u.test(s) || PROPER_LABEL.test(s) || AREA.test(s);
+// A scope names where the counts landed or who they are for, and may qualify it ("the mobile apps",
+// "Android and iOS users"). Lowercase qualifiers need a determiner, so "Live help streamers" stays a sentence.
+const SCOPE_HEAD = '(?:apps?|sites?|services?|projects?|teams?|areas?|platforms?|pages?|products?|clients?|devices?|browsers?'
+    + '|phones?|tablets?|screens?|users?|viewers?|members?|people|streamers?|creators?|players?|readers?|writers?'
+    + '|developers?|admins?|moderators?|hosts?)';
+const SCOPE_DETERMINER = '(?:(?:all|both|each|every)(?: (?:of )?(?:the|these|those|our|your))?|the|these|those|our|your)';
+const SCOPE_JOIN = '(?:,? (?:and|or|&) |, | )';
+const SCOPE_WORD = '(?!' + READER_CLAUSE + '\\b)[\\p{L}\\p{N}][\\p{L}\\p{N}.-]*';
+const AREA = new RegExp(String.raw`^${SCOPE_DETERMINER} (?:${COUNT} )?(?:${SCOPE_WORD}${SCOPE_JOIN}){0,4}${SCOPE_HEAD}$`, 'iu');
+const NAMED_AREA = new RegExp(String.raw`^(?:${COUNT} )?((?:${SCOPE_WORD}${SCOPE_JOIN}){0,4})${SCOPE_HEAD}$`, 'iu');
+// Case-insensitive \p{Lu} matches every letter, so the capitals are checked without the i flag.
+const namedArea = (s) => {
+    const m = NAMED_AREA.exec(s);
+    return Boolean(m) && m[1].split(/,?\s+(?:and|or|&)\s+|,\s+|\s+/).filter(Boolean).every((w) => /\p{Lu}/u.test(w));
+};
+const countScope = (s) => /^[\p{L}\p{N}][\p{L}\p{N}.-]*$/u.test(s) || PROPER_LABEL.test(s) || AREA.test(s) || namedArea(s);
 const CLAUSE_IN_LABEL = new RegExp(String.raw`\b${READER_CLAUSE}\b`, 'iu');
+// A label that says what happens ("Captions stay in sync") is a reader outcome, not a category.
+// Only words that are rarely part of a category name count, and never as the first word
+// ("Saved posts", "Page loads" and "Video load times" stay categories).
+const PREDICATE = new RegExp(String.raw`\b(?:stay(?:s|ed)?|remain(?:s|ed)?|kept|works|worked|starts|stop(?:s|ped)?`
+    + String.raw`|come(?:s)?|came|go(?:es)?|went|gone|return(?:s|ed)?|appear(?:s|ed)?|arrive(?:s|d)?|behave(?:s|d)?|fits`
+    + String.raw`|reaches|waits|survive(?:s|d)?|resume(?:s|d)?|recover(?:s|ed)?|happen(?:s|ed)?`
+    + String.raw`|line(?:s|d)? up|catch(?:es)? up|caught up|has|have|had`
+    + String.raw`|faster|sooner|quicker|smoother|easier|clearer|again|anymore|no longer|never|\p{L}+n['’]t)\b`, 'iu');
+// A participle is a predicate when nothing follows it or a preposition or adverb does ("Uploads resumed after
+// a drop"); before a noun it is a category adjective ("Live scheduled posts"). Report verbs only say that work happened.
+const PARTICIPLE = /^\p{L}{2,}ed$/u;
+const AFTER_PREDICATE = new Set(('after before when while during in on at for from to with without again back up down out off '
+    + 'over through across into until once').split(' '));
+const participleOutcome = (words) => words.some((w, i) => i > 0 && PARTICIPLE.test(w) && !/(?:eed|hundred)$/i.test(w)
+    && !REPORTED.test(w) && (i === words.length - 1 || AFTER_PREDICATE.has(words[i + 1].toLowerCase()) || /\p{L}ly$/u.test(words[i + 1])));
+const outcome = (s) => !pointer(s) && (PREDICATE.test(s.replace(/^\S+\s*/, ''))
+    || participleOutcome(s.split(/\s+/).map((w) => w.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, ''))));
+// A label may name its audience or place with the reader words ("For signed-in members", "Live for viewers").
+const scopeLabel = (s) => s.split(/^(?:for|on|in|across)\s+|\s+(?:for|on|in|across)\s+/i).filter(Boolean)
+    .every((part) => countScope(part) || NAMED_AREA.test(part));
 const label = (s) => /^[\p{L}\p{N}][\p{L}\p{N} .,&/’'-]{0,79}$/u.test(s)
-    && !CLAUSE_IN_LABEL.test(s);
+    && !outcome(s) && (!CLAUSE_IN_LABEL.test(s) || scopeLabel(s));
 function countField(text) {
     if (COUNT_ALONE.test(text)) return true;
     const marked = LABELED_COUNT.exec(text);
@@ -243,6 +277,8 @@ const TIME_LEAD = new RegExp(String.raw`^${DATED}(?:\s*[:,—–]\s*|\s+)`, 'i')
 const TIME_TAIL = new RegExp(String.raw`(?:[\s,]+${DATED}|\s*\(${DATED}\))$`, 'i');
 const MONTH_DOT = new RegExp(String.raw`\b(${MONTH})\.(?=\s+\d{1,2}\b)`, 'gi');
 const REPORT_VERB = '(?:shipped|made|released|landed|added|pushed|rolled out|changed|fixed|updated|includes?)';
+const REPORTED = new RegExp(String.raw`^(?:${REPORT_VERB}|improved|tweaked|polished|resolved|addressed|squashed|merged`
+    + '|deployed|patched|touched|covered|listed|mentioned|planned|requested|reported|included)$', 'i');
 const REPORT_LEAD = new RegExp(String.raw`^(?:(?:we(?:['’]ve| have)?|this release) ${REPORT_VERB}|there (?:are|were|was|is))\s+`, 'i');
 const REPORT_TAIL = new RegExp(String.raw`\s+(?:(?:was|were) )?${REPORT_VERB}$`, 'i');
 const REPORT_INVERSION = new RegExp(String.raw`^(${COUNT}\s+${COUNT_NOUN})\s+(?:(?:was|were) )?${REPORT_VERB}\s+(?=${WHERE}\b)`, 'iu');
@@ -260,7 +296,7 @@ function countSummary(text) {
     const breakdown = COUNT_BREAKDOWN.exec(summary);
     const fragments = (breakdown?.[1] || summary).split(/[,;]\s+(?:(?:and|or)\s+)?|\s+(?:and|or|&|\/|\+)\s+/i);
     // A generic direction appended to counts is still only a list introduction.
-    return fragments.every((fragment, i) => countField(fragment) || (i > 0 && GENERIC_CAPTION.test(fragment))
+    return fragments.every((fragment, i) => countField(fragment) || (i > 0 && generic(fragment))
         || ((breakdown || i > 0) && PROPER_LABEL.test(fragment)));
 }
 
@@ -279,10 +315,32 @@ const GENERIC_CAPTION = new RegExp("^(?:for (?:details|more), )?(?:(?:here|there
     + '(?: (?:follows?|(?:is |are )?(?:listed |shown |provided |available )?' + CAPTION_LOCATION + '))?'
     + '(?: for ' + CAPTION_PURPOSE + ')?$', 'i');
 
+// A sentence made only of these words points at the list without saying anything about it:
+// "Check the table below.", "Everything is in the table.", "The table has the details."
+const POINTER_WORDS = new Set(('a an the this that these those all every everything each any some more most rest whole entire full '
+    + 'complete other table tables list lists breakdown breakdowns detail details change changes update updates note notes patch '
+    + 'release releases highlight highlights source sources link links total totals summary rundown overview recap log changelog '
+    + 'item items section fold below above here there following follows in at on of to into with down further from for about '
+    + 'see check read find look have has take scroll open expand visit view browse consult refer is are be been it its you your '
+    + 'we our us can will may want please just also head jump go quick short closer brief what shipped changed landed went out new '
+    + 'week weekly round month time today').split(' '));
+const DATED_ANY = new RegExp(SPAN, 'gi');
+function pointer(text) {
+    const words = String(text).replace(DATED_ANY, ' ').toLowerCase().replace(/['’]s\b/g, '').match(/\p{L}+/gu) || [];
+    return words.length > 0 && words.every((w) => POINTER_WORDS.has(w));
+}
+// A pointer can name the sites it covers: "See the table below for Live and Run."
+const SCOPED_POINTER = /^(.*\S)\s+(?:for|on|in|across|from|about)\s+(.+)$/i;
+function generic(text) {
+    if (GENERIC_CAPTION.test(text) || pointer(text)) return true;
+    const m = SCOPED_POINTER.exec(text);
+    return Boolean(m) && pointer(m[1]) && m[2].split(/,?\s+(?:and|or|&)\s+|,\s+/).every(countScope);
+}
+
 function hasEditorialSentence(text) {
     return text.replace(MONTH_DOT, '$1').split(/(?<=[.!?])\s+/).some((sentence) => {
         const line = sentence.replace(/^[—–-]\s+|[.!?:]+$/g, '').trim();
-        return /\p{L}{2}/u.test(line) && !GENERIC_CAPTION.test(line) && !countSummary(line);
+        return /\p{L}{2}/u.test(line) && !generic(line) && !countSummary(line);
     });
 }
 
