@@ -362,8 +362,9 @@ function createApi(ctx) {
     });
     write('post', '/posts/:id/publish', guard('blog.post.publish'), B('blog.post.publish'), async (req, post, b) => {
         const out = await posts.publish(req.viewer, post, { revision: b.revision }, tp(req));
-        // The receipt: a repeat of the same publish changes nothing and answers with the same one.
-        return { post: await postDto(out.post, { full: true }), changed: out.changed, receipt: await posts.receipt(out.post) };
+        // The receipt from the publish's own transaction (a later publish or unpublish cannot swap it); a repeat of the
+        // same publish changes nothing and answers with the same one.
+        return { post: await postDto(out.post, { full: true }), changed: out.changed, receipt: out.receipt || null };
     });
     write('post', '/posts/:id/schedule', guard('blog.post.schedule'), B('blog.post.publish'), async (req, post, b) => {
         const out = await posts.schedule(req.viewer, post, { at: b.at, revision: b.revision, action: b.action || 'publish' });

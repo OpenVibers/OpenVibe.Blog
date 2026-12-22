@@ -103,5 +103,104 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         assert.strictEqual((await receipts(pub.id)).json().receipts.length, 2);
     });
 
+    await check('publishing again after an unpublish is a new publication with its own receipt', async () => {
+        t.clock.advance(MIN);
+        const r = await publish(pub.id, ann, { revision: 2 });
+        assert.strictEqual(r.status, 200, r.text);
+        assert.strictEqual(r.json().changed, true);
+        const rc = r.json().receipt;
+        assert.strictEqual(rc.revision, 2);
+        const list = (await receipts(pub.id)).json().receipts;
+        assert.deepStrictEqual(list.map((x) => x.revision), [2, 2, 1]);
+        assert.deepStrictEqual(list[0], rc);
+        assert.notStrictEqual(list[0].published_at, list[1].published_at);
+    });
+
+    // Another publish of the same post commits between this one's read of the post and its write. Postgres can do that
+    // to two transactions; PGlite runs them in turn, so the publish gate (called in that window) plays the other one.
+    const between = async (postId, other, fn) => {
+        let fired = false;
+        t.ctx.posts.setPublishGate(async (post, rev) => {
+            if (!fired && post.id === postId) { fired = true; await other(); }
+            return await t.ctx.patchNotes.gate(post, rev);
+        });
+        try { return await fn(); } finally { t.ctx.posts.setPublishGate(t.ctx.patchNotes.gate); }
+    };
+
+    await check('an editor publish racing the scheduled publish of the same revision: one receipt, the winner\'s', async () => {
+        const p = await mk('Receipt race editor');
+        const r = await between(p.id, async () => {
+            assert.strictEqual((await t.ctx.posts.applyPublish(p.id, 1, null)).changed, true, 'the scheduled publish wins');
+        }, () => publish(p.id));
+        assert.strictEqual(r.status, 200, r.text);
+        assert.strictEqual(r.json().changed, false, 'the editor\'s publish found it already done');
+        const list = (await receipts(p.id)).json().receipts;
+        assert.strictEqual(list.length, 1, 'one receipt for one publication');
+        assert.deepStrictEqual(list[0].published_by, { kind: 'service', id: 'blog' });
+        assert.deepStrictEqual(r.json().receipt, list[0], 'the editor is answered with the receipt that stands');
+        assert.strictEqual((await t.events('blog.post.published')).filter((e) => e.subject.id === p.id).length, 1);
+    });
+
+    await check('the scheduler racing an editor publish of the same revision: one receipt, and the job is done', async () => {
+        const p = await mk('Receipt race scheduler');
+        const s = await t.get(`/api/v1/posts/${p.id}/schedule`, { as: ann, json: { at: new Date(t.clock.now() + 10 * MIN).toISOString(), revision: 1 } });
+        assert.strictEqual(s.status, 201, s.text);
+        t.clock.advance(11 * MIN);
+        const tick = await between(p.id, async () => {
+            // The worker has claimed the job, so the editor's publish cannot cancel it.
+            assert.strictEqual((await t.ctx.posts.publish({ kind: 'user', subject: ann.subject }, await t.ctx.posts.get(p.id), { revision: 1 })).changed, true);
+        }, () => t.ctx.worker.scheduleTick());
+        assert.strictEqual(tick.done.length, 1, JSON.stringify(tick));
+        assert.deepStrictEqual(tick.failed, []);
+        const list = (await receipts(p.id)).json().receipts;
+        assert.strictEqual(list.length, 1, 'one receipt for one publication');
+        assert.deepStrictEqual(list[0].published_by, { kind: 'person', id: ann.subject });
+        assert.strictEqual((await t.events('blog.post.published')).filter((e) => e.subject.id === p.id).length, 1);
+    });
+
+    await check('two publishes sent at once: one changes it, both answer with its single receipt', async () => {
+        const p = await mk('Receipt race twice');
+        const [a, b] = await Promise.all([publish(p.id), publish(p.id)]);
+        assert.strictEqual(a.status, 200, a.text);
+        assert.strictEqual(b.status, 200, b.text);
+        assert.deepStrictEqual([a.json().changed, b.json().changed].sort(), [false, true]);
+        const list = (await receipts(p.id)).json().receipts;
+        assert.strictEqual(list.length, 1);
+        assert.deepStrictEqual(a.json().receipt, list[0]);
+        assert.deepStrictEqual(b.json().receipt, list[0]);
+    });
+
+    // Something else changes the post right after this publish commits, before its answer is written.
+    const after = async (other, fn) => {
+        const real = t.ctx.posts.publish;
+        t.ctx.posts.publish = async (...args) => { const out = await real(...args); await other(args[0], args[1]); return out; };
+        try { return await fn(); } finally { t.ctx.posts.publish = real; }
+    };
+
+    await check('an unpublish right after a publish commits does not take the publish\'s receipt away', async () => {
+        const p = await mk('Receipt then unpublish');
+        const r = await after((viewer, post) => t.ctx.posts.unpublish(viewer, post), () => publish(p.id));
+        assert.strictEqual(r.status, 200, r.text);
+        assert.strictEqual(r.json().changed, true);
+        const [stored] = (await receipts(p.id)).json().receipts;
+        assert.ok(stored, 'the publication was receipted');
+        assert.deepStrictEqual(r.json().receipt, stored, 'the answer is the receipt this publish wrote');
+    });
+
+    await check('a newer publish right after a publish commits does not swap the earlier answer\'s receipt', async () => {
+        const p = await mk('Receipt then newer');
+        const ed = await t.get(`/api/v1/posts/${p.id}`, { as: ann, method: 'PATCH', json: { expected_revision: 1, body: `${LONG} newer` } });
+        assert.strictEqual(ed.status, 200, ed.text);
+        const r = await after(async (viewer, post) => {
+            t.clock.advance(MIN);
+            await t.ctx.posts.applyPublish(post.id, 2, null);
+        }, () => publish(p.id, ann, { revision: 1 }));
+        assert.strictEqual(r.status, 200, r.text);
+        const list = (await receipts(p.id)).json().receipts;
+        assert.deepStrictEqual(list.map((x) => x.revision), [2, 1]);
+        assert.deepStrictEqual(r.json().receipt, list[1], 'revision 1\'s receipt, not the newer one');
+        assert.deepStrictEqual(r.json().receipt.published_by, { kind: 'person', id: ann.subject });
+    });
+
     done();
 })();
