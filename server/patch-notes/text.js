@@ -134,7 +134,7 @@ function headline(title) {
 /**
  * Is this title a commit message said again? Posts of 12-18 to 12-21 were headed "Layout fallback serves the shared summary,
  * tagline-first title" and "Add POST v1 audio transcribe for media objects"; a title says what a reader can do or see. True
- * when four words in a row, or nearly every telling word, come from one commit's subject.
+ * when it is the whole subject, or when four words in a row or nearly every telling word come from one commit's subject.
  */
 const wordsOf = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
 function echoesCommit(title, entries = []) {
@@ -143,6 +143,7 @@ function echoesCommit(title, entries = []) {
     const telling = t.filter((w) => w.length > 3);
     return entries.some((e) => {
         const subject = wordsOf(normaliseSubject(e)); const line = ` ${subject.join(' ')} `; const has = new Set(subject);
+        if (t.length && subject.join(' ') === t.join(' ')) return true;   // the whole message, however short
         return runs.some((r) => line.includes(r)) || (telling.length >= 3 && telling.filter((w) => has.has(w)).length / telling.length >= 0.8);
     });
 }

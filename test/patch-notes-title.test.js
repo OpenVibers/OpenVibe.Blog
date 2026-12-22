@@ -10,6 +10,8 @@ for (const [title, subject] of [
     ['Add a For AI agents and developers section to the Live footer', 'Add a "For AI agents and developers" section to the Live footer (#1611)'],
     ['Add POST v1 audio transcribe for media objects', 'Add POST /v1/audio/transcribe for Media objects'],
 ]) assert.ok(echoesCommit(title, [e('Pin Shared 4.480.0'), e(subject)]), title);
+// short-verbatim-subject: three words are the whole message too
+for (const subject of ['Chat stays put', 'chat: stays put', 'Chat stays put (#12)']) assert.ok(echoesCommit(subject.startsWith('chat:') ? 'Stays put' : 'Chat stays put', [{ ...e(subject, 'OpenVibers/OpenVibe.Chat'), service: 'chat' }]), subject);
 for (const title of ['Your player stays put', 'Your post shows its cover', 'The search box shows its edge', 'Every site opens faster on a phone'])
     assert.ok(!echoesCommit(title, [e('Player: keep the frame while chat is popped out'), e('Post cover: og:image from the first picture'), e('Search pill gets a 2 px ring')]), title);
 assert.ok(!echoesCommit('', [e('x')]) && !echoesCommit('Hello', []));
