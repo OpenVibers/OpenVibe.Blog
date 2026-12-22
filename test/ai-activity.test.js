@@ -4,7 +4,9 @@
 // author, blog, post id, title or request trace). Raw events never publish publicly: Network's
 // consumer rolls them into cohort-floored aggregates. Drafts, private/unlisted/members posts,
 // human posts, quiet backdated publishes and other transitions queue none. Delivery is tested
-// through the real publish paths (manual, scheduled, pipeline) against the real outbox.
+// through the real publish paths (manual, scheduled, pipeline, no-JS editor, Share sheet) against
+// the real outbox: off by default (BLOG_AI_ACTIVITY), committed with the change or rolled back with
+// it, a refused event's receipt retried, and Network's scoped receipt lookup.
 const assert = require('assert');
 const http = require('http');
 const { activityOf, emitActivity } = require('../server/domain/ai-activity');
@@ -76,11 +78,15 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         });
     }).listen(0, '127.0.0.1', () => r(s)); });
 
-    const t = await boot({ env: { OV_AI_INTERNAL_URL: `http://127.0.0.1:${aiSrv.address().port}` } });
+    // The ai-draft budget is five a minute: the limiter's own clock moves a minute on per draft.
+    const lim = { now: Date.parse('2026-12-20T09:00:00Z') };
+    const t = await boot({ env: { OV_AI_INTERNAL_URL: `http://127.0.0.1:${aiSrv.address().port}` }, limitsNow: () => lim.now });
     const fay = t.network.addUser('fay', { display_name: 'Fay' });
     await t.get('/api/v1/blogs', { as: fay, json: {} });
     const db = t.ctx.store.db;
+    const csrf = t.csrf(fay);
     const mkDraft = async (topic) => {
+        lim.now += 61 * 1000;
         const r = await t.get('/api/v1/blogs/fay/posts/ai-draft', { as: fay, json: { topic } });
         assert.strictEqual(r.status, 201, r.text);
         const post = r.json().post;
@@ -89,6 +95,49 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         return post;
     };
     const activities = () => t.events('ai.activity');
+    const count = async () => (await activities()).length;
+    const receipt = async (id) => await db.prepare('SELECT * FROM ai_activity_receipts WHERE post_id = ?').get(id);
+    const publish = async (id) => { const r = await t.get(`/api/v1/posts/${id}/publish`, { as: fay, json: {} }); assert.strictEqual(r.status, 200, r.text.slice(0, 200)); };
+    const unpublish = async (id) => { const r = await t.get(`/api/v1/posts/${id}/unpublish`, { as: fay, json: {} }); assert.strictEqual(r.status, 200, r.text.slice(0, 200)); };
+    const patch = async (id, json) => { const r = await t.get(`/api/v1/posts/${id}`, { as: fay, method: 'PATCH', json }); assert.strictEqual(r.status, 200, r.text.slice(0, 200)); };
+    const share = (id, audience) => t.get(`/api/v1/post/${id}/share`, { as: fay, method: 'PUT', headers: { 'x-requested-with': 'ov-share' }, json: { audience } });
+    const shareRow = async (id) => await db.prepare("SELECT audience FROM shares WHERE service = 'blog' AND kind = 'post' AND resource_id = ?").get(id);
+    /** An AI post published to Anyone with the link (unlisted): no count yet, the share row says link. */
+    const publishedUnlisted = async (topic) => {
+        const post = await mkDraft(topic);
+        await db.prepare('UPDATE blog_posts SET visibility = ? WHERE id = ?').run('unlisted', post.id);
+        await publish(post.id);
+        assert.strictEqual((await shareRow(post.id)).audience, 'link');
+        assert.strictEqual(await receipt(post.id), undefined, 'an unlisted publish is not counted');
+        return post;
+    };
+    /** Make the next ai.activity emission throw, inside whatever transaction emits it. */
+    const failNextActivity = () => {
+        const real = t.ctx.outbox.emit;
+        t.ctx.outbox.emit = async (env, opts) => {
+            if (env && env.event_type === 'ai.activity') { t.ctx.outbox.emit = real; throw new Error('injected: the activity row failed'); }
+            return await real(env, opts);
+        };
+        return () => { t.ctx.outbox.emit = real; };
+    };
+
+    // Point 1: Events refuses ai.activity from Blog (403, permanent) until it grants the declared type, and a
+    // refused event would still spend its once-per-post receipt. So the switch is off by default: nothing is
+    // queued and nothing is receipted until BLOG_AI_ACTIVITY=on.
+    await check('off by default: a public AI publish queues no activity and spends no receipt', async () => {
+        assert.strictEqual(t.ctx.config.aiActivity.enabled, false, 'BLOG_AI_ACTIVITY is off unless set');
+        assert.strictEqual(require('../server/config').load({ BLOG_AI_ACTIVITY: 'on' }).aiActivity.enabled, true);
+        assert.strictEqual(require('../server/config').load({ BLOG_AI_ACTIVITY: '1' }).aiActivity.enabled, false, 'only "on" turns it on');
+        const post = await mkDraft('Gated one');
+        await publish(post.id);
+        assert.strictEqual(await count(), 0, 'no ai.activity while the switch is off');
+        assert.strictEqual(await receipt(post.id), undefined, 'no receipt spent while the switch is off');
+        const unlisted = await publishedUnlisted('Gated share one');
+        assert.strictEqual((await share(unlisted.id, 'public')).status, 200);
+        assert.strictEqual(await count(), 0, 'the Share sheet queues nothing while the switch is off');
+        assert.strictEqual(await receipt(unlisted.id), undefined);
+    });
+    t.ctx.config.aiActivity.enabled = true;   // BLOG_AI_ACTIVITY=on for the rest (the same config object the app reads)
 
     let manualPost = null;
     let unlistedPost = null;
@@ -111,76 +160,259 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         assert.ok(!whole.includes('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), 'no request trace in the full envelope');
         assert.match(ev.trace_id, /^[0-9a-f]{32}$/, 'the stored envelope carries its own trace_id');
         assert.notStrictEqual(ev.trace_id, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'the publication batch trace was not copied onto the raw activity');
-        const receipt = await db.prepare('SELECT * FROM ai_activity_receipts WHERE post_id = ?').get(post.id);
-        assert.ok(receipt && receipt.event_id === ev.event_id, 'the durable receipt links this post to the emitted event (private reference)');
+        const rec = await receipt(post.id);
+        assert.ok(rec && rec.event_id === ev.event_id, 'the durable receipt links this post to the emitted event (private reference)');
         // Retry: publishing the same revision again changes nothing and queues nothing more.
-        const again = await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {} });
-        assert.strictEqual(again.status, 200, again.text);
-        assert.strictEqual((await activities()).length, 1, 'a publish retry queues no second activity');
+        await publish(post.id);
+        assert.strictEqual(await count(), 1, 'a publish retry queues no second activity');
+    });
+
+    await check('manual publish rollback: a failed activity row rolls the publish back; the retry counts once', async () => {
+        const post = await mkDraft('Rollback one');
+        const before = await count();
+        const restore = failNextActivity();
+        const r = await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {} });
+        restore();
+        assert.ok(r.status >= 500, `the publish failed: ${r.status}`);
+        assert.notStrictEqual((await db.prepare('SELECT state FROM blog_posts WHERE id = ?').get(post.id)).state, 'published', 'the publish rolled back with it');
+        assert.strictEqual(await receipt(post.id), undefined, 'no receipt without the change');
+        await publish(post.id);
+        assert.strictEqual(await count(), before + 1, 'the retry counted exactly once');
+        assert.ok((await receipt(post.id)).event_id);
     });
 
     await check('scheduled publish queues its activity when the worker runs it', async () => {
         const post = await mkDraft('Scheduled one');
+        const before = await count();
         const when = new Date(t.clock.now() + 10 * 60 * 1000).toISOString();
         const s = await t.get(`/api/v1/posts/${post.id}/schedule`, { as: fay, json: { at: when } });
         assert.strictEqual(s.status, 201, s.text);
-        assert.strictEqual((await activities()).length, 1, 'nothing queues before the hour');
+        assert.strictEqual(await count(), before, 'nothing queues before the hour');
         t.clock.advance(11 * 60 * 1000);
         const ran = await t.ctx.worker.scheduleTick();
         assert.strictEqual(ran.done.length, 1, 'the scheduled publish ran');
         const acts = await activities();
-        assert.strictEqual(acts.length, 2, 'the scheduled public AI publish counts once');
-        assert.ok(validate('ai.activity@1', acts[1].payload).valid);
+        assert.strictEqual(acts.length, before + 1, 'the scheduled public AI publish counts once');
+        assert.ok(validate('ai.activity@1', acts[acts.length - 1].payload).valid);
+        assert.ok((await receipt(post.id)).event_id);
+    });
+
+    await check('a pipeline publish dated within its day counts once', async () => {
+        const post = await mkDraft('Pipeline one');
+        const before = await count();
+        const out = await t.ctx.posts.applyPublish(post.id, 1, { kind: 'service', service: 'svc:blog' }, { at: t.clock.now() - 60 * 60 * 1000 });
+        assert.strictEqual(out.changed, true);
+        assert.strictEqual(await count(), before + 1, 'the pipeline publish counted');
+        await t.ctx.posts.applyPublish(post.id, 1, { kind: 'service', service: 'svc:blog' }, { at: t.clock.now() - 60 * 60 * 1000 });
+        assert.strictEqual(await count(), before + 1, 'the pipeline retry did not');
     });
 
     await check('a quiet (backdated pipeline) publish queues no activity', async () => {
         const post = await mkDraft('Quiet one');
+        const before = await count();
         const out = await t.ctx.posts.applyPublish(post.id, 1, { kind: 'user', subject: fay.subject }, { at: t.clock.now() - 3 * 86400000 });
         assert.strictEqual(out.changed, true, 'the pipeline publish lands');
-        assert.strictEqual((await activities()).length, 2, 'quiet publishes stay out of the hourly counts');
+        assert.strictEqual(await count(), before, 'quiet publishes stay out of the hourly counts');
+    });
+
+    await check('the no-JS editor: a form publish counts once, a form republish does not', async () => {
+        const post = await mkDraft('Editor one');
+        const before = await count();
+        const r = await t.get(`/write/posts/${post.id}/publish`, { as: fay, form: { _csrf: csrf, revision: '1' } });
+        assert.strictEqual(r.status, 303, r.text.slice(0, 200));
+        assert.strictEqual(await count(), before + 1, 'the editor publish counted');
+        assert.strictEqual((await t.get(`/write/posts/${post.id}/unpublish`, { as: fay, form: { _csrf: csrf } })).status, 303);
+        assert.strictEqual((await t.get(`/write/posts/${post.id}/publish`, { as: fay, form: { _csrf: csrf, revision: '1' } })).status, 303);
+        assert.strictEqual(await count(), before + 1, 'the editor republish did not');
+    });
+
+    await check('the no-JS editor: unlisted → public counts once', async () => {
+        const post = await publishedUnlisted('Editor unlisted one');
+        const before = await count();
+        const r = await t.get(`/write/posts/${post.id}`, { as: fay, form: { _csrf: csrf, expectedRevision: '1', visibility: 'public' } });
+        assert.strictEqual(r.status, 303, r.text.slice(0, 200));
+        assert.strictEqual((await db.prepare('SELECT visibility FROM blog_posts WHERE id = ?').get(post.id)).visibility, 'public');
+        assert.strictEqual(await count(), before + 1, 'becoming public in the editor counted');
     });
 
     await check('a nonpublic AI publish queues no activity', async () => {
-        const post = await mkDraft('Unlisted one');
-        unlistedPost = post;
-        await db.prepare('UPDATE blog_posts SET visibility = ? WHERE id = ?').run('unlisted', post.id);
-        const r = await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {} });
-        assert.strictEqual(r.status, 200, r.text);
-        assert.strictEqual((await activities()).length, 2, 'unlisted AI work never counts');
+        const before = await count();
+        unlistedPost = await publishedUnlisted('Unlisted one');
+        assert.strictEqual(await count(), before, 'unlisted AI work never counts');
     });
 
     await check('republishing counts once: receipt blocks the second publish', async () => {
-        const post = manualPost;   // reuse: the ai-draft rate limit allows five a minute
-        assert.strictEqual((await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {} })).status, 200);
-        const before = (await activities()).length;
-        assert.strictEqual((await t.get(`/api/v1/posts/${post.id}/unpublish`, { as: fay, json: {} })).status, 200);
-        assert.strictEqual((await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {} })).status, 200);
-        assert.strictEqual((await activities()).length, before, 'unpublish + republish queued no second activity');
+        const post = manualPost;
+        await publish(post.id);
+        const before = await count();
+        await unpublish(post.id);
+        await publish(post.id);
+        assert.strictEqual(await count(), before, 'unpublish + republish queued no second activity');
         assert.strictEqual((await db.prepare('SELECT COUNT(*) AS n FROM ai_activity_receipts WHERE post_id = ?').get(post.id)).n, 1, 'exactly one durable receipt');
     });
 
-    await check('making an unlisted published post public counts once (editor/share convergence)', async () => {
-        const post = unlistedPost;   // already published unlisted by the nonpublic check (no receipt yet)
-        const before = (await activities()).length;
-        const upd = await t.get(`/api/v1/posts/${post.id}`, { as: fay, method: 'PATCH', json: { visibility: 'public' } });
-        assert.strictEqual(upd.status, 200, upd.text.slice(0, 200));
-        assert.strictEqual((await activities()).length, before + 1, 'becoming public counted exactly once across editor and share paths');
+    await check('a receipt whose event Events refused for good is not spent: the next public transition counts', async () => {
+        const post = manualPost;
+        const first = (await receipt(post.id)).event_id;
+        const before = await count();
+        await db.prepare('UPDATE event_outbox SET rejected_at = ?, last_error = ? WHERE event_id = ?').run(t.clock.now(), 'Events 403', first);
+        await unpublish(post.id);
+        await publish(post.id);
+        assert.strictEqual(await count(), before + 1, 'the refused count was retried once');
+        const second = (await receipt(post.id)).event_id;
+        assert.ok(second && second !== first, 'the receipt now names the new event');
+        await unpublish(post.id);
+        await publish(post.id);
+        assert.strictEqual(await count(), before + 1, 'a receipt whose event was not refused still holds');
+    });
+
+    await check('making an unlisted published post public counts once (API)', async () => {
+        const before = await count();
+        await patch(unlistedPost.id, { visibility: 'public' });
+        assert.strictEqual(await count(), before + 1, 'becoming public counted exactly once');
+        await patch(unlistedPost.id, { visibility: 'unlisted' });
+        await patch(unlistedPost.id, { visibility: 'public' });
+        assert.strictEqual(await count(), before + 1, 'already counted: public again does not recount');
+    });
+
+    // Point 2: the Share sheet commits its audience change first and syncs afterwards, best effort. The count must
+    // not live in that after-commit callback: it commits with the audience change, or rolls back with it.
+    await check('Share: link → Everyone counts once, in the share transaction; already-public does not recount', async () => {
+        const post = await publishedUnlisted('Share one');
+        const before = await count();
+        const r = await share(post.id, 'public');
+        assert.strictEqual(r.status, 200, r.text.slice(0, 200));
+        assert.strictEqual(await count(), before + 1, 'the Share sheet made it public: one count');
+        assert.strictEqual((await receipt(post.id)).event_id, (await activities()).pop().event_id);
+        assert.strictEqual((await share(post.id, 'public')).status, 200);
+        assert.strictEqual((await share(post.id, 'link')).status, 200);
+        assert.strictEqual((await share(post.id, 'public')).status, 200);
+        assert.strictEqual(await count(), before + 1, 'already counted: back to Everyone does not recount');
+    });
+
+    await check('Share: the first public count survives a failed after-commit sync', async () => {
+        const post = await publishedUnlisted('Share sync one');
+        const before = await count();
+        const real = t.ctx.publication.afterChange;
+        t.ctx.publication.afterChange = async () => { throw new Error('injected: the after-commit sync failed'); };
+        let r;
+        try { r = await share(post.id, 'public'); } finally { t.ctx.publication.afterChange = real; }
+        assert.strictEqual(r.status, 200, r.text.slice(0, 200));
+        assert.strictEqual((await shareRow(post.id)).audience, 'public', 'the share committed');
+        assert.strictEqual(await count(), before + 1, 'and so did its count');
+        assert.ok((await receipt(post.id)).event_id, 'with its receipt');
+    });
+
+    await check('Share rollback: a failed activity row rolls the audience change back; the retry counts once', async () => {
+        const post = await publishedUnlisted('Share rollback one');
+        const before = await count();
+        const restore = failNextActivity();
+        const r = await share(post.id, 'public');
+        restore();
+        assert.ok(r.status >= 500, `the share failed: ${r.status}`);
+        assert.strictEqual((await shareRow(post.id)).audience, 'link', 'the audience change rolled back');
+        assert.strictEqual((await db.prepare('SELECT visibility FROM blog_posts WHERE id = ?').get(post.id)).visibility, 'unlisted');
+        assert.strictEqual(await receipt(post.id), undefined, 'no receipt without the change');
+        assert.strictEqual((await share(post.id, 'public')).status, 200);
+        assert.strictEqual(await count(), before + 1, 'the retry counted exactly once');
+    });
+
+    await check('Share on a suspended blog counts nothing', async () => {
+        const post = await publishedUnlisted('Share suspended one');
+        const before = await count();
+        await db.prepare("UPDATE blogs SET status = 'suspended' WHERE handle = 'fay'").run();
+        try {
+            await share(post.id, 'public');
+            assert.strictEqual(await count(), before, 'no activity while the blog is suspended');
+            assert.strictEqual(await receipt(post.id), undefined);
+        } finally {
+            await db.prepare("UPDATE blogs SET status = 'active' WHERE handle = 'fay'").run();
+        }
     });
 
     await check('the due scheduled path rechecks blog status: a suspended blog queues nothing', async () => {
         const post = await mkDraft('Suspended one');
         const when = new Date(t.clock.now() + 10 * 60 * 1000).toISOString();
         assert.strictEqual((await t.get(`/api/v1/posts/${post.id}/schedule`, { as: fay, json: { at: when } })).status, 201);
-        const before = (await activities()).length;
+        const before = await count();
         await db.prepare("UPDATE blogs SET status = 'suspended' WHERE handle = 'fay'").run();
         t.clock.advance(11 * 60 * 1000);
         await t.ctx.worker.scheduleTick();
-        assert.strictEqual((await activities()).length, before, 'no activity while the blog is suspended');
+        assert.strictEqual(await count(), before, 'no activity while the blog is suspended');
         await db.prepare("UPDATE blogs SET status = 'active' WHERE handle = 'fay'").run();
+    });
+
+    // Point 3: Network rechecks a receipt before counting, through a scoped lookup that answers only { countable }.
+    await check('the receipt lookup is Network-only, answers { countable } alone and follows the post', async () => {
+        const post = await mkDraft('Lookup one');
+        await publish(post.id);
+        const eventId = (await receipt(post.id)).event_id;
+        assert.ok(eventId);
+        const net = t.network.serviceToken('network', ['blog.ai_activity.verify']);
+        const lookup = (id, as = net) => t.get(`/internal/ai-activity/receipts/${encodeURIComponent(id)}`, as ? { as } : {});
+        const countable = async (id = eventId) => {
+            const r = await lookup(id);
+            assert.strictEqual(r.status, 200, r.text.slice(0, 200));
+            assert.deepStrictEqual(Object.keys(r.json()), ['countable'], 'nothing but countable');
+            assert.ok(!r.text.includes(post.id) && !r.text.includes('Why we self-host') && !r.text.includes('fay'), 'no post id, title or blog');
+            assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+            return r.json().countable;
+        };
+
+        assert.strictEqual((await lookup(eventId, null)).status, 401, 'anonymous');
+        assert.strictEqual((await lookup(eventId, fay)).status, 401, 'a person');
+        assert.strictEqual((await lookup(eventId, t.network.serviceToken('network', ['blog.post.read']))).status, 403, 'Network without the capability');
+        assert.strictEqual((await lookup(eventId, t.network.serviceToken('ai', ['blog.ai_activity.verify']))).status, 403, 'another service with it');
+
+        assert.strictEqual(await countable(), true, 'published, public, active, listed');
+        assert.strictEqual(await countable('evt_01JAB2C3D4E5F6G7H8J9K0MNPQ'), false, 'an unknown event id looks like a withdrawn post');
+        assert.strictEqual(await countable(''.padEnd(201, 'x')), false);
+
+        await patch(post.id, { visibility: 'unlisted' });
+        assert.strictEqual(await countable(), false, 'unlisted');
+        await patch(post.id, { visibility: 'private' });
+        assert.strictEqual(await countable(), false, 'private');
+        await patch(post.id, { visibility: 'public' });
+        assert.strictEqual(await countable(), true);
+
+        await db.prepare("UPDATE blog_posts SET visibility = 'members', entitlement_key = 'vip.blog.fay' WHERE id = ?").run(post.id);
+        assert.strictEqual(await countable(), false, 'members-only');
+        await db.prepare("UPDATE blog_posts SET visibility = 'public', entitlement_key = NULL WHERE id = ?").run(post.id);
+        assert.strictEqual(await countable(), true);
+
+        await db.prepare("UPDATE shares SET audience = 'people' WHERE service = 'blog' AND kind = 'post' AND resource_id = ?").run(post.id);
+        assert.strictEqual(await countable(), false, 'shared with specific people only');
+        await db.prepare("UPDATE shares SET audience = 'public' WHERE service = 'blog' AND kind = 'post' AND resource_id = ?").run(post.id);
+
+        const rejected = await t.get(`/api/v1/posts/${post.id}/reviews`, { as: fay, json: { revision: 1, decision: 'rejected', note: 'Pulled' } });
+        assert.ok([200, 201].includes(rejected.status), rejected.text.slice(0, 200));
+        assert.strictEqual(await countable(), false, 'hidden by the publishing gate (review withdrawn)');
+        const approved = await t.get(`/api/v1/posts/${post.id}/reviews`, { as: fay, json: { revision: 1, decision: 'approved', note: 'Back' } });
+        assert.ok([200, 201].includes(approved.status), approved.text.slice(0, 200));
+        assert.strictEqual(await countable(), true);
+
+        await db.prepare('UPDATE blog_posts SET published_revision = 99 WHERE id = ?').run(post.id);
+        assert.strictEqual(await countable(), false, 'unavailable: its published revision is gone');
+        await db.prepare('UPDATE blog_posts SET published_revision = 1 WHERE id = ?').run(post.id);
+        assert.strictEqual(await countable(), true);
+
+        await db.prepare("UPDATE blogs SET status = 'suspended' WHERE handle = 'fay'").run();
+        assert.strictEqual(await countable(), false, 'inactive blog');
+        await db.prepare("UPDATE blogs SET status = 'active' WHERE handle = 'fay'").run();
+        assert.strictEqual(await countable(), true);
+
+        await unpublish(post.id);
+        assert.strictEqual(await countable(), false, 'unpublished');
+        await publish(post.id);
+        assert.strictEqual(await countable(), true, 'republished (and not recounted)');
+
+        const del = await t.get(`/api/v1/posts/${post.id}`, { as: fay, method: 'DELETE' });
+        assert.ok([200, 204].includes(del.status), del.text.slice(0, 200));
+        assert.strictEqual(await countable(), false, 'deleted');
     });
 
     await t.close();
     aiSrv.close();
-    console.log('ai-activity (blog): manual/scheduled/pipeline publishes, retries, quiet and nonpublic exclusions, envelope-clean');
+    console.log('ai-activity (blog): off by default; manual/scheduled/pipeline/editor/Share counts commit with the change; refused receipts retry; Network-only receipt lookup');
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

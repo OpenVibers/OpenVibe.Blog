@@ -21,8 +21,10 @@
  * making an unlisted published post public counts; already-public posts do not recount), with
  * AI-originated authorship (mode ai, or hybrid after a person's edit — both carry the AI
  * workflow). Quiet backdated publishes stay out (their hour is not this hour). Delivery needs
- * `ai.activity` declared in Blog's Contracts manifest eventsProduced: Events auto-grants each
- * producer its declared foreign types, while undeclared cross-namespace types are rejected.
+ * `ai.activity` declared in Blog's Contracts manifest eventsProduced and granted by Events
+ * (Events#523): until then Events refuses it for good (403), so emission is off unless
+ * BLOG_AI_ACTIVITY=on (publication.recordActivity), and a receipt whose event was refused is
+ * reclaimed by the next transition instead of staying spent.
  */
 
 const crypto = require('crypto');
@@ -57,9 +59,15 @@ async function emitActivity(outbox, store, { before = null, after = null, blogSt
     const payload = activityOf({ before, after, blogStatus, authorshipMode, quiet, nowMs });
     if (!payload || !outbox || !store || !postId) return null;
     return await store.tx(async () => {
+        // A receipt whose event Events refused for good (the outbox row's rejected_at) never counted, so it is not
+        // spent: the next transition into public reclaims it. Any other receipt (queued, sent, or pruned) holds.
         const claimed = await store.db.prepare(
-            'INSERT INTO ai_activity_receipts (post_id, event_id, created_at) VALUES (?, ?, ?) ON CONFLICT (post_id) DO NOTHING RETURNING post_id',
-        ).get(postId, '', nowMs);
+            `INSERT INTO ai_activity_receipts (post_id, event_id, created_at) VALUES (?, '', ?)
+             ON CONFLICT (post_id) DO UPDATE SET event_id = '', created_at = excluded.created_at
+             WHERE ai_activity_receipts.event_id <> '' AND EXISTS (
+                 SELECT 1 FROM event_outbox o WHERE o.event_id = ai_activity_receipts.event_id AND o.rejected_at IS NOT NULL)
+             RETURNING post_id`,
+        ).get(postId, nowMs);
         if (!claimed) return null;
         const env = await outbox.emit({
             event_type: 'ai.activity',
@@ -75,4 +83,30 @@ async function emitActivity(outbox, store, { before = null, after = null, blogSt
     });
 }
 
-module.exports = { activityOf, emitActivity, minuteOf };
+/**
+ * The scoped receipt check Network makes before it counts an ai.activity event: is the post behind
+ * this event id still countable public AI work? Only `countable` comes back, never the post id,
+ * title or blog. Not countable (and indistinguishable from an unknown event id): no receipt, a
+ * receipt not yet linked, a deleted, unpublished, draft or scheduled post, any audience but
+ * Everyone (unlisted, members, private, specific people), a suspended or missing blog, a missing
+ * published revision (unavailable), and a revision the publishing gate hides (not listable).
+ */
+async function receiptCountable({ store, publication }, eventId) {
+    const id = typeof eventId === 'string' ? eventId : '';
+    if (!id || id.length > 200) return false;
+    const row = await store.db.prepare(
+        `SELECT p.* FROM ai_activity_receipts r JOIN blog_posts p ON p.id = r.post_id
+          WHERE r.event_id = ? AND r.event_id <> ''`,
+    ).get(id);
+    if (!row || row.deleted_at != null || row.state !== 'published' || row.visibility !== 'public' || !row.published_revision) return false;
+    const blog = await store.db.prepare('SELECT * FROM blogs WHERE id = ?').get(row.blog_id);
+    if (!blog || blog.status !== 'active') return false;
+    const share = await store.db.prepare("SELECT audience FROM shares WHERE service = 'blog' AND kind = 'post' AND resource_id = ?").get(row.id);
+    if (share && share.audience !== 'public') return false;
+    const rev = await store.revisions.get(row.id, row.published_revision);
+    if (!rev) return false;
+    const decision = await publication.decide(blog, row, rev);
+    return Boolean(decision && decision.listable);
+}
+
+module.exports = { activityOf, emitActivity, minuteOf, receiptCountable };

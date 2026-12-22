@@ -11,7 +11,8 @@
  *   - events.publish     Blog's own Events outbox, so share.* envelopes go out with every other blog.* event
  *   - notify             Network's notification push; a refusal is logged, never allowed to stall the queue
  *   - onAudienceChange   keeps blog_posts.visibility in step (public→public, link→unlisted, people→private,
- *                        private→private), so an old reader that only knows the column fails closed, and
+ *                        private→private), so an old reader that only knows the column fails closed, records
+ *                        the AI activity of a post that becomes public in the same transaction, and
  *                        re-syncs Search so a post that leaves Everyone is tombstoned at once
  *   - onOwnerChange      moves blog_posts.author_subject to the new owner
  *
@@ -109,8 +110,12 @@ function createSharing({ db, config, outbox, publication, now = Date.now, fetchI
         }
         const blog = await tx.maybe('SELECT id, handle, kind FROM blogs WHERE id = $1', [row.blog_id]);
         if (blog) before.url = blog.kind === 'official' ? `/${row.slug}` : `/@${blog.handle}/${row.slug}`;
+        // AI at work (item 172): a post the sheet makes public counts in THIS transaction (the share row's own, which
+        // the store's db joins), so the receipt and the event commit with the audience change or roll back with it;
+        // the best-effort sync below runs after the commit and must not be where the first public count lives.
+        await publication.recordActivity(before, ref.id);
         tx.afterCommit(async () => {
-            try { await publication.afterChange(before, ref.id, { actor: null }); }
+            try { await publication.afterChange(before, ref.id, { actor: null, activity: false }); }
             catch (err) { log.warn('[Sharing] search sync:', err.message); }
         });
     }
