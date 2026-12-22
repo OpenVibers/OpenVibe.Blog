@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'app.js'), 'utf8');
 assert.ok(/app\.get\(FEED_PATH, createFeedSource\(\{ site: 'blog'/.test(src), 'the feed is served');
-assert.ok(/posts\.listPublished\(\{ limit, offset: 0 \}\)/.test(src), 'public, published posts only (listPublished with no scope)');
+// Public eligibility is asserted on the mounted feed in feed-topics.test.js.
 assert.ok(/role = 'cover' AND state <> 'broken'/.test(src), 'the cover, never a broken one');
 assert.ok(/picture: covers\.get\(i\.post\.id\) \|\| \(i\.art && i\.art\.url\)/.test(src), 'the cover first, else the hero art');
 const { normaliseItem } = require('openvibe-shared/feed-source');

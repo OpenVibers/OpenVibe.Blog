@@ -67,6 +67,13 @@ const STUDIO_TABS = [['posts', 'Posts', 'list'], ['feed', 'Feed it', 'inbox'], [
 const SHOW = [['all', 'All'], ['draft', 'Drafts'], ['scheduled', 'Scheduled'], ['published', 'Published']];
 const VIS_SHORT = { public: 'Everyone', unlisted: 'Link only', members: 'Members', private: 'Only you' };
 
+function studioViewQuery({ tab, show }) {
+    const query = new URLSearchParams();
+    if (STUDIO_TABS.some(([id]) => id === tab)) query.set('tab', tab);
+    if ((!query.has('tab') || tab === 'posts') && SHOW.some(([id]) => id === show)) query.set('show', show);
+    return query;
+}
+
 /**
  * The Studio (12-13, plan §11b B5: "one page per blog for drafts, feeds, covers … settings and models; phone first"): the
  * blog's name and its one main action (New post), then four tabs that work without JavaScript (?tab=):
@@ -392,7 +399,7 @@ ${m.role !== 'owner' || blog.kind === 'official' ? h`<form method="post" action=
 <button type="submit">Add member</button></form></section>`);
 }
 
-module.exports = { keysPage, keyMade, home, blogDashboard, notesPanel, postForm, aiDraftForm, editPage, revisionsPage, settingsPage, gateSummary, patchNotesPanel, voicePage };
+module.exports = { keysPage, keyMade, home, blogDashboard, studioViewQuery, notesPanel, postForm, aiDraftForm, editPage, revisionsPage, settingsPage, gateSummary, patchNotesPanel, voicePage };
 
 /** The reviewer's panel for a Patch notes draft: the story map, the blockers, the warnings and the checklist. */
 function patchNotesPanel({ post, draft, csrf }) {
