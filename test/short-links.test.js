@@ -45,6 +45,22 @@ const { boot, check, done } = require('./helpers/boot');
         }
     });
 
+    await check('the short link\'s Markdown twin moves with it and keeps its private, no-store policy', async () => {
+        const twins = [['.md', {}], ['?format=markdown', {}], ['', { accept: 'text/markdown' }]];
+        for (const method of ['GET', 'HEAD']) {
+            for (const alias of ['/example123', '/Example123']) {
+                for (const [suffix, headers] of twins) {
+                    const label = `${method} ${alias}${suffix} ${JSON.stringify(headers)}`;
+                    const r = await t.get(alias + suffix, { method, headers });
+                    assert.strictEqual(r.status, 302, label);
+                    assert.strictEqual(r.headers.get('location'), `${postPath}.md`, label);
+                    assert.strictEqual(r.headers.get('cache-control'), 'private, no-store', label);
+                    assert.match(String(r.headers.get('vary')), /\bAccept\b/, label);
+                }
+            }
+        }
+    });
+
     await check('the same short link stops redirecting after access is revoked or its blog is suspended', async () => {
         const db = t.ctx.store.db;
         const post = await t.ctx.posts.get(postId);
@@ -53,7 +69,7 @@ const { boot, check, done } = require('./helpers/boot');
         const setStatus = (status) => db.prepare('UPDATE blogs SET status = ? WHERE id = ?').run(status, post.blog_id);
         const setVisibility = (visibility) => db.prepare('UPDATE blog_posts SET visibility = ? WHERE id = ?').run(visibility, postId);
         const expectHidden = async (as, reason) => {
-            for (const path of ['/example123', '/Example123']) {
+            for (const path of ['/example123', '/Example123', '/Example123.md']) {
                 const response = await t.get(path, { as });
                 assert.strictEqual(response.status, 404, reason);
                 assert.strictEqual(response.headers.get('location'), null, reason);
