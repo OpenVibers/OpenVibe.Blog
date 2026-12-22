@@ -3,7 +3,7 @@ const { build } = require('./stories');
 const shotsMod = require('./shots');
 const { briefFor, mergeAi, writerBody, fullList, changeListOf } = require('./draft');
 const { hasNarrative, templateIssues } = require('./slop');
-const { headline, sentenceCase } = require('./text');
+const { echoesCommit, headline, sentenceCase } = require('./text');
 const review = require('./review');
 const { createVoiceCards } = require('./voice');
 const { sectionsOf } = require('./credits');
@@ -129,6 +129,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const dek = clean(output.dek, 400);
         const tags = ['patch-notes', ...(Array.isArray(output.tags) ? output.tags.map((t) => clean(t, 50)).filter(Boolean) : [])].slice(0, 8);
         if (!title || !dek || !hasNarrative(writerBody(output.body_markdown))) return { reason: 'writer_missing_prose' };
+        if (echoesCommit(title, list)) return { reason: 'writer_commit_title' };
         const body = mergeAi(output.body_markdown, originalList || fullList(map), card);
 
         const authorship = { mode: 'ai', workflow: ai.workflow, source: { label: 'Commit messages from the OpenVibers repositories on GitHub' } };

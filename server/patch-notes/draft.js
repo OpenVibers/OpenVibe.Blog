@@ -59,6 +59,7 @@ function briefFor({ map, voice, blog, recent = [] }) {
         `Write a Patch notes post for @${blog.handle}. Use the git.commit sources as evidence and blog.post.sample only for voice. Put unsupported facts in gaps.`,
         '- Keep every claim true to the changes. Existing sites, shared sign-in, chat, streams, the design system and the agents have been around for months: never present one of them as new. Explain what changed this time.',
         '- Give it a headline a person wants to click, 3 to 7 words, at most 48 characters. One idea, never a list, no commas. No technical words, counts or versions.',
+        '- The title says, in everyday words, what a reader can now do or will notice. Never reuse the wording of a change listed above: a title that repeats one is refused.',
         ...(recent.length ? [`- Use a different lead and framing from these. Recent titles: ${recent.slice(0, 10).map((t) => `"${String(t).slice(0, 70)}"`).join('; ')}.`] : []),
         '- Write a real post in first person plural. Start with a moment a member will recognise. Tell us what we changed, what it lets people do and why we care. Let excitement come from what the work makes possible. Mention plans only if a source supports them.',
         '- Write a one-sentence dek about what the reader gets. In the body, give the change people will feel most some room. Add a concrete example and use headings if they help readers skim.',
