@@ -413,6 +413,7 @@ Each grant is `[client, capability, audience]`:
 | Charter / roadmap requirement | Test |
 |---|---|
 | Scheduled publication is idempotent across worker restarts: a worker dies after applying and before completing, the app restarts on the same database, and after the lease expires the job re-runs with exactly one published event and one Search upsert. Duplicate scheduling is one job, and a failing job emits `blog.schedule.failed`. | `test/schedule.test.js` |
+| Each publish, by hand or when a schedule is due, records a receipt: the URL, the audience, whether the published event went out public or internal, who published it and the cover at that moment. Publishing the same revision again repeats the exact receipt and records nothing; an unlisted post is never receipted as public; a refused publish leaves none. `GET /api/v1/posts/{id}/receipts` is for the post's writers and staff. | `test/publication-receipts.test.js` |
 | Revisions survive edits: they're immutable, 412 on a stale base, and revert makes a new revision. | `test/lifecycle.test.js` |
 | Feeds, canonical HTML, sitemap and Search converge on publication state: publish, revise, unpublish and delete. | `test/lifecycle.test.js` |
 | Feeds and canonical URLs stay stable across slug changes: the feed id is unchanged, old paths 301 and chains collapse. | `test/slug-media.test.js` |
