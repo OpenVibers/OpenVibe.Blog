@@ -206,8 +206,9 @@ async function createApp(opts = {}) {
     {
         const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
         app.get(FEED_PATH, createFeedSource({ site: 'blog', siteName: 'Blog', origin: publication.abs('/'), list: async ({ limit }) => {
-            const { posts: rows } = await posts.listPublished({ limit, offset: 0 });
-            const items = await reading.listItems(rows);
+            const rows = await posts.listPublicFeed(limit);
+            // Never re-read the live taxonomy after selecting public rows; that could mix two saves.
+            const items = await reading.listItems(rows, { includeTerms: false });
             const ids = items.map((i) => i.post.id);
             const covers = new Map();
             if (ids.length) {
@@ -219,6 +220,7 @@ async function createApp(opts = {}) {
                 id: i.post.id, type: 'post', kind: 'update', title: i.rev.fields.title, text: i.rev.fields.summary || '',
                 url: publication.abs(i.url), picture: covers.get(i.post.id) || (i.art && i.art.url) || null,
                 actor: i.author ? { subject: i.post.author_subject, name: i.author.name } : null,
+                ...(i.post.feed_topics.length ? { topics: i.post.feed_topics } : {}),
                 at: new Date(Number(i.post.first_published_at || i.post.published_at)).toISOString(),
             }));
         } }));

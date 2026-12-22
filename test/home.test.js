@@ -75,7 +75,8 @@ const ld = (text) => [...text.matchAll(/<script type="application\/ld\+json">([\
     await check('questions, links, structured data', async () => {
         const text = home.text;
         assert.ok(text.includes('<summary>Who can start a blog?</summary>'));
-        assert.ok(text.includes('href="/write"') && text.includes('href="/desks"') && text.includes('href="/updates"'));
+        assert.ok(text.includes('href="/auth/login?next=%2Fwrite"'), 'the public home links straight to sign-in');
+        assert.ok(text.includes('href="/desks"') && text.includes('href="/updates"'));
         const blocks = ld(text);
         assert.ok(blocks.find((b) => b['@type'] === 'Blog') && blocks.find((b) => b['@type'] === 'WebSite'));
         const list = blocks.find((b) => b['@type'] === 'ItemList');
