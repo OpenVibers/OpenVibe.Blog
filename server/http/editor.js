@@ -35,6 +35,23 @@ function formInput(body) {
     return b;
 }
 
+const isRevision = (value) => typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+
+function editorReturnPath(req) {
+    const path = req.baseUrl + (req.path === '/' ? '' : req.path);
+    const { from, to, revision } = req.query;
+    // Pass only the view state belonging to the matched editor page through SSO.
+    if (/^\/@[^/]+\/?$/.test(req.path)) {
+        const query = editor.studioViewQuery(req.query);
+        if (query.size) return `${path}?${query}`;
+    } else if (/^\/posts\/[^/]+\/revisions\/?$/i.test(req.path) && isRevision(from) && isRevision(to)) {
+        return `${path}?${new URLSearchParams({ from, to })}`;
+    } else if (/^\/posts\/[^/]+\/preview\/?$/i.test(req.path) && isRevision(revision)) {
+        return `${path}?${new URLSearchParams({ revision })}`;
+    }
+    return path;
+}
+
 function createEditorRoutes(ctx) {
     const { config, store, blogs, posts, publication, access, people, viewers, effects, publicRoutes, limits, sharing, apiKeys } = ctx;
     const router = express.Router();
@@ -48,7 +65,10 @@ function createEditorRoutes(ctx) {
             // A gated page answers on this origin, noindex, instead of bouncing to sign-in: a crawler
             // that followed the redirect read openvibe.network's canonical as this page's. The page
             // links to sign-in, so a person is one click from where the redirect used to take them.
-            if (req.method === 'GET') return publicRoutes.messagePage(req, res, 401, 'Sign in to write', 'The editor is for OpenVibe accounts. Sign in and you come straight back here.', { href: `/auth/login?next=${encodeURIComponent(req.path)}`, label: 'Sign in with OpenVibe' });
+            if (req.method === 'GET') {
+                const editorPath = editorReturnPath(req);
+                return publicRoutes.messagePage(req, res, 401, 'Sign in to write', 'The editor is for OpenVibe accounts. Sign in and you come straight back here.', { href: `/auth/login?next=${encodeURIComponent(editorPath)}`, label: 'Sign in with OpenVibe' });
+            }
             return publicRoutes.messagePage(req, res, 401, 'Sign in first', 'Your session ended. Sign in and try again.', { href: `/auth/login?next=${encodeURIComponent('/write')}`, label: 'Sign in' });
         }
         if (!req.viewer.subject) return publicRoutes.messagePage(req, res, 403, 'Account not ready', 'Your OpenVibe sign-in did not include an account id. Sign out and in again.');
