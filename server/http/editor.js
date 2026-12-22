@@ -60,35 +60,54 @@ function editorReturnPath(req) {
 /** The editor pages a person can be sent back to (the GET routes below). */
 const EDITOR_PAGE = /^\/(?:keys|voice|@[^/]+(?:\/new|\/settings)?|posts\/[^/]+(?:\/revisions|\/preview)?)?\/?$/i;
 
-/** The page a form posted to `subPath` lives on when the browser sent no usable Referer. */
-function formHomePath(subPath) {
+/**
+ * The editor page(s) a form posted to `subPath` sits on (server/render/editor.js), the first being
+ * the one it returns to when the browser sent no usable Referer. `tab` is the Studio tab the form
+ * is in; `studio` stands for any blog's Studio (a post's New cover also sits on the Covers tab).
+ */
+function formPages(subPath) {
     let m;
-    if ((m = /^\/posts\/([^/]+)/i.exec(subPath))) return `/posts/${m[1]}`;
-    if ((m = /^\/@([^/]+)\/new\/?$/.exec(subPath))) return `/@${m[1]}/new`;
-    if ((m = /^\/@([^/]+)\/(?:settings|members)(?:\/|$)/.exec(subPath))) return `/@${m[1]}/settings`;
-    if ((m = /^\/@([^/]+)(?:\/|$)/.exec(subPath))) return `/@${m[1]}`;
-    if ((m = /^\/(keys|voice)(?:\/|$)/.exec(subPath))) return `/${m[1]}`;
-    return '/';
+    if ((m = /^\/posts\/([^/]+)\/revert\/?$/i.exec(subPath))) return [{ path: `/posts/${m[1]}/revisions` }];
+    if ((m = /^\/posts\/([^/]+)\/cover\/?$/i.exec(subPath))) return [{ path: `/posts/${m[1]}` }, { studio: true, tab: 'covers' }];
+    if ((m = /^\/posts\/([^/]+)/i.exec(subPath))) return [{ path: `/posts/${m[1]}` }];
+    if ((m = /^\/@([^/]+)\/(?:new|ai-draft|devblog)\/?$/i.exec(subPath))) return [{ path: `/@${m[1]}/new` }];
+    if ((m = /^\/@([^/]+)\/(?:settings|members)(?:\/|$)/i.exec(subPath))) return [{ path: `/@${m[1]}/settings` }];
+    if ((m = /^\/@([^/]+)\/sharing\/?$/i.exec(subPath))) return [{ path: `/@${m[1]}`, tab: 'settings' }];
+    if ((m = /^\/@([^/]+)\/notes(?:\/|$)/i.exec(subPath))) return [{ path: `/@${m[1]}`, tab: 'feed' }];
+    if ((m = /^\/@([^/]+)(?:\/|$)/.exec(subPath))) return [{ path: `/@${m[1]}` }];
+    if ((m = /^\/(keys|voice)(?:\/|$)/i.exec(subPath))) return [{ path: `/${m[1]}` }];
+    if (/^\/start\/?$/i.test(subPath)) return [{ path: '/' }];
+    return [];
+}
+
+/** Whether the Referer's editor page (`sub`, `params`) is `page`, the same tab included. */
+function isFormPage(page, sub, params) {
+    const plain = (p) => p.replace(/(.)\/$/, '$1').toLowerCase();
+    if (page.studio ? !/^\/@[^/]+\/?$/.test(sub) : plain(sub) !== plain(page.path)) return false;
+    return !page.tab || params.get('tab') === page.tab;
 }
 
 /**
  * Where a signed-out form submit returns after sign-in: the editor page the form was on. The
- * Referer counts only when it is this origin and one of the editor's own pages (with only that
- * page's view state); otherwise the page that hosts the form, never anywhere else.
+ * Referer counts only when it is this origin and names that page (then it keeps that page's own
+ * view state, such as a revision pair); otherwise the page that hosts the form, never anywhere else.
  */
 function formReturnPath(req, baseUrl) {
+    const pages = formPages(req.path);
     const referer = req.get('referer');
     if (referer) {
         try {
             const origin = new URL(baseUrl).origin;
             const url = new URL(referer, origin);
             const sub = url.pathname.slice(req.baseUrl.length) || '/';
-            if (url.origin === origin && url.pathname.startsWith(req.baseUrl) && sub.startsWith('/') && EDITOR_PAGE.test(sub)) {
+            if (url.origin === origin && url.pathname.startsWith(req.baseUrl) && sub.startsWith('/') && EDITOR_PAGE.test(sub)
+                && (pages.length ? pages.some((page) => isFormPage(page, sub, url.searchParams)) : true)) {
                 return editorViewPath(req.baseUrl, sub, Object.fromEntries(url.searchParams));
             }
         } catch { /* not a URL: use the form's page */ }
     }
-    return req.baseUrl + (formHomePath(req.path) === '/' ? '' : formHomePath(req.path));
+    const home = pages[0] || { path: '/' };
+    return req.baseUrl + (home.path === '/' ? '' : home.path) + (home.tab ? `?${new URLSearchParams({ tab: home.tab })}` : '');
 }
 
 function createEditorRoutes(ctx) {
