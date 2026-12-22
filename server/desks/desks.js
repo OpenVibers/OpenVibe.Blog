@@ -317,10 +317,12 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
     const REVIEW_LEASE_MS = 5 * 60_000;
     const failedForThePost = (err) => String(err && err.code || '') === 'ai.run_failed' && /\b(output|input)\.[a-z_]+/.test(String(err && err.message || ''));
     const satireKeys = () => catalog.ALL.filter((d) => d.satire).map((d) => d.key);
+    // A verdict is saved only for a digest that is still published under the claim that asked for it: a staff hide
+    // while the run is in flight drops the claim (setHidden), so that answer is never kept for when it is shown again.
     async function recordReview(id, claimId, decision, note) {
         const changed = await db.exec(`UPDATE blog_desk_posts SET review_decision = $2, review_note = $3, reviewed_at = $4,
             review_failures = 0, review_not_before = 0, review_claim_id = NULL
-            WHERE id = $1 AND review_decision IS NULL AND review_claim_id IS NOT DISTINCT FROM $5`,
+            WHERE id = $1 AND status = 'published' AND review_decision IS NULL AND review_claim_id IS NOT DISTINCT FROM $5`,
             [id, decision, note ? String(note).slice(0, 2000) : null, now(), claimId]);
         return changed ? decision : null;
     }
@@ -386,6 +388,7 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
                     const n = post.review_failures + 1;
                     if (n < REVIEW_TRIES) await deferReview(post, n, REVIEW_RETRY_MS);
                     else if (await recordReview(row.id, post.review_claim_id, 'rejected', `OpenVibe's AI editor could not finish a review of this post (${REVIEW_TRIES} tries).`)) done += 1;
+                    else await deferReview(post, n, REVIEW_RETRY_MS);   // hidden meanwhile: no verdict, the claim is let go
                     continue;
                 }
                 await deferReview(post, post.review_failures, 0);
@@ -437,7 +440,10 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
         /** Staff: hide a post (it leaves the desk and its feed) or show it again. */
         async setHidden(post, hidden, { by, reason = null }) {
             if (!post || (post.status !== 'published' && post.status !== 'hidden')) return false;
-            await db.query('UPDATE blog_desk_posts SET status = $2, hidden_by = $3, hidden_reason = $4, updated_at = $5 WHERE id = $1',
+            // Hiding also drops a review claim in flight, so its verdict is not saved even if the post is shown again
+            // before the run answers; the claim's lease (review_not_before) still keeps a second run from starting at once.
+            await db.query(`UPDATE blog_desk_posts SET status = $2, hidden_by = $3, hidden_reason = $4, updated_at = $5,
+                review_claim_id = CASE WHEN $2::text = 'hidden' THEN NULL ELSE review_claim_id END WHERE id = $1`,
                 [post.id, hidden ? 'hidden' : 'published', hidden ? by : null, hidden ? clean(reason, 300) || null : null, now()]);
             return true;
         },

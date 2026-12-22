@@ -312,6 +312,50 @@ function stub(handler) {
         assert.strictEqual((await t.get('/desks/news/2026-10-14')).status, 200);
     });
 
+    await check('a review answer that comes back after a staff hide is not kept, even once the digest is shown again', async () => {
+        const db = t.ctx.store.db;
+        const page = '/desks/hosting/2026-10-12';
+        const { id } = await db.maybe("SELECT id FROM blog_desk_posts WHERE desk = 'hosting' AND slug = '2026-10-12'");
+        const unreviewed = () => db.query(`UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL,
+            review_failures = 0, review_not_before = 0, review_claim_id = NULL WHERE id = $1`, [id]);
+        const staff = (action) => t.get(`${page}/${action}`, { as: boss, form: { _csrf: t.csrf(boss), reason: 'Checking it' } });
+        // A worker whose review run answers only after staff act on the post (the answer is an approval).
+        const inFlight = (during) => require('../server/desks/desks').createDesks({ config: t.ctx.config, store: t.ctx.store, log: { log() {}, info() {}, warn() {}, error() {} },
+            fetchImpl: async (url, init) => {
+                const res = await fetch(url, init);
+                if (init && init.method === 'POST' && String(url).startsWith(`${ai.url}/api/v1/runs`) && /publishing\.review_cited/.test(String(init.body || ''))) await during();
+                return res;
+            } });
+        const state = () => db.maybe('SELECT status, review_decision, review_claim_id FROM blog_desk_posts WHERE id = $1', [id]);
+        review = 'approve';
+
+        // Hidden while the run is out: nothing is saved and the claim is let go.
+        await unreviewed();
+        let from = reviews.length;
+        assert.strictEqual(await inFlight(() => staff('hide')).editorSweep({ limit: 10 }), 0);
+        assert.strictEqual(reviews.length - from, 1, 'the run was asked');
+        assert.deepStrictEqual(await state(), { status: 'hidden', review_decision: null, review_claim_id: null });
+        await staff('show');
+        assert.strictEqual((await state()).review_decision, null, 'shown again: no verdict carried over');
+        assert.match((await t.get(page)).headers.get('x-robots-tag') || '', /noindex/, 'shown again: not indexed on the old answer');
+
+        // Hidden and shown again before the run answers: the answer is still not kept.
+        await unreviewed();
+        t.clock.advance(6 * 60_000);
+        from = reviews.length;
+        assert.strictEqual(await inFlight(async () => { await staff('hide'); await staff('show'); }).editorSweep({ limit: 10 }), 0);
+        assert.strictEqual(reviews.length - from, 1);
+        assert.deepStrictEqual(await state(), { status: 'published', review_decision: null, review_claim_id: null });
+        assert.match((await t.get(page)).headers.get('x-robots-tag') || '', /noindex/);
+
+        // A new review of the published digest is recorded as before, once the old claim's lease is over.
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0, 'not while the old lease runs');
+        t.clock.advance(6 * 60_000);
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 1);
+        assert.strictEqual((await state()).review_decision, 'approved');
+        assert.strictEqual((await t.get(page)).headers.get('x-robots-tag'), null);
+    });
+
     await t.close();
     await ai.close();
     await sources.close();
