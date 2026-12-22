@@ -24,11 +24,15 @@ const AI_PHRASES = ['it\'s important to note', 'it is important to note', 'in to
 const OUR_JARGON = ['pin', 'pins', 'pin round', 'pin rounds', 'cqw', 'release lines', 'entry', 'entries', 'repo',
     'repos', 'PR #', 'fleet audit', 'workstream', 'workstreams', 'dogfood'];
 const HYPE = ['major', 'huge', 'massive', 'incredible', 'amazing', 'delight', 'love', 'we\'re proud', 'we are proud'];
+/** What the writer fell back on when it had nothing to say (12-22: "Ever noticed how sometimes … snappier and more welcoming … We're excited"). */
+const FILLER = ['excited', 'thrilled', 'ever noticed', 'ever wondered', 'have you ever', 'snappier', 'more welcoming', 'more polished', 'smoother experience',
+    'small but meaningful', 'sets the stage', 'grabs your attention', 'full experience', 'without distractions', 'peace of mind', 'hassle-free',
+    'why it matters', 'why this matters', 'keep an eye out', 'we can\'t wait', 'happy streaming'];
 const STRUCTURE_WORDS = ['overall', 'in summary', 'to sum up', 'all in all', 'despite its challenges', 'challenges and legacy',
     'future outlook'];
 
 /** Every blocked phrase, deduplicated and longest first (so "pin round" is found before "pin"). */
-const BANNED = [...new Set([...AI_PHRASES, ...AI_WORDS, ...OUR_JARGON, ...HYPE, ...STRUCTURE_WORDS])]
+const BANNED = [...new Set([...AI_PHRASES, ...AI_WORDS, ...OUR_JARGON, ...HYPE, ...FILLER, ...STRUCTURE_WORDS])]
     .filter((p) => p && p !== 'was v')
     .sort((a, b) => b.length - a.length);
 
@@ -66,6 +70,9 @@ const REWRITES = {
     'we\'re excited to announce': 'announce it',
     'we hear you': 'say what changed because of them',
     'we\'re proud': 'show the work instead',
+    excited: 'say what changed; the reader decides how to feel',
+    'ever noticed': 'start with the change itself',
+    'why it matters': 'say what someone can do now',
 };
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -128,7 +135,7 @@ const lineAt = (text, index) => String(text || '').slice(0, index).split('\n').l
 
 /** Phrases in one text: [{ phrase, line, excerpt, message }]. */
 function phrasesIn(text) {
-    const prose = proseOf(text);
+    const prose = proseOf(text).replace(/’/g, '\'');   // one character for one: lines and excerpts stay in place
     const out = [];
     BANNED_RE.lastIndex = 0;
     let m;
@@ -430,4 +437,4 @@ function scan({ title = '', dek = '', body = '', tags = [], captions = [] } = {}
     return { blocking, warnings };
 }
 
-module.exports = { scan, templateIssues, hasNarrative, phrasesIn, structuresIn, proseOf, withoutSourced, sourcedLines, BANNED, REWRITES };
+module.exports = { scan, templateIssues, hasNarrative, phrasesIn, structuresIn, proseOf, withoutSourced, sourcedLines, BANNED, FILLER, REWRITES };

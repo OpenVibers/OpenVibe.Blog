@@ -10,6 +10,7 @@
  *   node scripts/patch-notes.js --template-archive --after pst_…  # continue from the returned cursor
  *   node scripts/patch-notes.js --rewrite-archive --after pst_… # prepare the next batch of archive revisions
  *   node scripts/patch-notes.js --rewrite pst_…            # prepare an archive revision for review
+ *   node scripts/patch-notes.js --rewrite pst_… --prose BASE64 # the same, from prose written elsewhere: JSON { title, dek, body_markdown, tags, runId }
  *   node scripts/patch-notes.js --publish-rewrite pst_… --revision 2  # after approval of that revision in /write
  *
  * Runs with the service's environment (DATABASE_URL, OV_OAUTH_CLIENT_SECRET, OV_AI_INTERNAL_URL) and its outbox.
@@ -49,7 +50,9 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
         if (args.includes('--rewrite')) {
             const id = opt('rewrite');
             if (!id) throw new Error('--rewrite requires a post ID');
-            console.log(JSON.stringify(await ctx.patchNotes.rewrite(id, { useAi: !args.includes('--no-ai') }), null, 2));
+            const given = opt('prose') ? JSON.parse(Buffer.from(opt('prose'), 'base64').toString('utf8')) : null;
+            if (given && !(given.title && given.dek && given.body_markdown && given.runId)) throw new Error('--prose needs title, dek, body_markdown and runId');
+            console.log(JSON.stringify(await ctx.patchNotes.rewrite(id, { useAi: !args.includes('--no-ai'), given }), null, 2));
             return;
         }
         if (args.includes('--publish-rewrite')) {

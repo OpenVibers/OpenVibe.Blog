@@ -93,12 +93,12 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
 
     const writerAvailable = (useAi = true) => useAi && config.patchNotes.ai !== false && aiDrafts?.enabled && typeof aiDrafts.rawDraft === 'function';
 
-    async function plan({ entries, blog, account = 'official', useAi = true, traceparent = null, originalList = null, automaticDay = null }) {
+    async function plan({ entries, blog, account = 'official', useAi = true, traceparent = null, originalList = null, automaticDay = null, given = null }) {
         const list = entries || [];
         if (!list.length) return null;
         const owner = ownerSubject();
         if (!owner) throw Object.assign(new Error('BLOG_OFFICIAL_OWNERS names no usr_ owner to file the draft as'), { code: 'patch_notes.author_required' });
-        if (!writerAvailable(useAi)) return { reason: 'writer_unavailable' };
+        if (!given && !writerAvailable(useAi)) return { reason: 'writer_unavailable' };
 
         const map = build(list, { maxStories });
         const card = await voice.get(account);
@@ -106,10 +106,10 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         const brief = {
             topic: map.stories[0]?.title || 'What changed in OpenVibe',
             brief: briefFor({ map, voice: card, blog, recent: await recentTitles(blog) }),
-            tone: 'Warm, specific and excited about what we are building together. First person plural.',
+            tone: 'Plain and specific. Say what changed and stop. First person plural.',
             audience: 'OpenVibe members and contributors, many on a phone', sources: sourcesFor(list, samples),
         };
-        if (!writerAvailable(useAi)) return { reason: 'writer_unavailable' };
+        if (!given && !writerAvailable(useAi)) return { reason: 'writer_unavailable' };
         let waiting = false;
         const beforeDispatch = automaticDay ? async () => {
             const now = store.now();
@@ -119,7 +119,8 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         } : undefined;
         let ai;
         try {
-            ai = await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, brief, { traceparent, beforeDispatch });
+            // Prose an agent wrote and hands in is checked like the writer's own, and is recorded as AI writing too.
+            ai = given ? { workflow: { id: 'blog.patch_notes.given', runId: given.runId }, output: given } : await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, brief, { traceparent, beforeDispatch });
         } catch {
             return { reason: waiting ? 'writer_retry_wait' : 'writer_failed' };
         }
@@ -322,7 +323,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
     }
 
     /** Prepare an in-place revision. A published post keeps serving the live revision until approved. */
-    async function rewrite(postId, { useAi = true, traceparent = null, bounded = false } = {}) {
+    async function rewrite(postId, { useAi = true, traceparent = null, bounded = false, given = null } = {}) {
         const blog = await blogs.byHandle(config.changelog.blogHandle);
         const post = await posts.get(postId);
         const unchanged = (reason, details = {}) => ({ post: postId, rewritten: false, reason, ...details });
@@ -334,18 +335,19 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         if (post.state === 'published') {
             const live = await posts.revision(post, post.published_revision);
             if (!archivedIssues(live).length) return unchanged('published prose is already clean');
-            if (head.number !== live.number) return unchanged('a revision already waits for review', { revision: head.number });
+            // Prose handed in may replace the writer's own waiting revision, never one a person touched.
+            if (head.number !== live.number && !(given && pipelineAuthor(head))) return unchanged('a revision already waits for review', { revision: head.number });
         }
         const originalList = changeListOf(head.content);
         if (!originalList) return unchanged('no collapsible change list on record');
         let entries = changelog?.entriesOf ? await changelog.entriesOf(post.id) : [];
         if (!entries.length) return unchanged('no commits on record');
-        if (!writerAvailable(useAi)) return unchanged('writer_unavailable');
+        if (!given && !writerAvailable(useAi)) return unchanged('writer_unavailable');
         const day = dayOf(entries);
         if (changelog.enrich) {
             try { entries = await changelog.enrich(entries); } catch { log.warn?.('[patch-notes] enrichment skipped'); }
         }
-        const p = await plan({ entries, blog, useAi, traceparent, originalList, automaticDay: bounded ? day : null });
+        const p = await plan({ entries, blog, useAi, traceparent, originalList, automaticDay: bounded ? day : null, given });
         if (!p.doc) {
             logWaiting(day, p);
             return unchanged(p.reason, { blocking: p.blocking });
