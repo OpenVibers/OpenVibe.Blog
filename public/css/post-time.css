@@ -2,4 +2,13 @@
 .ov-ts { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: inherit; }
 .ov-ts-ic { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .ov-ts-ago { display: inline-flex; align-items: center; margin-left: 8px; padding: 1px 9px; border-radius: 999px; font-size: .86em; font-weight: 600; white-space: nowrap;
-    color: var(--accent-light, var(--accent, #60a5fa)); background: color-mix(in srgb, var(--accent, #60a5fa) 13%, transparent); }
+    color: color-mix(in srgb, var(--accent-light, var(--accent, #60a5fa)) 50%, var(--text-primary, #e6edf7)); background: color-mix(in srgb, var(--accent, #60a5fa) 10%, transparent); }
+/* The chip's words read at 4.5:1 on its tint in every built-in theme (Bright's grey accent read at 4.2:1): half accent,
+   half text colour, which darkens it on light themes and lightens it on dark ones. */
+/* The date is a button (post-time.js): a tap shows the exact local time after it; 44 px tall to a finger. */
+.ov-ts[role="button"] { position: relative; cursor: pointer; border-radius: 4px; }
+.ov-ts[role="button"]:focus-visible { outline: 2px solid var(--accent-strong, var(--accent, #3b82f6)); outline-offset: 2px; }
+.ov-ts-exact { margin-left: 8px; color: var(--text-secondary, #a8b3c4); font-size: .9em; }
+@media (pointer: coarse) {
+    .ov-ts[role="button"]::after { content: ''; position: absolute; left: 0; right: 0; top: -12px; bottom: -12px; }
+}
