@@ -203,8 +203,12 @@ const entry = (service, sha, subject, body = null) => ({
     });
 
     await check('the full list is exempt from the phrase check (commit subjects are exact names)', async () => {
-        const body = `## Story\n\nA change.\n\n<details>\n<summary>All</summary>\n\n- Touch targets on phones (fleet audit) (#1)\n\n</details>`;
-        assert.strictEqual(scan({ body }).blocking.length, 0);
+        const prose = 'The larger touch targets let viewers reach playback controls without zooming.';
+        const source = '- Touch targets on phones (fleet audit) (#1)';
+        const fold = `<details>\n<summary>All</summary>\n\n${source}\n\n</details>`;
+        assert.deepStrictEqual(scan({ body: `## Story\n\n${prose}\n\n${fold}` }).blocking, []);
+        assert.ok(scan({ body: `## Story\n\n${prose}\n\n${source}` }).blocking.some((issue) => issue.phrase === 'fleet audit'));
+        assert.deepStrictEqual(scan({ body: `## Story\n\nA change.\n\n${fold}` }).blocking.map((issue) => issue.code), ['slop.patch_counts']);
     });
 
     await check('describing people is fine; sex acts and porn still block, nudity does not', async () => {

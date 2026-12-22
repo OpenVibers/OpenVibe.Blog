@@ -237,7 +237,7 @@ function createPublication({ store, config, outbox, indexnow }) {
                 db.afterCommit(() => { indexnow.pingSoon(urls); });
             }
         }
-        return { action, event, post, blog };
+        return { action, event, post, blog, decision };
     }
 
     return {
