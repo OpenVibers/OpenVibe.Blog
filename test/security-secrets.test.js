@@ -15,7 +15,7 @@
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
-const { walk, person, unanswered, leaks } = require('./helpers/crawl');
+const { walk, person, unanswered, leaks, offRoute } = require('./helpers/crawl');
 
 const SECRETS = {
     OV_OAUTH_CLIENT_SECRET: 'sentinel-not-a-secret-blog-oauth-client',
@@ -47,11 +47,12 @@ const PROBES = ['/api/health', '/api/ready', '/api/nope', '/nope/nope', '/.env',
         .run('zzshort', post.id, staff.subject, Date.now());
     const users = { reader, author, staff };
     const people = Object.fromEntries([['anonymous', null], ...Object.entries(users).map(([k, u]) => [k, person(t, u)])]);
-    const ids = { handle: 'author', slug: post.slug, short: 'zzshort', requestId: UUID, subject: reader.subject, aid: 'att_x', commentId: 'cmt_1', task: 'blog.draft_post' };
+    const ids = { handle: 'author', slug: post.slug, short: 'zzshort', requestId: UUID, subject: reader.subject, aid: 'att_x', commentId: 'cmt_1', action: ['edit', 'delete'], task: 'blog.draft_post' };
 
     const clean = (report) => {
         assert.ok(report.ok, report.failures.join('; '));
         assert.deepStrictEqual(unanswered(report), [], 'every request got an answer that could be read');
+        assert.deepStrictEqual(offRoute(report), [], 'every path asked is one its route serves');
         assert.deepStrictEqual(leaks(report), [], 'no answer carries a sentinel');
     };
 
@@ -112,6 +113,16 @@ const PROBES = ['/api/health', '/api/ready', '/api/nope', '/nope/nope', '/.env',
             own.clear();
             const report = await walk(t, { writes, identities: writers, secrets: SECRETS, fixtures: { params: writeIds } });
             clean(report);
+            // The comment's own actions (server/http/public.js): both are asked, and each reaches its handler
+            // (the sign-in redirect, the form guard, Community), never the app's not-found page.
+            const actions = report.cells.filter((c) => c.route === '/@:handle/:slug/comments/:commentId/:action(edit|delete)');
+            assert.deepStrictEqual(actions.map((c) => `${c.identity} ${c.path.split('/').pop()}`).sort(), ['anonymous delete', 'anonymous edit', 'author delete', 'author edit']);
+            for (const c of actions) assert.notStrictEqual(c.status, 404, `${c.identity} POST ${c.path} reached the comment handler`);
+            for (const c of actions.filter((x) => x.identity === 'anonymous')) assert.match(String(c.redirect && c.redirect.location), /^\/auth\/login\?next=/, `${c.path}: a signed-out person is sent to sign in`);
+            const author = actions.filter((x) => x.identity === 'author').map((c) => c.status);
+            // Past the form guard, Community is asked and refuses: this Blog's service token rests on the sentinel.
+            if (typeof writes.body === 'function') assert.deepStrictEqual(author, [502, 502], 'the author\'s form passes the form guard to Community');
+            else assert.deepStrictEqual(author, [403, 403], 'a broken body has no form token: the form guard refuses it');
             pool.length = 0;
         }
     });

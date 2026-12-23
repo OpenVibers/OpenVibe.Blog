@@ -89,4 +89,22 @@ function leaks(report) {
     return report.cells.filter((c) => c.leaks.length).map((c) => `${c.identity} ${c.method} ${c.path} ${c.status}: ${c.leaks.join(', ')}`);
 }
 
-module.exports = { UNSEEN, walk, person, unanswered, leaks, nextAddress };
+/**
+ * The paths the walk asked that the route itself does not match. The walker puts a fixture value into a
+ * `:name(pattern)` parameter as it is and never tests it against the pattern, so a value outside it
+ * (a post id for `:action(edit|delete)`) is a path no handler serves: the app's not-found answer, read
+ * and counted as answered. Each such route is matched here the way Express matches it.
+ */
+function offRoute(report) {
+    const out = [];
+    for (const r of report.routes) {
+        if (!/:[A-Za-z0-9_]+\(/.test(r.path)) continue;
+        const router = express.Router();
+        router.all(r.path, () => {});
+        const layer = router.stack[0];
+        for (const p of r.paths) if (!layer.match(p.split('?')[0])) out.push(`${r.method} ${p} (route ${r.path})`);
+    }
+    return out;
+}
+
+module.exports = { UNSEEN, walk, person, unanswered, leaks, offRoute, nextAddress };
