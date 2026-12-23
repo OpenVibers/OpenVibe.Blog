@@ -75,11 +75,23 @@ function stub(handler) {
     // publishing.review_cited (the AI editor, 12-15) answers on its own list: down until a check turns it on.
     const reviews = [];
     let review = 'down';
+    // Like OpenVibe.AI, a key it has seen is answered with that same run (AI down makes no run, so nothing to replay).
+    const reviewRuns = new Map();
+    const replayed = [];
     const ai = await stub((req, body) => {
         if (req.method === 'POST' && req.url.startsWith('/api/v1/runs') && body.workflow === 'publishing.review_cited') {
             reviews.push(body);
+            if (reviewRuns.has(body.idempotency_key)) {
+                replayed.push(body.idempotency_key);
+                return reviewRuns.get(body.idempotency_key);
+            }
             const id = `rev_${reviews.length}`;
             if (review === 'down') return { status: 201, body: { run: { id, status: 'failed', error: { code: 'ai.unavailable', detail: 'down' } } } };
+            const out = reviewAnswer(id);
+            reviewRuns.set(body.idempotency_key, out);
+            return out;
+        }
+        function reviewAnswer(id) {
             // An answer that does not fit the editor's form (12-15: '/problems/1/text' over 600 characters): 'invalid' always,
             // 'invalid-first' only on a post's first key.
             if (review === 'invalid' || (review === 'invalid-first' && !/:r\d+$/.test(body.idempotency_key || ''))) {
@@ -254,7 +266,8 @@ function stub(handler) {
         // Each sweep gets a new worker backed by the same database.
         const restart = () => require('../server/desks/desks').createDesks({ config: t.ctx.config, store: t.ctx.store });
         const ids = (await db.many("SELECT id FROM blog_desk_posts WHERE review_decision = 'approved'")).map((r) => r.id);
-        const again = () => db.query('UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL WHERE id = ANY($1::text[])', [ids]);
+        // Asking again from scratch: a fresh OpenVibe.AI too, or the keys already answered would only replay those runs.
+        const again = () => { reviewRuns.clear(); return db.query('UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL WHERE id = ANY($1::text[])', [ids]); };
         await again();
         assert.ok(ids.length >= 1, 'an approved digest to ask again');
         const askedFor = (from) => reviews.slice(from).map((r) => [r.target && r.target.id, r.idempotency_key]);
@@ -345,15 +358,41 @@ function stub(handler) {
         from = reviews.length;
         assert.strictEqual(await inFlight(async () => { await staff('hide'); await staff('show'); }).editorSweep({ limit: 10 }), 0);
         assert.strictEqual(reviews.length - from, 1);
+        const beforeHide = reviews[reviews.length - 1].idempotency_key;
         assert.deepStrictEqual(await state(), { status: 'published', review_decision: null, review_claim_id: null });
         assert.match((await t.get(page)).headers.get('x-robots-tag') || '', /noindex/);
 
-        // A new review of the published digest is recorded as before, once the old claim's lease is over.
+        // The next review is a new run under a new key, not the pre-hide approval replayed: this time the editor rejects it.
+        review = 'reject';
         assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0, 'not while the old lease runs');
         t.clock.advance(6 * 60_000);
+        from = reviews.length;
+        const replays = replayed.length;
         assert.strictEqual(await desks.editorSweep({ limit: 10 }), 1);
+        const afterHide = reviews.slice(from).map((r) => r.idempotency_key);
+        assert.strictEqual(afterHide.length, 1);
+        assert.notStrictEqual(afterHide[0], beforeHide, 'the hide moved the key on');
+        assert.strictEqual(replayed.length, replays, 'OpenVibe.AI ran it afresh');
+        assert.strictEqual((await state()).review_decision, 'rejected', 'the fresh verdict, not the one asked before the hide');
+        assert.match((await t.get(page)).headers.get('x-robots-tag') || '', /noindex/, 'not indexed on the pre-hide approval');
+
+        // An ordinary worker restart keeps the key: a crashed worker's run is the one the next worker gets back.
+        await unreviewed();
+        reviewRuns.clear();
+        review = 'approve';
+        let crashed = null;
+        from = reviews.length;
+        await inFlight(async () => { crashed = await db.maybe('SELECT review_claim_id FROM blog_desk_posts WHERE id = $1', [id]); throw new Error('worker stopped'); })
+            .editorSweep({ limit: 10 }).catch(() => {});
+        // The worker died mid-run: put back the claim it held, which a real crash leaves behind until its lease ends.
+        await db.query('UPDATE blog_desk_posts SET review_claim_id = $2, review_not_before = $3 WHERE id = $1', [id, crashed.review_claim_id, t.ctx.store.now() + 5 * 60_000]);
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0, 'not while the dead worker\'s lease runs');
+        t.clock.advance(6 * 60_000);
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 1);
+        const keys = reviews.slice(from).map((r) => r.idempotency_key);
+        assert.deepStrictEqual([keys.length, keys[0] === keys[1], replayed[replayed.length - 1] === keys[1]], [2, true, true], 'the same key, replayed');
         assert.strictEqual((await state()).review_decision, 'approved');
-        assert.strictEqual((await t.get(page)).headers.get('x-robots-tag'), null);
+        assert.strictEqual((await t.get(page)).headers.get('x-robots-tag'), null, 'recorded as before');
     });
 
     await t.close();

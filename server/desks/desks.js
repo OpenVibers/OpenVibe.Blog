@@ -183,6 +183,7 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
         delete post.review_claim_id;
         delete post.review_failures;
         delete post.review_not_before;
+        delete post.review_round;
         return {
             ...post, body: parse(r.body, {}), sources: parse(r.sources, []),
             period_from: num(r.period_from), period_to: num(r.period_to), created_at: num(r.created_at), published_at: num(r.published_at), updated_at: num(r.updated_at),
@@ -344,7 +345,11 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
             .map((p) => ({ text: clean(p && p.text, 4000), citations: (Array.isArray(p && p.cites) ? p.cites : []).filter((n) => Number.isInteger(n) && n >= 0 && n < sources.length) })))
             .filter((p) => p.text).slice(0, 60);
         if (!paragraphs.length) return await record('rejected', 'No paragraph to check.');
+        // The key stays the same across worker restarts (a restarted worker gets the run it already asked for) and moves
+        // on with each failed try and each staff hide (review_round): OpenVibe.AI answers a key it has seen with that
+        // same run, so a run asked before a hide would otherwise come back, and be saved, once the digest is shown again.
         const tries = post.review_failures || 0;
+        const round = post.review_round || 0;
         let r;
         try {
             r = await ai.run('publishing.review_cited', {
@@ -353,7 +358,7 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
                     const it = byId.get(x.item_id);
                     return { source_type: 'sources.item', source_id: it.item_id, ...(it.url ? { url: it.url } : {}), ...(it.title ? { title: clean(it.title, 500) } : {}), content: snippetOf(it) };
                 }),
-            }, { target: { service: 'blog', type: 'desk_review', id: post.id }, idempotencyKey: `blog.desk-review:${post.id}${tries ? `:r${tries}` : ''}` });
+            }, { target: { service: 'blog', type: 'desk_review', id: post.id }, idempotencyKey: `blog.desk-review:${post.id}${round ? `:h${round}` : ''}${tries ? `:r${tries}` : ''}` });
         } catch (err) {
             // A policy refusal is final: recorded as the editor's rejection, never asked again.
             if (!/^policy\./.test(String(err && err.code || ''))) throw err;
@@ -442,8 +447,10 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
             if (!post || (post.status !== 'published' && post.status !== 'hidden')) return false;
             // Hiding also drops a review claim in flight, so its verdict is not saved even if the post is shown again
             // before the run answers; the claim's lease (review_not_before) still keeps a second run from starting at once.
+            // It moves the review key on too (review_round), so the review after it is a new run, not that one replayed.
             await db.query(`UPDATE blog_desk_posts SET status = $2, hidden_by = $3, hidden_reason = $4, updated_at = $5,
-                review_claim_id = CASE WHEN $2::text = 'hidden' THEN NULL ELSE review_claim_id END WHERE id = $1`,
+                review_claim_id = CASE WHEN $2::text = 'hidden' THEN NULL ELSE review_claim_id END,
+                review_round = review_round + CASE WHEN $2::text = 'hidden' AND review_decision IS NULL THEN 1 ELSE 0 END WHERE id = $1`,
                 [post.id, hidden ? 'hidden' : 'published', hidden ? by : null, hidden ? clean(reason, 300) || null : null, now()]);
             return true;
         },
