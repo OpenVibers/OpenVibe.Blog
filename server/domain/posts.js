@@ -691,7 +691,16 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 await validatePublication(post, rev);
             }
             return await store.tx(async () => {
-                const { job, created } = await store.scheduler.schedule({ entityId: post.id, action, runAt: t, revision: rev ? rev.number : null });
+                const spec = { entityId: post.id, action, runAt: t, revision: rev ? rev.number : null };
+                let { job, created } = await store.scheduler.schedule(spec);
+                // A cancelled job keeps its key (post, action, time, revision; openvibe-publishing/schedule), so setting
+                // the same time again after a cancel would get the cancelled job back: the post says scheduled and
+                // nothing runs (nor would it name who scheduled it again). A new key after each cancelled job, so a
+                // repeat or a double click still finds that one new job.
+                for (let n = 0; job.status === 'cancelled'; n++) {
+                    if (n >= 100) throw new ApiError(409, 'schedule.too_many_cancels', 'This time was scheduled and cancelled too often: pick another time');
+                    ({ job, created } = await store.scheduler.schedule({ ...spec, key: `${post.id}:${action}:${t}:${spec.revision ?? '-'}:after:${job.id}` }));
+                }
                 const cur = await q.byId.get(post.id);
                 if (action === 'publish' && (cur.state === 'draft' || cur.state === 'unpublished')) {
                     await db.prepare("UPDATE blog_posts SET state = 'scheduled', updated_at = ? WHERE id = ?").run(store.now(), post.id);

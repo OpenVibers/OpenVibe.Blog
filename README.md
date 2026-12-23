@@ -421,7 +421,7 @@ Each grant is `[client, capability, audience]`:
 
 | Charter / roadmap requirement | Test |
 |---|---|
-| Scheduled publication is idempotent across worker restarts: a worker dies after applying and before completing, the app restarts on the same database, and after the lease expires the job re-runs with exactly one published event and one Search upsert. Duplicate scheduling is one job, and a failing job emits `blog.schedule.failed`. | `test/schedule.test.js` |
+| Scheduled publication is idempotent across worker restarts: a worker dies after applying and before completing, the app restarts on the same database, and after the lease expires the job re-runs with exactly one published event and one Search upsert. Duplicate scheduling is one job; the same time set again after a cancel is a new job that runs; and a failing job emits `blog.schedule.failed`. | `test/schedule.test.js` |
 | Each publish, by hand or when a schedule is due, records a receipt: the URL, the audience, whether the published event went out public or internal, who published it (for a schedule, the person who made the job: a repeat never changes it, and a job made by the service stays the service's) and the cover at that moment. A person whose account is erased is not named, even by a schedule or publish that was in flight when the erasure ran. Publishing the same revision again repeats the exact receipt and records nothing; an unlisted post is never receipted as public; a refused publish leaves none. `GET /api/v1/posts/{id}/receipts` is for the post's writers and staff. | `test/publication-receipts.test.js` |
 | A due scheduled publish checks that the person who scheduled it can still publish that post on that blog: removed, made an author of someone else's post, or the blog suspended, and the post stays non-public, then goes back to draft with `blog.schedule.failed` (no published event, receipt, feed entry or Search document). A person who still may publish, and a job with no person on record, publish as before. | `test/schedule-authority.test.js` |
 | Revisions survive edits: they're immutable, 412 on a stale base, and revert makes a new revision. | `test/lifecycle.test.js` |
@@ -590,7 +590,7 @@ First install (done once; kept for a rebuild):
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.488.0
+- openvibe-contracts: v0.490.0
 - openvibe-sdk: v0.237.0
 - openvibe-shared: v4.490.0
 - openvibe-publishing: v1.15.0
