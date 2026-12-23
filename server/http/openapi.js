@@ -237,7 +237,7 @@ route('get', '/posts/{id}', {
 });
 route('patch', '/posts/{id}', {
     operationId: 'updatePost', summary: 'Edit a post: a new revision, or the row (slug, visibility, terms, flags)', tags: ['posts'], security: PERSON, parameters: [POST],
-    description: 'blog.post.update. Any content change needs expected_revision (428 without it; 412 when it is stale).',
+    description: 'blog.post.update. Any content change needs expected_revision (428 without it; 412 when it is stale). Every old slug keeps a 301 to the newest; a slug another post of the blog has or had is refused (409 post.slug_taken) and nothing is saved.',
     requestBody: body({ type: 'object', properties: {
         expected_revision: { type: 'integer', minimum: 0 }, title: str({ maxLength: 200 }), body: str({ maxLength: 200000 }), markdown: str({ maxLength: 200000 }),
         blocks: { type: 'object', description: 'A block tree; the Markdown that parses back into it is what the revision keeps', additionalProperties: true },
