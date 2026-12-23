@@ -11,7 +11,7 @@ const ssr = require('openvibe-publishing/ssr');
 const { figureHtml } = require('openvibe-publishing/media');
 const { plainCaption } = require('../patch-notes/shots');
 const blockRender = require('./blocks');
-const { asset } = require('./layout');
+const { asset, audioPlayer } = require('./layout');
 const kit = require('openvibe-shared/kit');
 const ovServe = require('openvibe-shared/serve');
 
@@ -278,7 +278,7 @@ function postPage(o) {
         return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
     }
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer(body.html))}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
 <div class="post-wrap${toc ? ' has-toc' : ''}">
 ${raw(toc ? contentsHtml(toc) : '')}
@@ -383,7 +383,7 @@ function devblogPostPage(o, parts) {
     const headerHasDate = Boolean(firstStamp) && header.includes(meta);
     const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer([intro && intro.html, ...sections.map((s) => s.html)].join('')))}
 <article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
 ${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp)) : header)}
 ${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}
