@@ -6,23 +6,20 @@
  * client secret are set) and the worker (scheduled publication, media verification).
  */
 const { createApp } = require('./app');
-const { gracefulStop, within } = require('openvibe-sdk/service');
+const { gracefulStop } = require('openvibe-sdk/service');
 const { startSubscriptions } = require('openvibe-sdk/account-data');
 
 /**
  * The process stop (openvibe-sdk/service, docs/service.md's Blog family): the worker and the
- * changelog stop taking new work, the analytics flush runs last and bounded (within 1s — a slow network
- * send must not eat the shutdown deadline), the HTTP drain runs (defaults 4000/5000), then the outbox
- * settles and the store closes. Exported so a test can inject `exit` and `signals: false`.
+ * changelog stop taking new work, the HTTP drain runs (defaults 4000/5000), then the outbox settles
+ * and the store closes; the request analytics flush last (at most 1 s). Exported so a test can inject
+ * `exit` and `signals: false`.
  */
 function createLifecycle({ server, ctx, exit, signals, extra = [] }) {
     return gracefulStop({
         name: 'Blog', server, deadlineExitCode: 0, exit, signals,
-        stop: [() => { clearInterval(ctx.telemetryTick); return ctx.telemetry.stop(); }, () => ctx.worker.stop(), () => ctx.changelog.stop(), () => ctx.desks.stop(),
-            // Analytics last and bounded: flushing over the network must not eat the five-second shutdown
-            // deadline before the drain and the outbox/store cleanup in `close`.
-            () => ctx.analytics && within(1000, ctx.analytics.stop()), ...extra],
-        close: [() => ctx.outbox.stop(), () => ctx.store.close()],
+        stop: [() => { clearInterval(ctx.telemetryTick); return ctx.telemetry.stop(); }, () => ctx.worker.stop(), () => ctx.changelog.stop(), () => ctx.desks.stop(), ...extra],
+        close: [() => ctx.outbox.stop(), () => ctx.store.close(), () => ctx.traffic?.stop()],
     });
 }
 

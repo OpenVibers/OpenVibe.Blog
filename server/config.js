@@ -94,6 +94,13 @@ function load(env = process.env) {
         // it appears, changes or leaves the index (the key file is served at /<key>.txt). Unset →
         // off: no key file, nothing sent. Tests and drills never set it.
         indexnow: { key: String(env.INDEXNOW_KEY || '').trim() },
+        // Request analytics (openvibe-sdk/analytics forService): Blog's requests counted at Network's ingest. Off unless
+        // ANALYTICS_INGEST_URL is set, and off in a restore drill (BLOG_DRILL=1); a missing visitor key or credential is
+        // one log line, never a failed boot.
+        analytics: {
+            ingestUrl: trim(env.ANALYTICS_INGEST_URL || ''), visitorKey: String(env.ANALYTICS_VISITOR_KEY || ''),
+            drill: /^(1|true|yes|on)$/i.test(String(env.BLOG_DRILL || '').trim()),
+        },
         oauth: {
             clientId: env.OV_OAUTH_CLIENT_ID || 'blog',
             clientSecret: env.OV_OAUTH_CLIENT_SECRET || '',
