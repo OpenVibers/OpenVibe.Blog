@@ -104,9 +104,12 @@ async function startNetworkStub() {
             assert.strictEqual(await count('SELECT count(*) FROM blog_post_revisions WHERE author = $1', [alice.subject]), 0);
             assert.strictEqual(await db.value('SELECT created_by FROM blog_short_links WHERE slug = $1', ['alice-visiting']), null);
             const shortcut = await t.get('/alice-visiting');
-            assert.strictEqual(shortcut.status, 200, 'erasure keeps a still-public shortcut');
-            assert.ok(shortcut.text.includes('<link rel="canonical" href="https://openvibe.blog/@bob/alice-visiting">'),
-                'the surviving public shortcut still names the post’s canonical URL');
+            assert.strictEqual(shortcut.status, 302, 'erasure keeps a still-public shortcut');
+            assert.strictEqual(shortcut.headers.get('location'), '/@bob/alice-visiting', 'the shortcut still opens her post on bob\'s blog');
+            const landed = await t.get(shortcut.headers.get('location'));
+            assert.strictEqual(landed.status, 200, 'the post the shortcut opens is still public');
+            assert.ok(landed.text.includes('<link rel="canonical" href="https://openvibe.blog/@bob/alice-visiting">'),
+                'the surviving public shortcut lands on the post’s canonical URL');
             assert.ok((await db.value('SELECT content FROM blog_post_revisions WHERE entity_id = $1 ORDER BY number DESC LIMIT 1', [onBobs.id])).includes('Alice visiting'), 'the text never changes');
             assert.strictEqual(await count("SELECT count(*) FROM blogs WHERE handle = 'bob' AND status = 'active' AND owner_subject = $1", [bob.subject]), 1);
             const conf = stub.calls.filter((c) => c.url === '/internal/account-deletions/del_01JZ0000000000000000000DE1/confirmations');
