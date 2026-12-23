@@ -43,7 +43,7 @@ const { createActorLimits } = require('./http/actor-limits');
 const { createBlogReadiness } = require('./observability');
 const { createWorker } = require('./worker');
 const { createSharing, describeRef } = require('./sharing');
-const { assetVersion } = require('./render/layout');
+const { assetVersion, PUBLISHING_FILES } = require('./render/layout');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const VERSION = require('../package.json').version;
@@ -250,10 +250,10 @@ async function createApp(opts = {}) {
     // ── Static assets (content-hashed ?v= → immutable) ──────
     // This site's own pinned copy of the OpenVibe Frame's browser files (openvibe-shared/serve).
     app.use('/shared', require('openvibe-shared/serve').handler());
-    app.get('/css/publishing-blocks.css', (req, res) => {
+    // openvibe-publishing's own browser files: the blocks' styles and the audio block's player.
+    for (const [rel, file] of Object.entries(PUBLISHING_FILES)) app.get('/' + rel, (req, res) => {
         const v = req.query.v;
-        res.type('css').set('Cache-Control', cache.assetHeaders('css/publishing-blocks.css', { hashed: !!v && v === assetVersion('css/publishing-blocks.css') }))
-            .sendFile(require.resolve('openvibe-publishing/blocks.css'));
+        res.type(path.extname(rel).slice(1)).set('Cache-Control', cache.assetHeaders(rel, { hashed: !!v && v === assetVersion(rel) })).sendFile(file);
     });
     app.use(express.static(PUBLIC_DIR, {
         index: false, redirect: false,

@@ -87,6 +87,27 @@ const body = (by) => [
         assert.match(r.json().post.body, /## From blocks/);
     });
 
+    await check('a recording in a post: its player and its words, and the script only on a page that has one', async () => {
+        const REC = 'med_01J8ZQ4X3M000000000000000B', script = /<script src="\/js\/publishing-audio\.js\?v=[0-9a-f]{10}" defer><\/script>/g;
+        const words = ':::audio{src="' + REC + '" by="Bob" title="On the radio" when="Dec 22, 2:36 pm" seconds="8"}\n0:00 First words.\n0:04.5 Last words.\n:::';
+        for (const layout of [undefined, 'devblog']) {
+            const made = await t.get('/api/v1/blogs/alice/posts', { as: alice, json: { title: `Heard ${layout || 'plain'}`, body: `Before.\n\n## The part\n\n${words}\n\nAfter.`, ...(layout ? { layout } : {}) } });
+            assert.strictEqual(made.status, 201, made.text);
+            const p = made.json().post;
+            t.media.objects.set(REC, 'ready');
+            const at = await t.get(`/api/v1/posts/${p.id}/attachments`, { as: alice, json: { media_id: REC, role: 'inline' } });
+            assert.strictEqual(at.status, 201, at.text);
+            await t.get(`/api/v1/posts/${p.id}/publish`, { as: alice, json: {} });
+            const page = await t.get(`/@alice/${p.slug}`);
+            assert.strictEqual(page.status, 200, page.text);
+            assert.strictEqual(/post-devblog/.test(page.text), layout === 'devblog', 'both page layouts are tried');
+            assert.strictEqual((page.text.match(script) || []).length, 1, 'the player is loaded once');
+            assert.match(page.text, new RegExp(`<audio[^>]*src="[^"]*${REC}`), 'the recording itself is on the page, so it plays without script');
+            assert.match(page.text, /First words\./);
+        }
+        assert.doesNotMatch((await t.get('/@alice/blocks')).text, /publishing-audio\.js/, 'a post without a recording loads no player');
+    });
+
     await check('the published page renders the blocks: the hero art, the section, the byline, the rail', async () => {
         await t.get(`/api/v1/posts/${post.id}/publish`, { as: alice, json: {} });
         const page = await t.get('/@alice/blocks');
