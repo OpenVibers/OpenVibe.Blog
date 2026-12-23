@@ -43,7 +43,7 @@ const { createActorLimits } = require('./http/actor-limits');
 const { createBlogReadiness } = require('./observability');
 const { createWorker } = require('./worker');
 const { createSharing, describeRef } = require('./sharing');
-const { assetVersion } = require('./render/layout');
+const { assetVersion, PUBLISHING_FILES } = require('./render/layout');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const VERSION = require('../package.json').version;
@@ -205,8 +205,9 @@ async function createApp(opts = {}) {
     {
         const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
         app.get(FEED_PATH, createFeedSource({ site: 'blog', siteName: 'Blog', origin: publication.abs('/'), list: async ({ limit }) => {
-            const { posts: rows } = await posts.listPublished({ limit, offset: 0 });
-            const items = await reading.listItems(rows);
+            const rows = await posts.listPublicFeed(limit);
+            // Never re-read the live taxonomy after selecting public rows; that could mix two saves.
+            const items = await reading.listItems(rows, { includeTerms: false });
             const ids = items.map((i) => i.post.id);
             const covers = new Map();
             if (ids.length) {
@@ -218,6 +219,7 @@ async function createApp(opts = {}) {
                 id: i.post.id, type: 'post', kind: 'update', title: i.rev.fields.title, text: i.rev.fields.summary || '',
                 url: publication.abs(i.url), picture: covers.get(i.post.id) || (i.art && i.art.url) || null,
                 actor: i.author ? { subject: i.post.author_subject, name: i.author.name } : null,
+                ...(i.post.feed_topics.length ? { topics: i.post.feed_topics } : {}),
                 at: new Date(Number(i.post.first_published_at || i.post.published_at)).toISOString(),
             }));
         } }));
@@ -248,10 +250,10 @@ async function createApp(opts = {}) {
     // ── Static assets (content-hashed ?v= → immutable) ──────
     // This site's own pinned copy of the OpenVibe Frame's browser files (openvibe-shared/serve).
     app.use('/shared', require('openvibe-shared/serve').handler());
-    app.get('/css/publishing-blocks.css', (req, res) => {
+    // openvibe-publishing's own browser files: the blocks' styles and the audio block's player.
+    for (const [rel, file] of Object.entries(PUBLISHING_FILES)) app.get('/' + rel, (req, res) => {
         const v = req.query.v;
-        res.type('css').set('Cache-Control', cache.assetHeaders('css/publishing-blocks.css', { hashed: !!v && v === assetVersion('css/publishing-blocks.css') }))
-            .sendFile(require.resolve('openvibe-publishing/blocks.css'));
+        res.type(path.extname(rel).slice(1)).set('Cache-Control', cache.assetHeaders(rel, { hashed: !!v && v === assetVersion(rel) })).sendFile(file);
     });
     app.use(express.static(PUBLIC_DIR, {
         index: false, redirect: false,
@@ -322,22 +324,25 @@ async function createApp(opts = {}) {
             ...require('openvibe-shared/agent-layer').agentManifest(require('./agent-descriptor')),
             skills: [{ name: 'Draft my project’s devblog', url: `${config.baseUrl}/skills/devblog.json`, task: 'blog.devblog.write', workflow: 'content.devblog', result: 'draft' }],
         }));
+        const agentPages = require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname });
         require('openvibe-shared/agent-layer').mount(agentRouter, {
             descriptor: require('./agent-descriptor'),
-            render: require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname }).renderPublicPage,
+            render: agentPages.renderPublicPage,
         });
+        // A twin keeps its page's cache policy, redirects included (server/agent-pages.js twinGate).
+        const twinGate = agentPages.twinGate(agentRouter);
         app.use((req, res, next) => {
             // The manifest and MCP card exactly: the rest of /.well-known/ (security.txt) belongs to the app.
             if (['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp'].includes(req.path)) return agentRouter(req, res, next);
             if (String(req.path || '').endsWith('.md') || (req.query && req.query.format === 'markdown')
-                || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
+                || req.accepts(['html', 'text/markdown']) === 'text/markdown') return twinGate(req, res, next);
             return next();
         });
     }
     app.use('/write', rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHeaders: false }), createEditorRoutes({ ...ctx, publicRoutes }));
     app.use(publicRoutes.router);
     // A short link (12-17): /<slug> an admin set on a post, answered only after every real route above has passed.
-    app.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/, async (req, res, next) => {
+    app.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/i, async (req, res, next) => {
         let to = null;
         try { to = await shortLinks.resolve(req.params[0]); } catch { to = null; }
         if (!to) return next();

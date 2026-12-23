@@ -9,6 +9,13 @@ const { boot, check, done } = require('./helpers/boot');
 
 const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
 const idFrom = (location) => (location.match(/\/write\/posts\/(pst_[0-9A-Z]+)/) || [])[1];
+const cookieHeader = (response) => response.headers.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ');
+
+function signInLink(html) {
+    const actions = html.match(/<p class="ovk-gone-ways">([\s\S]*?)<\/p>/)?.[1];
+    assert.match(actions || '', /Sign in with OpenVibe/);
+    return actions.match(/<a\b[^>]*\bhref="([^"]+)"/)?.[1];
+}
 
 (async () => {
     const t = await boot();
@@ -21,12 +28,17 @@ const idFrom = (location) => (location.match(/\/write\/posts\/(pst_[0-9A-Z]+)/) 
         assert.strictEqual(r.status, 401);
         assert.match(r.headers.get('x-robots-tag'), /noindex/);
         assert.match(r.text, /<meta name="robots" content="noindex, nofollow">/);
-        assert.match(r.text, /href="\/auth\/login\?next=%2Fwrite"/, 'one click from signing in');
+        assert.strictEqual(signInLink(r.text), '/auth/login?next=%2Fwrite', 'the in-body link returns to the editor');
+        const nested = await t.get('/write/@eve/new');
+        assert.strictEqual(nested.status, 401);
+        assert.strictEqual(signInLink(nested.text), '/auth/login?next=%2Fwrite%2F%40eve%2Fnew');
+        const feed = await t.get('/write/@eve?tab=feed');
+        assert.strictEqual(signInLink(feed.text), '/auth/login?next=%2Fwrite%2F%40eve%3Ftab%3Dfeed');
         // The rule (SEO-7): a gated page never names another origin as its canonical, so a crawler that
         // reads this page is not told the Network login page is the page it asked for.
         const canon = (/<link rel="canonical" href="([^"]+)"/.exec(r.text) || [])[1];
         assert.ok(!canon || new URL(canon).origin === 'https://openvibe.blog', `canonical ${canon}`);
-        const login = await t.get('/auth/login?next=/write');
+        const login = await t.get(signInLink(r.text));
         assert.strictEqual(login.status, 302);
         assert.match(login.headers.get('location'), /\/oauth\/authorize\?.*client_id=blog/);
     });
@@ -93,6 +105,49 @@ const idFrom = (location) => (location.match(/\/write\/posts\/(pst_[0-9A-Z]+)/) 
         assert.strictEqual(p.status, 200);
         assert.strictEqual(p.headers.get('cache-control'), 'private, no-store');
         assert.match(p.text, /<meta name="robots" content="noindex, nofollow">/);
+    });
+
+    await check('quiet sign-in fallback restores the selected editor view on return', async () => {
+        const revision = `/write/posts/${postId}`;
+        const draft = await t.get('/write/@eve/new', { as: eve, form: { _csrf: csrf, title: 'Another draft', body: LONG } });
+        assert.strictEqual(draft.status, 303, draft.text);
+        const views = [
+            ['/write', '/write', /All your blogs|Your blogs|Eve’s notes/],
+            ['/write/@eve/new', '/write/@eve/new', /<h1>New post<\/h1>/],
+            ['/write/@eve/settings?saved=notice', '/write/@eve/settings', /<h1[^>]*>[^<]*[Ss]ettings/],
+            ['/write/@eve?tab=feed', '/write/@eve?tab=feed', /aria-label="Feed it"/],
+            ['/write/@eve?tab=posts&show=draft', '/write/@eve?tab=posts&show=draft', /aria-current="true">Drafts/],
+            [`${revision}/revisions?from=1&to=2`, `${revision}/revisions?from=1&to=2`, /<ins>/],
+            [`${revision}/preview?revision=1`, `${revision}/preview?revision=1`, /Plain <em>text<\/em>\./],
+        ];
+        for (const [path, destination, selected] of views) {
+            const guest = await t.get(path);
+            assert.strictEqual(guest.status, 401, path);
+            const quiet = await t.get(signInLink(guest.text));
+            assert.strictEqual(quiet.status, 302, path);
+            const quietAuth = new URL(quiet.headers.get('location'));
+            assert.strictEqual(quietAuth.searchParams.get('prompt'), 'none', path);
+            const retry = await t.get('/auth/callback?' + new URLSearchParams({ error: 'login_required', state: quietAuth.searchParams.get('state') }), {
+                headers: { cookie: cookieHeader(quiet) },
+            });
+            assert.strictEqual(retry.status, 302, path);
+            const retryPath = new URL(retry.headers.get('location'), t.base);
+            assert.strictEqual(retryPath.pathname, '/auth/login', path);
+            assert.strictEqual(retryPath.searchParams.get('next'), destination, path);
+            assert.strictEqual(retryPath.searchParams.get('ask'), '1', path);
+            const interactive = await t.get(retryPath.pathname + retryPath.search);
+            assert.strictEqual(interactive.status, 302, path);
+            const auth = new URL(interactive.headers.get('location'));
+            assert.notStrictEqual(auth.searchParams.get('prompt'), 'none', path);
+            const callback = await t.get('/auth/callback?' + new URLSearchParams({ code: t.network.authorizeUser(eve, auth), state: auth.searchParams.get('state') }), {
+                headers: { cookie: cookieHeader(interactive) },
+            });
+            assert.strictEqual(callback.status, 302, path);
+            assert.strictEqual(callback.headers.get('location'), destination, path);
+            const returned = await t.get(destination, { headers: { cookie: cookieHeader(callback) } });
+            assert.strictEqual(returned.status, 200, path);
+            assert.match(returned.text, selected, path);
+        }
     });
 
     await check('the post page shows the Community thread and takes a comment by form', async () => {
