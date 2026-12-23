@@ -23,9 +23,9 @@ const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>
 // A media line in the prose: [[media:med_…]] on its own line, the way a post names an attachment.
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
 
-// A list item that opens with a bold lead-in (\`**Lead.** text\`) gets this class so the phone
-// stylesheet can put only that lead on its own line; a bold word mid-sentence must stay inline
-// (review FIX #588: "Run the **migrate** step" is not a lead-in).
+// A list item that opens with a bold lead-in (`**Lead.** text`) gets this class, and css/blocks.css draws only those as
+// cards with the lead on its own line. CSS alone cannot tell: `strong:first-child` skips the words before it, so
+// "Run the **migrate** step" was drawn as a card broken in the middle of its sentence.
 function markListLeads(html) {
     return html
         .replace(/<li>(?=<strong>)/g, '<li class="ov-list-lead">')
@@ -43,7 +43,7 @@ function renderProse(text, given) {
     let m;
     while ((m = DETAILS.exec(source))) {
         out += markListLeads(ssr.renderMarkdown(source.slice(last, m.index), opts));
-        out += '<details class="ov-details"><summary>' + esc(m[1].replace(/<[^>]*>/g, '').trim()) + '</summary>' + ssr.renderMarkdown(m[2], opts) + '</details>';
+        out += '<details class="ov-details"><summary>' + esc(m[1].replace(/<[^>]*>/g, '').trim()) + '</summary>' + markListLeads(ssr.renderMarkdown(m[2], opts)) + '</details>';
         last = m.index + m[0].length;
     }
     out += markListLeads(ssr.renderMarkdown(source.slice(last), opts));

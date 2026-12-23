@@ -28,28 +28,9 @@ const devblog = require('openvibe-shared/devblog');
 const { html: h, raw, escapeHtml: esc } = ssr;
 const { markAttr } = require('./name-mark');
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
-// A post may fold a block away: <details><summary>…</summary>…</details>. The package's renderer
-// escapes raw HTML on purpose, so Blog renders exactly this one shape itself — the summary as text,
-// the inside as Markdown — and leaves every other tag to be escaped. Patch notes keep the full commit
-// list there.
-const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi;
-function renderMarkdownWithDetails(source, given) {
-    // A post is long-form: a wrapped line is one sentence going on, not a line break (12-10: the dev blog's post broke
-    // every sentence mid-line). Two trailing spaces or a backslash still break a line.
-    const opts = { softBreaks: true, ...given };
-    const text = String(source || '');
-    let out = '';
-    let last = 0;
-    DETAILS.lastIndex = 0;
-    let m;
-    while ((m = DETAILS.exec(text))) {
-        out += ssr.renderMarkdown(text.slice(last, m.index), opts);
-        out += `<details class="ov-details"><summary>${esc(m[1].replace(/<[^>]*>/g, '').trim())}</summary>${ssr.renderMarkdown(m[2], opts)}</details>`;
-        last = m.index + m[0].length;
-    }
-    out += ssr.renderMarkdown(text.slice(last), opts);
-    return out;
-}
+// The prose of a post without rich blocks: the same renderer as the blocks' prose, so folds, tables and list leads come
+// out alike in both layouts.
+const renderMarkdownWithDetails = (source, given) => blockRender.renderProse(source, given);
 
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 
