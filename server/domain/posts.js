@@ -616,6 +616,22 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             });
         },
 
+        /**
+         * After the Share sheet (or applying a default to posts already written) moved a post's audience: re-sync it and,
+         * when a published post now has another audience, receipt what readers get, naming who changed it (actor, from
+         * the share log; null is the Blog service). before: the post as it was, read in the share's own transaction.
+         */
+        async afterAudienceChange(before, postId, actor = null) {
+            return await store.tx(async () => {
+                if (!await db.prepare('SELECT id FROM blog_posts WHERE id = ? FOR UPDATE').get(postId)) return null;
+                const out = await publication.afterChange(before, postId, { actor: null });
+                if (out.action === 'updated' && out.post.state === 'published' && before && before.visibility !== out.post.visibility) {
+                    await recordReceipt(out, actor, { at: store.now() });
+                }
+                return out;
+            });
+        },
+
         async applyUnpublish(postId, actor, { traceparent } = {}) {
             return await store.tx(async () => {
                 const post = await q.byId.get(postId);
