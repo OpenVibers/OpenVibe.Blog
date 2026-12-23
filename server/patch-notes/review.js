@@ -65,7 +65,7 @@ async function evaluate(draft) {
     const slop = scan({ title, dek, body, tags, captions });
     const forgiven = new Set(((override && override.phrases) || []).map((p) => String(p).toLowerCase()));
     for (const b of slop.blocking) {
-        if (forgiven.has(b.phrase)) warnings.push({ code: 'slop.overridden', where: b.where, message: `Overridden by the editor: "${b.phrase}".`, detail: override && override.reason });
+        if (b.code === 'slop.phrase' && forgiven.has(b.phrase)) warnings.push({ code: 'slop.overridden', where: b.where, message: `Overridden by the editor: "${b.phrase}".`, detail: override && override.reason });
         else blocking.push(b);
     }
     warnings.push(...slop.warnings);

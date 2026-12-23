@@ -3,7 +3,9 @@
  * Publication receipts (plan card 34, SRC-04). Each publish records what readers actually got: the URL, the audience,
  * whether the published event went out public or internal, who published it and the cover at that moment. A repeated
  * publish answers with the exact same receipt and records nothing new; an unlisted post is never called public; a
- * scheduled publish is receipted when it becomes due; a refused publish leaves no receipt. No real posts are made.
+ * scheduled publish is receipted when it becomes due, naming the person who made the job (a repeat never changes it);
+ * an erasure that lands while a schedule or its due publish is in flight leaves no name; a refused publish leaves no
+ * receipt. No real posts are made.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
@@ -16,6 +18,7 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
     const t = await boot();
     const ann = t.network.addUser('ann');
     const bob = t.network.addUser('bob');
+    const cat = t.network.addUser('cat');
     await t.get('/api/v1/blogs', { as: ann, json: {} });
     const mk = async (title, extra = {}) => (await t.get('/api/v1/blogs/ann/posts', { as: ann, json: { title, body: LONG, ...extra } })).json().post;
     const publish = (id, as = ann, json = {}) => t.get(`/api/v1/posts/${id}/publish`, { as, json });
@@ -74,7 +77,7 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         assert.strictEqual(rc.event.visibility, 'internal');
     });
 
-    await check('a scheduled publish is receipted by the scheduler when it becomes due, and not before', async () => {
+    await check('a scheduled publish is receipted when it becomes due, and not before, naming the person who scheduled it', async () => {
         const p = await mk('Receipt scheduled');
         const s = await t.get(`/api/v1/posts/${p.id}/schedule`, { as: ann, json: { at: new Date(t.clock.now() + 10 * MIN).toISOString() } });
         assert.strictEqual(s.status, 201, s.text);
@@ -83,8 +86,38 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 1);
         const [rc] = (await receipts(p.id)).json().receipts;
         assert.strictEqual(rc.public, true);
-        assert.deepStrictEqual(rc.published_by, { kind: 'service', id: 'blog' });
+        assert.deepStrictEqual(rc.published_by, { kind: 'person', id: ann.subject }, 'the person, not the scheduler');
         assert.deepStrictEqual(await t.ctx.posts.receipt(await t.ctx.posts.get(p.id)), rc);
+    });
+
+    const scheduleAt = (id, as, at, revision = 1) => t.get(`/api/v1/posts/${id}/schedule`, { as, json: { at: new Date(at).toISOString(), revision } });
+
+    await check('an editor who schedules the author\'s post is its publisher; a repeat by another person keeps the first', async () => {
+        assert.strictEqual((await t.get(`/api/v1/blogs/ann/members/${cat.subject}`, { method: 'PUT', as: ann, json: { role: 'editor' } })).status, 200);
+        const p = await mk('Receipt scheduled by an editor');
+        const at = t.clock.now() + 10 * MIN;
+        const s = await scheduleAt(p.id, cat, at);
+        assert.strictEqual(s.status, 201, s.text);
+        const again = await scheduleAt(p.id, ann, at);
+        assert.ok(again.status < 300, again.text);
+        assert.strictEqual(again.json().job.id, s.json().job.id, 'the same job');
+        t.clock.advance(11 * MIN);
+        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 1);
+        const [rc] = (await receipts(p.id)).json().receipts;
+        assert.deepStrictEqual(rc.published_by, { kind: 'person', id: cat.subject });
+    });
+
+    await check('a job with no person on record (scheduled before, or the name erased) is receipted as the service', async () => {
+        const { TABLES } = require('../server/domain/account-data');
+        assert.ok(TABLES.some((x) => x.table === 'blog_schedule_requesters' && x.subject === 'scheduled_by' && x.erase), 'account deletion clears the name');
+        const p = await mk('Receipt scheduled then erased');
+        const s = await scheduleAt(p.id, ann, t.clock.now() + 10 * MIN);
+        assert.strictEqual(s.status, 201, s.text);
+        await t.ctx.store.db.prepare('UPDATE blog_schedule_requesters SET scheduled_by = NULL WHERE job_id = ?').run(s.json().job.id);
+        t.clock.advance(11 * MIN);
+        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 1);
+        const [rc] = (await receipts(p.id)).json().receipts;
+        assert.deepStrictEqual(rc.published_by, { kind: 'service', id: 'blog' });
     });
 
     await check('a refused publish leaves no receipt, and only the post\'s writers can read them', async () => {
@@ -200,6 +233,59 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         assert.deepStrictEqual(list.map((x) => x.revision), [2, 1]);
         assert.deepStrictEqual(r.json().receipt, list[1], 'revision 1\'s receipt, not the newer one');
         assert.deepStrictEqual(r.json().receipt.published_by, { kind: 'person', id: ann.subject });
+    });
+
+    await check('first-origin: a repeat of an existing job keeps the job\'s own origin, never the repeater', async () => {
+        // A job with no person on record: made by the Blog service, or scheduled before people were recorded.
+        const p = await mk('Receipt first origin');
+        const at = t.clock.now() + 10 * MIN;
+        const { job } = await t.ctx.store.scheduler.schedule({ entityId: p.id, action: 'publish', runAt: at, revision: 1 });
+        const again = await scheduleAt(p.id, ann, at);
+        assert.ok(again.status < 300, again.text);
+        assert.deepStrictEqual([again.json().job.id, again.json().created], [job.id, false], 'the same job, repeated');
+        // A job a person made, whose name was then erased: another person's repeat does not take it over.
+        const q = await mk('Receipt first origin erased');
+        const s = await scheduleAt(q.id, cat, at);
+        assert.strictEqual(s.status, 201, s.text);
+        await t.ctx.store.db.prepare('UPDATE blog_schedule_requesters SET scheduled_by = NULL WHERE job_id = ?').run(s.json().job.id);
+        assert.strictEqual((await scheduleAt(q.id, ann, at)).json().job.id, s.json().job.id);
+        t.clock.advance(11 * MIN);
+        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 2);
+        for (const id of [p.id, q.id]) {
+            const [rc] = (await receipts(id)).json().receipts;
+            assert.deepStrictEqual(rc.published_by, { kind: 'service', id: 'blog' }, 'the job\'s origin, not the person who repeated it');
+        }
+    });
+
+    await check('schedule-and-due-settlement: an erasure landing while a schedule or its due publish is in flight leaves no name', async () => {
+        const { db } = t.ctx.store;
+        const dan = t.network.addUser('dan');
+        const eve = t.network.addUser('eve');
+        for (const u of [dan, eve]) assert.strictEqual((await t.get(`/api/v1/blogs/ann/members/${u.subject}`, { method: 'PUT', as: ann, json: { role: 'editor' } })).status, 200);
+        // Due: the worker has claimed dan's job and is publishing; his erasure commits before the receipt is written.
+        const due = await mk('Receipt erased while due');
+        assert.strictEqual((await scheduleAt(due.id, dan, t.clock.now() + 10 * MIN)).status, 201);
+        t.clock.advance(11 * MIN);
+        const tick = await between(due.id, () => t.ctx.accountData.erase([dan.subject]), () => t.ctx.worker.scheduleTick());
+        assert.strictEqual(tick.done.length, 1, JSON.stringify(tick));
+        assert.deepStrictEqual((await receipts(due.id)).json().receipts.map((r) => r.published_by), [{ kind: 'service', id: 'blog' }]);
+        // Scheduling: eve's request passed its checks; her erasure commits before it records who made the job.
+        const sch = await mk('Receipt erased while scheduling');
+        const real = t.ctx.store.scheduler.schedule;
+        t.ctx.store.scheduler.schedule = async (...args) => { await t.ctx.accountData.erase([eve.subject]); return await real(...args); };
+        let s;
+        try { s = await scheduleAt(sch.id, eve, t.clock.now() + 10 * MIN); } finally { t.ctx.store.scheduler.schedule = real; }
+        assert.strictEqual(s.status, 201, s.text);
+        t.clock.advance(11 * MIN);
+        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 1);
+        assert.deepStrictEqual((await receipts(sch.id)).json().receipts.map((r) => r.published_by), [{ kind: 'service', id: 'blog' }]);
+        // Nothing names them afterwards, and the erasure record holds a hash, not their ids.
+        const people = [dan.subject, eve.subject];
+        assert.strictEqual(Number(await db.value('SELECT COUNT(*) FROM blog_schedule_requesters WHERE scheduled_by = ANY($1::text[])', [people])), 0);
+        assert.strictEqual(Number(await db.value('SELECT COUNT(*) FROM blog_publication_receipts WHERE published_by = ANY($1::text[])', [people])), 0);
+        const record = JSON.stringify(await db.many('SELECT * FROM blog_erased_subjects'));
+        assert.strictEqual(JSON.parse(record).length, 2);
+        for (const id of people) assert.ok(!record.includes(id), 'a hash, never the id');
     });
 
     done();

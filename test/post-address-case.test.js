@@ -1,6 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const { boot, check, done } = require('./helpers/boot');
+const { MIGRATIONS } = require('../server/db');
 
 (async () => {
     const t = await boot();
@@ -20,9 +22,9 @@ const { boot, check, done } = require('./helpers/boot');
         assert.equal(live.status, 200, live.text);
         return post;
     }
-    async function redirect(path, to, opts) {
+    async function redirect(path, to, opts, status = 301) {
         const response = await t.get(path, opts);
-        assert.equal(response.status, 301, path);
+        assert.equal(response.status, status, path);
         assert.equal(response.headers.get('location'), to, path);
         assert.match(response.headers.get('cache-control'), /no-store/, path);
     }
@@ -80,14 +82,13 @@ const { boot, check, done } = require('./helpers/boot');
             await serves(canonical, 'Supreme misinformation');
         });
 
-        await check('the public custom address is stored lowercase, redirects mixed case, and serves the canonical article', async () => {
+        await check('the public short link is stored lowercase and redirects in any case to the post\'s current address', async () => {
             const saved = await alias(first, 'Supreme-MisInforMATION');
             assert.equal(saved.status, 200, saved.text);
             assert.equal(saved.json().short_link.slug, 'supreme-misinformation');
-            await redirect('/supreme-mIsiNformation', '/supreme-misinformation');
-            const page = await serves('/supreme-misinformation', 'Supreme misinformation');
-            assert.match(page.text, /<link rel="canonical" href="https:\/\/openvibe\.blog\/@alex\/updated-story">/);
-            assert.match(page.headers.get('cache-control'), /no-store/);
+            // main's short-link contract (12-17): a 302 to the post, never a second copy of the page.
+            await redirect('/supreme-mIsiNformation', '/@alex/updated-story', undefined, 302);
+            await redirect('/supreme-misinformation', '/@alex/updated-story', undefined, 302);
             const taken = await alias(second, 'SUPREME-misinformation');
             assert.equal(taken.status, 409, taken.text);
             assert.match(taken.text, /already points to another post\. Choose another address/);
@@ -99,10 +100,10 @@ const { boot, check, done } = require('./helpers/boot');
             await redirect('/@alex/updated-story/' + cursor, '/@alex/updated-story' + cursor);
             await redirect(originalPath + cursor, '/@alex/updated-story' + cursor);
             await redirect('/@AlEX/Supreme-MISINFORMATION' + cursor, '/@alex/updated-story' + cursor);
-            await redirect('/SUPREME-misinformation' + cursor, '/supreme-misinformation' + cursor);
+            await redirect('/SUPREME-misinformation' + cursor, '/@alex/updated-story' + cursor, undefined, 302);
         });
 
-        await check('a public noindex post keeps its Markdown twin at its short link', async () => {
+        await check('a public noindex post\'s short link moves its Markdown twin to the post\'s twin', async () => {
             const quiet = await create('Quiet public notes', 'quiet-public-notes');
             assert.equal(quiet.status, 201, quiet.text);
             const post = quiet.json().post;
@@ -110,15 +111,17 @@ const { boot, check, done } = require('./helpers/boot');
             assert.equal(flagged.status, 200, flagged.text);
             assert.equal((await publish(post)).status, 200);
             assert.equal((await alias(post, 'quiet-notes')).status, 200);
-            for (const [path, opts] of [['/quiet-notes.md'], ['/quiet-notes', { headers: { accept: 'text/markdown' } }], ['/@alex/quiet-public-notes.md']]) {
-                const md = await t.get(path, opts);
-                assert.equal(md.status, 200, `${path}: ${md.text}`);
-                assert.match(md.headers.get('content-type'), /^text\/markdown/, path);
-                assert.ok(md.text.includes('Quiet public notes'), path);
+            for (const [path, opts] of [['/quiet-notes.md'], ['/Quiet-Notes.md'], ['/quiet-notes', { headers: { accept: 'text/markdown' } }]]) {
+                await redirect(path, '/@alex/quiet-public-notes.md', opts, 302);
             }
-            const html = await serves('/quiet-notes', 'Quiet public notes');
+            const md = await t.get('/@alex/quiet-public-notes.md');
+            assert.equal(md.status, 200, md.text);
+            assert.match(md.headers.get('content-type'), /^text\/markdown/);
+            assert.ok(md.text.includes('Quiet public notes'));
+            assert.match(md.headers.get('x-robots-tag') || '', /noindex/);
+            await redirect('/Quiet-Notes', '/@alex/quiet-public-notes', undefined, 302);
+            const html = await serves('/@alex/quiet-public-notes', 'Quiet public notes');
             assert.match(html.headers.get('x-robots-tag') || '', /noindex/);
-            await redirect('/Quiet-Notes', '/quiet-notes');
         });
 
         await check('making a post private leaves no address redirect through alias, current slug, or history', async () => {
@@ -170,6 +173,24 @@ const { boot, check, done } = require('./helpers/boot');
             await assert.rejects(db.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('Brand-New', second.id),
                 (err) => err.code === '23514');
             assert.equal((await t.ctx.posts.get(second.id)).slug, 'another-public');
+        });
+
+        await check('the address migration applies on a database that already ran every other Blog migration', async () => {
+            // Production has main's migrations applied; the SDK refuses a new file numbered below an applied one.
+            const file = fs.readdirSync(MIGRATIONS).find((f) => /^\d+_case_insensitive_post_addresses\.sql$/.test(f));
+            const id = file.split('_')[0];
+            await t.asOwner(async (owner) => {
+                const row = await owner.prepare('SELECT * FROM ov_migrations WHERE id = ?').get(id);
+                assert.ok(row, file);
+                await owner.prepare('DELETE FROM ov_migrations WHERE id = ?').run(id);
+                try {
+                    const plan = await owner.migrate({ dir: MIGRATIONS, dryRun: true, log: { log() {} } });
+                    assert.deepEqual(plan.pending.map((m) => m.id), [id]);
+                } finally {
+                    await owner.prepare('INSERT INTO ov_migrations (id, name, phase, checksum, applied_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?)')
+                        .run(row.id, row.name, row.phase, row.checksum, row.applied_at, row.duration_ms);
+                }
+            });
         });
     } finally {
         await t.close();

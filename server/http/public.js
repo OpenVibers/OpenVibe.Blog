@@ -37,11 +37,14 @@ const HOME_DESCRIPTION = 'Start a blog with drafts, scheduling, feeds and commen
 const { csrfToken, checkCsrf } = require('../auth/forms');
 
 const PER_PAGE = 15;
-// The query a reader asked with (the comments cursor, ?comments_after=…) goes along when an address redirects.
-const queryOf = (req) => { const url = String(req.originalUrl || req.url || ''); const at = url.indexOf('?'); return at < 0 ? '' : url.slice(at); };
+// The comments cursor (?comments_after=…) goes along when an address redirects (a post's or a short link's).
+const cursorOf = (req) => {
+    const cursor = req.query && req.query.comments_after;
+    return typeof cursor === 'string' ? `?comments_after=${encodeURIComponent(cursor)}` : '';
+};
 
 function createPublicRoutes(ctx) {
-    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing, shortLinks } = ctx;
+    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing } = ctx;
     const changelog = ctx.changelog || null;
     const homeData = ctx.home || createHome({ store });
     const router = express.Router();
@@ -460,7 +463,7 @@ function createPublicRoutes(ctx) {
     }
 
     /** Render one post (also used by the editor's preview with a chosen revision). */
-    async function renderPost(req, res, { blog, post, rev, preview = false, shortLink = false, status = 200 }) {
+    async function renderPost(req, res, { blog, post, rev, preview = false, status = 200 }) {
         const decision = preview ? await publication.decide(blog, post, rev, { state: 'draft' }) : await publication.decide(blog, post, rev);
         const person = await people.one(post.author_subject);
         const { tags, categories } = await reading.termsView(post, blog);
@@ -472,7 +475,7 @@ function createPublicRoutes(ctx) {
         const firstCategory = categories[0];
         const crumbs = [blogCrumb(blog), ...(firstCategory ? (await store.taxonomy.ancestors(firstCategory.id)).map((t) => ({ name: t.name, url: reading.urls.category(blog, t) })) : []), { name: rev.fields.title }];
         const comments = preview ? null : await commentsFor(req, blog, post, rev);
-        const cacheable = !preview && !shortLink && post.state === 'published' && post.visibility === 'public';
+        const cacheable = !preview && post.state === 'published' && post.visibility === 'public';
         // The sections and the hero art of the body: the contents rail, the JSON-LD parts and the
         // picture a reader sees when the post is shared.
         const bodyTree = blockRender.bodyBlocks(rev.content);
@@ -574,7 +577,7 @@ function createPublicRoutes(ctx) {
                 const decision = await access.canReadPost(store, req.viewer, targetBlog, target, entitlements, sharing);
                 if (decision.allowed) {
                     cacheHeaders(res, { cacheable: false });
-                    res.redirect(301, r.location + suffix + queryOf(req));
+                    res.redirect(301, r.location + suffix + cursorOf(req));
                     return null;
                 }
             }
@@ -620,7 +623,7 @@ function createPublicRoutes(ctx) {
         if (req.path !== canonical) {
             // The access decision above is required before we disclose the stored address.
             cacheHeaders(res, { cacheable: false });
-            return res.redirect(301, canonical + queryOf(req));
+            return res.redirect(301, canonical + cursorOf(req));
         }
         // Readers see the published revision; members looking at an unpublished post see its head.
         const rev = post.state === 'published' ? await store.revisions.get(post.id, post.published_revision) : await store.revisions.head(post.id);
@@ -698,25 +701,7 @@ function createPublicRoutes(ctx) {
         return res.redirect(303, back);
     }));
 
-    // Staff short links are matched last, so they never shadow a real route. A correctly spelled
-    // alias serves the same published article, with the author URL as its search canonical.
-    if (shortLinks) router.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/i, wrap(async (req, res, next) => {
-        const link = await shortLinks.resolve(req.params[0]).catch(() => null);
-        if (!link) return next();
-        const { blog, post, slug } = link;
-        const decision = await access.canReadPost(store, req.viewer, blog, post, entitlements, sharing);
-        if (!decision.allowed) return notFound(req, res);
-        const canonicalAlias = `/${slug}`;
-        if (req.path !== canonicalAlias) {
-            cacheHeaders(res, { cacheable: false });
-            return res.redirect(301, canonicalAlias + queryOf(req));
-        }
-        const rev = await store.revisions.get(post.id, post.published_revision);
-        if (!rev) return notFound(req, res);
-        return await renderPost(req, res, { blog, post, rev, shortLink: true });
-    }));
-
     return { router, renderPost, notFound, messagePage, pageDecision, send };
 }
 
-module.exports = { createPublicRoutes, PER_PAGE };
+module.exports = { createPublicRoutes, PER_PAGE, cursorOf };
