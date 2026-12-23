@@ -98,6 +98,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         byId: db.prepare('SELECT * FROM blog_posts WHERE id = ?'),
         bySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state <> 'deleted'"),
         deletedBySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state = 'deleted' ORDER BY deleted_at DESC LIMIT 1"),
+        // The live post an old address of this blog still redirects to (the slug it had before a rename).
+        byOldAddress: db.prepare(`SELECT p.* FROM blog_redirects r JOIN blog_posts p ON p.id = r.entity_id
+                                  WHERE r.from_path = ? AND p.blog_id = ? AND p.state <> 'deleted'`),
         // Ask 48 (12-19): an address another post has, had (an old address that still redirects to it), or had when it
         // was deleted (410) stays that post's for good.
         slugHeld: db.prepare(`SELECT id FROM blog_posts WHERE blog_id = ? AND slug = ? AND id <> ?
@@ -379,6 +382,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         // canonical spelling — see resolvePost).
         bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
         deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
+        /** The live post with this address now or before a rename (its old address still redirects to it), else null. */
+        async byAddress(blog, slug) {
+            const lower = String(slug || '').toLowerCase();
+            return await api.bySlug(blog, lower) || await q.byOldAddress.get(publication.postPath(blog, { slug: lower }), blog.id) || null;
+        },
         blogOf,
 
         /** Must exist and not be deleted, else 404. */
@@ -480,7 +488,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             return await store.tx(async () => {
                 const now = store.now();
                 const id = newPostId(now);
-                const slug = await slugFor(blog, input.slug || t);   // never an address another post had: its redirect stays
+                // Never an address another post had: its redirect stays. One from the title gets a number; one the caller
+                // chose (the API's slug) is refused with 409 like an edit, before anything is written.
+                const slug = await slugFor(blog, input.slug || t, null, { chosen: Boolean(input.slug) });
                 const ser = await seriesOf(blog, input, { series_id: null, series_position: null });
                 await q.insert.run({
                     id, blog_id: blog.id, slug, ...vis, author_subject: subject, ...ser,

@@ -211,7 +211,7 @@ route('post', '/blogs/{handle}/notes/draft', {
 });
 route('post', '/blogs/{handle}/posts', {
     operationId: 'createPost', summary: 'Create a post (a draft)', tags: ['posts'], security: PERSON, parameters: [HANDLE],
-    description: 'blog.post.create. X-OV-Origin: ai marks the revision AI-authored (it then needs a review before publishing).',
+    description: 'blog.post.create. X-OV-Origin: ai marks the revision AI-authored (it then needs a review before publishing). A slug another post of the blog has or had is refused (409 post.slug_taken) and no draft is made; without a slug, one from the title skips those addresses.',
     requestBody: body({ type: 'object', required: ['title'], properties: {
         title: str({ maxLength: 200 }), body: str({ maxLength: 200000, description: 'Markdown' }), markdown: str({ maxLength: 200000, description: 'Markdown (the same as body)' }),
         ...PRESENTATION,

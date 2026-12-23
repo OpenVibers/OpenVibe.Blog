@@ -68,6 +68,23 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
         for (const old of ['first', 'second']) assert.strictEqual((await t.get(`/@ann/${old}`)).headers.get('location'), '/@ann/third', old);
     });
 
+    await check('a new post asking for another post\'s address through the API is refused (409) and no draft is made', async () => {
+        const list = async () => (await t.get('/api/v1/blogs/ann/posts?all=1&limit=100', { as: ann })).json().posts.map((p) => p.id).sort();
+        const before = JSON.stringify(await list());
+        const created = (await t.events(/blog\.post\.created/)).length;
+        for (const slug of ['second', 'first', 'third', 'other']) {
+            const r = await t.get('/api/v1/blogs/ann/posts', { as: ann, json: { title: 'Fresh', body: LONG, slug } });
+            assert.strictEqual(r.status, 409, `${slug}: ${r.text}`);
+            assert.strictEqual(r.json().code, 'post.slug_taken', slug);
+        }
+        assert.strictEqual(JSON.stringify(await list()), before, 'no draft was made');
+        assert.strictEqual((await t.events(/blog\.post\.created/)).length, created, 'and none was announced');
+        assert.strictEqual((await t.get('/@ann/second')).headers.get('location'), '/@ann/third');
+        const free = await t.get('/api/v1/blogs/ann/posts', { as: ann, json: { title: 'Fresh', body: LONG, slug: 'fresh-start' } });
+        assert.strictEqual(free.status, 201, free.text);
+        assert.strictEqual(free.json().post.slug, 'fresh-start', 'a free chosen address is taken as asked');
+    });
+
     await check('a new post titled like an old address gets its own; the old link still goes to its post', async () => {
         const again = await make('Second');
         assert.strictEqual(again.slug, 'second-2');
