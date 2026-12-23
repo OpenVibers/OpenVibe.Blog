@@ -220,6 +220,7 @@ function signInLink(html) {
         assert.strictEqual(await signedOut('/write/@eve/notes', `${origin}/@eve/notes-without-script`, note), feed, 'a public page');
         assert.strictEqual(await signedOut('/write/@eve/notes/draft'), feed);
         assert.strictEqual(await signedOut('/write/@eve/notes/nte_1/remove', `${origin}${feed}`), feed);
+        assert.strictEqual(await signedOut('/write/@eve/notes', `${origin}/write/@eve?tab=feed&tab=posts`, note), feed, 'a repeated tab');
         const returned = await signInTo(feed);
         assert.match(returned, /href="\/write\/@eve\?tab=feed" aria-current="page"/, 'Feed it is the open tab');
         assert.match(returned, /action="\/write\/@eve\/notes"/, 'the Notes form is on the page');
@@ -232,6 +233,10 @@ function signInLink(html) {
         assert.strictEqual(await signedOut('/write/@eve/sharing', null, audience), settings, 'no Referer');
         assert.strictEqual(await signedOut('/write/@eve/sharing', `${origin}/write/@eve`, audience), settings, 'a Referer without its query');
         assert.strictEqual(await signedOut('/write/@eve/sharing', `${origin}/write/@eve?tab=posts`, audience), settings, 'another tab');
+        // A repeated tab is no tab on the Studio (it shows Posts, without this form): the check reads the
+        // query as the Studio does, and the link never keeps a tab other than the one it checked.
+        assert.strictEqual(await signedOut('/write/@eve/sharing', `${origin}/write/@eve?tab=settings&tab=posts`, audience), settings, 'a repeated tab, settings first');
+        assert.strictEqual(await signedOut('/write/@eve/sharing', `${origin}/write/@eve?tab=posts&tab=settings`, audience), settings, 'a repeated tab, settings last');
         const returned = await signInTo(settings);
         assert.match(returned, /href="\/write\/@eve\?tab=settings" aria-current="page"/, 'Settings is the open tab');
         assert.match(returned, /action="\/write\/@eve\/sharing"/, 'the Sharing form is on the page');

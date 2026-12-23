@@ -80,11 +80,11 @@ function formPages(subPath) {
     return [];
 }
 
-/** Whether the Referer's editor page (`sub`, `params`) is `page`, the same tab included. */
-function isFormPage(page, sub, params) {
+/** Whether the Referer's editor page (`sub`, and `view`, the view state it keeps) is `page`, the same tab included. */
+function isFormPage(page, sub, view) {
     const plain = (p) => p.replace(/(.)\/$/, '$1').toLowerCase();
     if (page.studio ? !/^\/@[^/]+\/?$/.test(sub) : plain(sub) !== plain(page.path)) return false;
-    return !page.tab || params.get('tab') === page.tab;
+    return !page.tab || view.get('tab') === page.tab;
 }
 
 /**
@@ -100,9 +100,13 @@ function formReturnPath(req, baseUrl) {
             const origin = new URL(baseUrl).origin;
             const url = new URL(referer, origin);
             const sub = url.pathname.slice(req.baseUrl.length) || '/';
-            if (url.origin === origin && url.pathname.startsWith(req.baseUrl) && sub.startsWith('/') && EDITOR_PAGE.test(sub)
-                && (pages.length ? pages.some((page) => isFormPage(page, sub, url.searchParams)) : true)) {
-                return editorViewPath(req.baseUrl, sub, Object.fromEntries(url.searchParams));
+            if (url.origin === origin && url.pathname.startsWith(req.baseUrl) && sub.startsWith('/') && EDITOR_PAGE.test(sub)) {
+                // The query as that page's GET route reads it (a repeated ?tab= is no tab there), and the
+                // tab compared is the one the returned link keeps, so the check and the link agree.
+                const parse = req.app.get('query parser fn');
+                const back = editorViewPath(req.baseUrl, sub, parse ? parse(url.search.slice(1)) : {});
+                const view = new URLSearchParams(back.split('?')[1] || '');
+                if (!pages.length || pages.some((page) => isFormPage(page, sub, view))) return back;
             }
         } catch { /* not a URL: use the form's page */ }
     }
