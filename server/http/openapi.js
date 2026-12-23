@@ -248,6 +248,12 @@ route('patch', '/posts/{id}', {
     } }),
     responses: { 200: json('The post, the revision and whether one was created', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' }, created: { type: 'boolean' } } }), ...errors([412]) },
 });
+const receipt = (type) => ({ type, properties: {
+    post_id: str(), revision: { type: 'integer' }, url: str({ format: 'uri' }), visibility: str(), public: { type: 'boolean' },
+    event: { type: ['object', 'null'], properties: { id: str(), visibility: { type: 'string', enum: ['public', 'internal'] } } },
+    published_by: { type: 'object', properties: { kind: { type: 'string', enum: ['person', 'service'] }, id: nullable('string') } },
+    cover: nullable('string'), published_at: str({ format: 'date-time' }),
+} });
 const shortLinkFields = { slug: str({ pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }), url: str({ format: 'uri' }) };
 const shortLinkResult = (type) => ({ type: 'object', required: ['short_link'], properties: {
     short_link: { type, required: ['slug', 'url'], properties: shortLinkFields },
@@ -271,7 +277,13 @@ route('post', '/posts/{id}/publish', {
     operationId: 'publishPost', summary: 'Publish a post (its head, or a named revision)', tags: ['posts'], security: PERSON, parameters: [POST],
     description: 'blog.post.publish. An AI-authored revision needs a person\'s review first (409 post.review_required).',
     requestBody: body({ type: 'object', properties: { revision: { type: 'integer', minimum: 1 } } }, false),
-    responses: { 200: json('The post and whether this call changed it', { type: 'object', properties: { post: ref('Post'), changed: { type: 'boolean' } } }), ...errors() },
+    responses: { 200: json('The post, whether this call changed it, and the receipt of its publication', { type: 'object', properties: { post: ref('Post'), changed: { type: 'boolean' }, receipt: receipt(['object', 'null']) } }), ...errors() },
+});
+route('get', '/posts/{id}/receipts', {
+    operationId: 'listPostReceipts', summary: 'Every publication of a post, newest first', tags: ['posts'], security: PERSON,
+    parameters: [POST, query('limit', { type: 'integer', minimum: 1, maximum: 100, default: 20 }, 'How many')],
+    description: 'blog.post.read; the post\'s writers and staff. public is true only for a public, listable post; event is null for a quiet publish.',
+    responses: { 200: json('The receipts', { type: 'object', required: ['receipts'], properties: { receipts: arrayOf(receipt('object')) } }), ...errors([401, 404, 429]) },
 });
 route('post', '/posts/{id}/schedule', {
     operationId: 'schedulePost', summary: 'Schedule a publish or an unpublish', tags: ['posts'], security: PERSON, parameters: [POST],

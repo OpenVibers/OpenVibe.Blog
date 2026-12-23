@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A post's parts follow a light theme** (plan 133, UI note #2628). Under Bright, Daylight or any light theme the
+  devblog parts' floor, prose panel, links, headings and quotes take the theme's colours instead of the dark slab;
+  dark themes look as before. `public/css/blog.css`; `test/devblog-light-panels-chrome.test.js`.
 - **The devblog look** (the owner, 11-28: updates "beautiful and extravagant", shared across sites and bots). The home
   opens with the newest post as a poster banner (its title drawn as art, the date, the summary, Read more), then square
   tabs and art cards; the pitch for writing your own follows the posts. The official blog's posts render as a devblog:

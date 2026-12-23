@@ -11,7 +11,7 @@ const ssr = require('openvibe-publishing/ssr');
 const { figureHtml } = require('openvibe-publishing/media');
 const { plainCaption } = require('../patch-notes/shots');
 const blockRender = require('./blocks');
-const { asset } = require('./layout');
+const { asset, audioPlayer } = require('./layout');
 const kit = require('openvibe-shared/kit');
 const ovServe = require('openvibe-shared/serve');
 
@@ -28,28 +28,9 @@ const devblog = require('openvibe-shared/devblog');
 const { html: h, raw, escapeHtml: esc } = ssr;
 const { markAttr } = require('./name-mark');
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
-// A post may fold a block away: <details><summary>…</summary>…</details>. The package's renderer
-// escapes raw HTML on purpose, so Blog renders exactly this one shape itself — the summary as text,
-// the inside as Markdown — and leaves every other tag to be escaped. Patch notes keep the full commit
-// list there.
-const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi;
-function renderMarkdownWithDetails(source, given) {
-    // A post is long-form: a wrapped line is one sentence going on, not a line break (12-10: the dev blog's post broke
-    // every sentence mid-line). Two trailing spaces or a backslash still break a line.
-    const opts = { softBreaks: true, ...given };
-    const text = String(source || '');
-    let out = '';
-    let last = 0;
-    DETAILS.lastIndex = 0;
-    let m;
-    while ((m = DETAILS.exec(text))) {
-        out += ssr.renderMarkdown(text.slice(last, m.index), opts);
-        out += `<details class="ov-details"><summary>${esc(m[1].replace(/<[^>]*>/g, '').trim())}</summary>${ssr.renderMarkdown(m[2], opts)}</details>`;
-        last = m.index + m[0].length;
-    }
-    out += ssr.renderMarkdown(text.slice(last), opts);
-    return out;
-}
+// The prose of a post without rich blocks: the same renderer as the blocks' prose, so folds, tables and list leads come
+// out alike in both layouts.
+const renderMarkdownWithDetails = (source, given) => blockRender.renderProse(source, given);
 
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 
@@ -278,7 +259,7 @@ function postPage(o) {
         return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
     }
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer(body.html))}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
 <div class="post-wrap${toc ? ' has-toc' : ''}">
 ${raw(toc ? contentsHtml(toc) : '')}
@@ -383,7 +364,7 @@ function devblogPostPage(o, parts) {
     const headerHasDate = Boolean(firstStamp) && header.includes(meta);
     const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer([intro && intro.html, ...sections.map((s) => s.html)].join('')))}
 <article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
 ${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp)) : header)}
 ${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}

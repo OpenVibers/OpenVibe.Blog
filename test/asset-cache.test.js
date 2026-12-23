@@ -37,6 +37,14 @@ const REVALIDATED = 'public, max-age=300, stale-while-revalidate=300';
         assert.strictEqual(r.headers.get('cache-control'), IMMUTABLE);
         assert.match(r.text, /\.ov-infobox/);
     });
+    await check("the audio block's player is content-addressed and served as a script", async () => {
+        const rel = 'js/publishing-audio.js';
+        const r = await t.get(`/${rel}?v=${assetVersion(rel)}`);
+        assert.strictEqual(r.status, 200);
+        assert.match(r.headers.get('content-type'), /javascript/);
+        assert.strictEqual(r.headers.get('cache-control'), IMMUTABLE);
+        assert.match(r.text, /data-ov-audio/);
+    });
     await t.close();
     done();
 })().catch((err) => { console.error(err); process.exit(1); });
