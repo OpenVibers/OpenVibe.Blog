@@ -376,7 +376,7 @@ Called elsewhere, as the service principal `blog`: `identity.subject.resolve` an
 - **Packages** (all pinned by release tarball): `openvibe-publishing` v1.15.0 (async PostgreSQL stores: revisions,
   schedule, taxonomy, citations, media, discussion, seo, authorship, index-hooks, ssr, layout), `openvibe-contracts`
   v0.97.0, `openvibe-shared` v4.183.0 (Frame, app icon, footer, legal, release, metrics, ready, theme presets),
-  `openvibe-sdk` v0.237.0 (sso, db, PostgreSQL events outbox, service tokens, per-actor limits, testing).
+  `openvibe-sdk` v0.239.0 (sso, db, PostgreSQL events outbox, service tokens, per-actor limits, testing).
 - **OpenVibe.Network:**
   - SSO: the OAuth client `blog` is already seeded with redirect
     `https://openvibe.blog/auth/callback`.
@@ -418,7 +418,7 @@ Each grant is `[client, capability, audience]`:
 
 | Charter / roadmap requirement | Test |
 |---|---|
-| Scheduled publication is idempotent across worker restarts: a worker dies after applying and before completing, the app restarts on the same database, and after the lease expires the job re-runs with exactly one published event and one Search upsert. Duplicate scheduling is one job, and a failing job emits `blog.schedule.failed`. | `test/schedule.test.js` |
+| Scheduled publication is idempotent across worker restarts: a worker dies after applying and before completing, the app restarts on the same database, and after the lease expires the job re-runs with exactly one published event and one Search upsert. Duplicate scheduling is one job; the same time set again after a cancel is a new job that runs; and a failing job emits `blog.schedule.failed`. | `test/schedule.test.js` |
 | Each publish, by hand or when a schedule is due, records a receipt: the URL, the audience, whether the published event went out public or internal, who published it (for a schedule, the person who made the job: a repeat never changes it, and a job made by the service stays the service's) and the cover at that moment. A person whose account is erased is not named, even by a schedule or publish that was in flight when the erasure ran. Publishing the same revision again repeats the exact receipt and records nothing; an unlisted post is never receipted as public; a refused publish leaves none. An edit that makes a published post public, unlisted, members-only or private (in the editor or the Share sheet), or moves its address, records a receipt of that change too, so the newest receipt says what readers get now. `GET /api/v1/posts/{id}/receipts` is for the post's writers and staff. | `test/publication-receipts.test.js` |
 | Revisions survive edits: they're immutable, 412 on a stale base, and revert makes a new revision. | `test/lifecycle.test.js` |
 | Feeds, canonical HTML, sitemap and Search converge on publication state: publish, revise, unpublish and delete. | `test/lifecycle.test.js` |
@@ -586,8 +586,8 @@ First install (done once; kept for a rebuild):
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.488.0
-- openvibe-sdk: v0.237.0
-- openvibe-shared: v4.490.0
+- openvibe-contracts: v0.491.0
+- openvibe-sdk: v0.239.0
+- openvibe-shared: v4.495.0
 - openvibe-publishing: v1.15.0
 <!-- versions:end -->

@@ -107,6 +107,18 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         assert.deepStrictEqual(rc.published_by, { kind: 'person', id: cat.subject });
     });
 
+    await check('an editor\'s schedule is cancelled and the author sets the same time again: the receipt names the author', async () => {
+        const p = await mk('Receipt rescheduled');
+        const at = t.clock.now() + 10 * MIN;
+        assert.strictEqual((await scheduleAt(p.id, cat, at)).status, 201);
+        assert.strictEqual((await t.get(`/api/v1/posts/${p.id}/schedule`, { method: 'DELETE', as: ann })).status, 200);
+        assert.strictEqual((await scheduleAt(p.id, ann, at)).status, 201);
+        t.clock.advance(11 * MIN);
+        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 1);
+        const [rc] = (await receipts(p.id)).json().receipts;
+        assert.deepStrictEqual(rc.published_by, { kind: 'person', id: ann.subject }, 'the person who made the job that ran');
+    });
+
     await check('a job with no person on record (scheduled before, or the name erased) is receipted as the service', async () => {
         const { TABLES } = require('../server/domain/account-data');
         assert.ok(TABLES.some((x) => x.table === 'blog_schedule_requesters' && x.subject === 'scheduled_by' && x.erase), 'account deletion clears the name');
