@@ -23,6 +23,15 @@ const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>
 // A media line in the prose: [[media:med_…]] on its own line, the way a post names an attachment.
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
 
+// A list item that opens with a bold lead-in (\`**Lead.** text\`) gets this class so the phone
+// stylesheet can put only that lead on its own line; a bold word mid-sentence must stay inline
+// (review FIX #588: "Run the **migrate** step" is not a lead-in).
+function markListLeads(html) {
+    return html
+        .replace(/<li>(?=<strong>)/g, '<li class="ov-list-lead">')
+        .replace(/<li>(?=<p><strong>)/g, '<li class="ov-list-lead">');
+}
+
 /** The prose of a body, with the folds Blog renders itself. */
 function renderProse(text, given) {
     // Long-form prose: a newline is a space (openvibe-publishing 1.8.0 softBreaks; 12-10).
@@ -33,11 +42,11 @@ function renderProse(text, given) {
     DETAILS.lastIndex = 0;
     let m;
     while ((m = DETAILS.exec(source))) {
-        out += ssr.renderMarkdown(source.slice(last, m.index), opts);
+        out += markListLeads(ssr.renderMarkdown(source.slice(last, m.index), opts));
         out += '<details class="ov-details"><summary>' + esc(m[1].replace(/<[^>]*>/g, '').trim()) + '</summary>' + ssr.renderMarkdown(m[2], opts) + '</details>';
         last = m.index + m[0].length;
     }
-    out += ssr.renderMarkdown(source.slice(last), opts);
+    out += markListLeads(ssr.renderMarkdown(source.slice(last), opts));
     return out;
 }
 

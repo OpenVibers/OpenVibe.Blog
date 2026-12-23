@@ -11,14 +11,19 @@ const path = require('node:path');
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'blog.css'), 'utf8');
 const mediaBlocks = css.match(/@media \(max-width: 640px\) \{[\s\S]*?\n\}/g) || [];
 
-test('the renderer emits a bold lead-in as the list item\'s first strong', () => {
+test('the renderer marks a bold lead-in list item, not a mid-sentence bold', () => {
     const { renderProse } = require('../server/render/blocks');
-    const html = renderProse('- **First point.** The detail follows here.\n- Plain item without a lead.\n', {});
-    assert.match(html, /<li><strong>First point\.<\/strong>/, `lead-in shape: ${html}`);
+    const html = renderProse('- **First point.** The detail follows here.\n- Run the **migrate** step.\n- Plain item without a lead.\n', {});
+    assert.match(html, /<li class="ov-list-lead"><strong>First point\.<\/strong>/, `lead-in shape: ${html}`);
+    assert.match(html, /<li>Run the <strong>migrate<\/strong> step\.<\/li>/, `mid-sentence bold stays inline and unmarked: ${html}`);
+    assert.ok(!/<li class="ov-list-lead">[^<]*Run the/.test(html), 'mid-sentence bold is not marked as a lead-in');
 });
 
-test('on a phone the lead-in strong is its own line with spacing after it', () => {
+test('on a phone only marked lead-in strongs are their own line with spacing after them', () => {
     assert.ok(
-        mediaBlocks.some((b) => /\.post-devblog li > strong:first-child\s*\{[^}]*display:\s*block/.test(b)),
-        'a max-width: 640px rule puts .post-devblog li > strong:first-child on its own line');
+        mediaBlocks.some((b) => /\.post-devblog li\.ov-list-lead strong:first-child\s*\{[^}]*display:\s*block/.test(b)),
+        'a max-width: 640px rule puts .post-devblog li.ov-list-lead strong:first-child on its own line');
+    assert.ok(
+        !/\.post-devblog li > strong:first-child/.test(mediaBlocks.join('\n')),
+        'the old bare li > strong:first-child rule must not match mid-sentence bolds');
 });
