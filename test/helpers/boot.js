@@ -59,38 +59,17 @@ async function boot(opts = {}) {
         server = null; built = null;
     }
 
-    /**
-     * as: a network user ({ subject, … }) → ov_token cookie; a string → Bearer token;
-     * bearer: a token → the Authorization header, as the bearer it is;
-     * timeoutMs: the request runs out of time after this many milliseconds.
-     * A request that never got an answer is thrown with `how`: 'timeout', 'refused' or 'unreadable'.
-     */
+    /** as: a network user ({ subject, … }) → ov_token cookie; a string → Bearer token. */
     async function get(p, o = {}) {
         const headers = { ...(o.headers || {}) };
         if (o.as && typeof o.as === 'object') headers.cookie = `ov_token=${network.userToken(o.as)}`;
         if (typeof o.as === 'string') headers.authorization = `Bearer ${o.as}`;
-        if (o.bearer) headers.authorization = `Bearer ${o.bearer}`;
         let body = o.body;
         if (o.json !== undefined) { body = JSON.stringify(o.json); headers['content-type'] = 'application/json'; }
         if (o.form) { body = new URLSearchParams(o.form).toString(); headers['content-type'] = 'application/x-www-form-urlencoded'; }
-        const opts = { method: o.method || (body ? 'POST' : 'GET'), headers, body, redirect: 'manual' };
-        if (o.timeoutMs > 0) opts.signal = AbortSignal.timeout(o.timeoutMs);
-        let res;
-        try {
-            res = await fetch(t.base + p, opts);
-        } catch (e) {
-            // The answer never came: the request was refused, or it ran out of time. The caller is told which.
-            const timedOut = !!(e && (e.name === 'TimeoutError' || e.name === 'AbortError' || e.code === 'UND_ERR_HEADERS_TIMEOUT' || e.code === 'ETIMEDOUT' || /timed? ?out/i.test(String(e.message || ''))));
-            throw Object.assign(e instanceof Error ? e : new Error(String(e)), { how: timedOut ? 'timeout' : 'refused' });
-        }
-        let text;
-        try {
-            text = await res.text();
-        } catch (e) {
-            // The answer came but its body could not be read: another thing from a refused request.
-            throw Object.assign(e instanceof Error ? e : new Error(String(e)), { how: 'unreadable' });
-        }
-        return { status: res.status, headers: res.headers, text, how: 'read', json() { return JSON.parse(text); } };
+        const res = await fetch(t.base + p, { method: o.method || (body ? 'POST' : 'GET'), headers, body, redirect: 'manual' });
+        const text = await res.text();
+        return { status: res.status, headers: res.headers, text, json() { return JSON.parse(text); } };
     }
 
     /** Rows of event_outbox as parsed envelopes. */

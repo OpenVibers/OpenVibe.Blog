@@ -13,7 +13,7 @@
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
-const { nextAddress } = require('./security-crawl');
+const { nextAddress } = require('./helpers/crawl');
 
 const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
 
