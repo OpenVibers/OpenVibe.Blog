@@ -124,6 +124,30 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
         assert.strictEqual(own.headers.get('location'), '/@ann/quiet-plan');
     });
 
+    await check('a post the previous release put on a deleted post\'s address keeps it, and may go back to it', async () => {
+        // Before Ask 48 a new post could take a deleted post's address, so rows like these exist: a deleted post and a
+        // live one on the same slug. The live one is the address's newest holder; the deleted one no longer holds it.
+        const dead = await make('Shared name');
+        assert.strictEqual((await t.get(`/api/v1/posts/${dead.id}`, { as: ann, method: 'DELETE' })).status, 200);
+        const live = await make('Placeholder');
+        await t.ctx.store.db.prepare("UPDATE blog_posts SET slug = 'shared-name' WHERE id = ?").run(live.id);
+        // A never-published post follows its title: the same address from a retitle stays where it is.
+        const retitled = await t.get(`/api/v1/posts/${live.id}`, { as: ann, method: 'PATCH', json: { expected_revision: 1, title: 'Shared name!' } });
+        assert.strictEqual(retitled.status, 200, retitled.text);
+        assert.strictEqual(retitled.json().post.slug, 'shared-name', 'a retitle to the same address does not move it to -2');
+        await t.get(`/api/v1/posts/${live.id}/publish`, { as: ann, json: {} });
+        const away = await t.get(`/api/v1/posts/${live.id}`, { as: ann, method: 'PATCH', json: { slug: 'shared-elsewhere' } });
+        assert.strictEqual(away.status, 200, away.text);
+        assert.strictEqual((await t.get('/@ann/shared-name')).headers.get('location'), '/@ann/shared-elsewhere');
+        const back = await t.get(`/api/v1/posts/${live.id}`, { as: ann, method: 'PATCH', json: { slug: 'shared-name' } });
+        assert.strictEqual(back.status, 200, `its own old address: ${back.text}`);
+        assert.strictEqual(back.json().post.slug, 'shared-name');
+        assert.strictEqual((await t.get('/@ann/shared-name')).status, 200);
+        // Another post still cannot take it, and the deleted post's own address rules are unchanged.
+        assert.strictEqual((await t.get(`/api/v1/posts/${other.id}`, { as: ann, method: 'PATCH', json: { slug: 'shared-elsewhere' } })).status, 409);
+        assert.strictEqual((await make('Shared name')).slug, 'shared-name-2');
+    });
+
     await t.close();
     done();
 })();

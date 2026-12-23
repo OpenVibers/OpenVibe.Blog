@@ -102,9 +102,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         byOldAddress: db.prepare(`SELECT p.* FROM blog_redirects r JOIN blog_posts p ON p.id = r.entity_id
                                   WHERE r.from_path = ? AND p.blog_id = ? AND p.state <> 'deleted'`),
         // Ask 48 (12-19): an address another post has, had (an old address that still redirects to it), or had when it
-        // was deleted (410) stays that post's for good.
-        slugHeld: db.prepare(`SELECT id FROM blog_posts WHERE blog_id = ? AND slug = ? AND id <> ?
-                              UNION ALL SELECT entity_id AS id FROM blog_redirects WHERE from_path = ? AND entity_id <> ? LIMIT 1`),
+        // was deleted (410) stays that post's for good. Before Ask 48 a new post could take a deleted post's address, so
+        // a deleted post may share it with a newer one; then the newer one (it has it now, or the address redirects to
+        // it) is the holder, and the deleted one does not keep it from that post.
+        slugHeld: db.prepare(`SELECT id FROM blog_posts WHERE blog_id = @blog AND slug = @slug AND id <> @self
+                                AND (state <> 'deleted' OR NOT (EXISTS (SELECT 1 FROM blog_posts WHERE id = @self AND slug = @slug)
+                                                                OR EXISTS (SELECT 1 FROM blog_redirects WHERE from_path = @path AND entity_id = @self)))
+                              UNION ALL SELECT entity_id AS id FROM blog_redirects WHERE from_path = @path AND entity_id <> @self LIMIT 1`),
         insert: db.prepare(`INSERT INTO blog_posts (id, blog_id, slug, state, visibility, entitlement_key, author_subject, series_id, series_position,
                             allow_comments, noindex, created_at, updated_at)
                             VALUES (@id, @blog_id, @slug, 'draft', @visibility, @entitlement_key, @author_subject, @series_id, @series_position,
@@ -200,7 +204,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
     /** Is this address another post's, now or ever? */
     async function slugHeld(blog, slug, postId) {
         const self = postId || '';
-        return Boolean(await q.slugHeld.get(blog.id, slug, self, publication.postPath(blog, { slug }), self));
+        return Boolean(await q.slugHeld.get({ blog: blog.id, slug, self, path: publication.postPath(blog, { slug }) }));
     }
     /**
      * The address for a post. One from its title gets a number when the plain one is held; one its author chose
