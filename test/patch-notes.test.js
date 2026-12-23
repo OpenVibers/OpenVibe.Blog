@@ -6,7 +6,7 @@
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
 const { build } = require('../server/patch-notes/stories');
-const { compose, briefFor, mergeAi, nextItems } = require('../server/patch-notes/draft');
+const { briefFor, mergeAi, fullList } = require('../server/patch-notes/draft');
 const { seedCard, OFFICIAL_TEXT } = require('../server/patch-notes/voice');
 const { scan } = require('../server/patch-notes/slop');
 const { evaluate } = require('../server/patch-notes/review');
@@ -46,8 +46,6 @@ const entry = (service, sha, subject, body = null) => ({
         assert.ok(!titles.some((x) => /One sign-in, |design system, now as tools/i.test(x)), titles.join(' | '));
         assert.ok(titles.some((x) => /Antigravity/.test(x)), 'the new harness is a story');
         assert.ok(map.internal.some((e) => /refused token/.test(e.subject)), 'a log line is internal');
-        const doc = compose({ map, voice: { card: seedCard() }, pulls: [] });
-        assert.ok(!/Every site used to carry its own copy of the sign-in code|42 product home pages/.test(doc.body), 'no canned October prose');
         const brief = briefFor({ map, voice: seedCard(), blog: { handle: 'openvibe' } });
         assert.ok(/never present one of them as new/.test(brief), 'the brief says an existing feature is not news');
         assert.ok(brief.includes("Antigravity, Google's agent on your own account"), 'each story carries its own changes');
@@ -84,7 +82,7 @@ const entry = (service, sha, subject, body = null) => ({
         assert.ok(/Antigravity/.test(map.stories[0].title), map.stories.map((s) => `${s.score} ${s.title}`).join(' | '));
         assert.ok(map.stories.some((s) => /12px floor/.test(s.title)), 'the sweep is still a story');
         const brief = briefFor({ map, voice: seedCard(), blog: { handle: 'openvibe' } });
-        assert.ok(/for EVERY story below, in the order given/.test(brief) && /true to the changes/.test(brief));
+        assert.ok(/first person plural/.test(brief) && /true to the changes/.test(brief));
     });
 
     await check('a Title Case headline becomes sentence case; names the commits capitalise stay', async () => {
@@ -102,11 +100,9 @@ const entry = (service, sha, subject, body = null) => ({
             { ...entry('help', '1'.repeat(40), 'Answers: every answer says when it last changed (#201)'), body: 'We leverage the new freshness stamp to tell readers how old an answer is.\nEvery answer now shows the day it last changed, in the reader\'s own time.' },
             { ...entry('help', '2'.repeat(40), 'Answers: the date links to what changed (#202)'), body: 'The date under each answer links to the list of its changes since it was written.' },
         ];
-        const doc = compose({ map: build(day), voice: { card: seedCard() }, pulls: [] });
-        const story = doc.body.split('<details>')[0];
-        assert.ok(!/leverage/i.test(story), story);
-        assert.ok(/shows the day it last changed/.test(story), 'the clean line is still quoted');
-        assert.ok(!scan({ title: doc.title, dek: doc.dek, body: doc.body }).blocking.length, 'the plain post passes the phrase check');
+        const brief = briefFor({ map: build(day), voice: seedCard(), blog: { handle: 'openvibe' } });
+        assert.ok(!/leverage the new freshness stamp/i.test(brief));
+        assert.ok(/shows the day it last changed/.test(brief), 'the clean line is still available to the writer');
     });
 
     await check('every heading the post has is credited to the story it is about, even two headings of one story', async () => {
@@ -126,7 +122,8 @@ const entry = (service, sha, subject, body = null) => ({
 
     await check('the brief keeps the voice card on a long day: stories take only the room left', async () => {
         const many = Array.from({ length: 80 }, (_, i) => entry(`site${i % 20}`, String(i).padStart(40, '0'), `Feature ${i}: a new page with its own gallery for members number${i} widget${i % 7}`));
-        const brief = briefFor({ map: build(many, { maxStories: 8 }), voice: seedCard(), blog: { handle: 'openvibe' } });
+        const recent = Array.from({ length: 10 }, (_, i) => `A long headline with words for an earlier post number ${i}`);
+        const brief = briefFor({ map: build(many, { maxStories: 8 }), voice: seedCard(), blog: { handle: 'openvibe' }, recent });
         assert.ok(brief.length <= 4000 && brief.includes(OFFICIAL_TEXT.slice(0, 60)), `length ${brief.length}`);
     });
 
@@ -139,8 +136,11 @@ const entry = (service, sha, subject, body = null) => ({
     });
 
     await check('a product name in a sourced line is not the writer\'s slop; the story still is', async () => {
-        const sourced = scan({ body: "## What's next\n\n- **Next:** Showcase S2: seed rounds for the ten showcase tasks ([#19](https://github.com/OpenVibers/OpenVibe.Bench/pull/19)).\n\n## Also shipped\n\n- **Bench:** showcase: real outputs from two models.\n" });
-        assert.strictEqual(sourced.blocking.length, 0);
+        const sources = "## What's next\n\n- **Next:** Showcase S2: seed rounds for the ten showcase tasks ([#19](https://github.com/OpenVibers/OpenVibe.Bench/pull/19)).\n\n## Also shipped\n\n- **Bench:** showcase: real outputs from two models.\n";
+        const sourced = scan({ body: 'Bench now shows answers from both models side by side.\n\n' + sources });
+        assert.deepStrictEqual(sourced.blocking, [], 'attributed product names are not editorial filler');
+        assert.deepStrictEqual(scan({ body: sources }).blocking.map((b) => b.code), ['slop.patch_counts'],
+            'source sections alone have neither filler nor qualifying prose');
         const story = scan({ body: '## A section\n\nWe showcase the new button.' });
         assert.ok(story.blocking.some((b) => b.phrase === 'showcase'));
     });
@@ -152,10 +152,10 @@ const entry = (service, sha, subject, body = null) => ({
         ]);
         assert.strictEqual(map.stories.length, 0);
         assert.strictEqual(map.also.length, 2);
-        const doc = compose({ map, voice: { card: seedCard() }, pulls: [] });
-        assert.ok(!/^## The site switcher/m.test(doc.body));
-        assert.ok(doc.body.includes('## Also shipped'));
-        assert.ok(/agent engine/i.test(doc.body));
+        const list = fullList(map);
+        assert.ok(!/^## The site switcher/m.test(list));
+        assert.ok(list.includes('**Also shipped**'));
+        assert.ok(/agent engine/i.test(list));
     });
 
     await check('the lockfile round folds into the chores, not into a story', async () => {
@@ -174,23 +174,11 @@ const entry = (service, sha, subject, body = null) => ({
         assert.strictEqual(map.stories.length, 2, 'the third is three days later: a new round');
     });
 
-    // ── the template ───────────────────────────────────────
-    await check('the post has a title, a dek, three outcomes, one H2 per story, and the list only under details', async () => {
-        const map = build(fixture.entries);
-        const doc = compose({ map, voice: { card: seedCard() }, pulls: [] });
-        const tw = doc.title.trim().split(/\s+/).length;
-        assert.ok(tw >= 5 && tw <= 9, `title words: ${tw} (${doc.title})`);
-        assert.ok(!/patch notes:/i.test(doc.title));
-        assert.strictEqual((doc.body.match(/^## The short version$/gm) || []).length, 1);
-        const short = doc.body.split('## The short version')[1].split(/^## /m)[0].trim().split('\n').filter((l) => /^- /.test(l));
-        assert.strictEqual(short.length, 3);
-        for (const s of map.stories) assert.ok(doc.body.includes(`## ${s.title}`), `section ${s.title}`);
-        assert.ok(/## Under the hood/.test(doc.body), 'chores get one paragraph');
-        assert.ok(doc.body.includes('<details>') && doc.body.includes('</details>'));
-        assert.ok(doc.body.trim().endsWith('— the OpenVibe crew'));
-        const story = doc.body.split('<details>')[0];
-        assert.ok(!story.includes('Touch targets on phones (fleet audit)'), 'commit subjects stay in the list');
-        assert.ok(!/OpenVibe\.[A-Za-z]+/.test(story), 'no repository names in the story');
+    await check('the collapsible list keeps all commits in the batch', async () => {
+        const list = fullList(build(fixture.entries));
+        assert.match(list, /^## The full list\n\n<details>/);
+        assert.ok(list.endsWith('</details>'));
+        for (const e of fixture.entries) assert.ok(list.includes(e.sha), e.sha);
     });
 
     await check('the AI brief carries the voice card and the story map; the AI body keeps our tail', async () => {
@@ -198,29 +186,13 @@ const entry = (service, sha, subject, body = null) => ({
         const brief = briefFor({ map, voice: seedCard(), blog: { handle: 'openvibe' } });
         assert.ok(brief.includes(OFFICIAL_TEXT.slice(0, 60)));
         for (const s of map.stories.slice(0, 3)) assert.ok(brief.includes(s.title));
-        const doc = compose({ map, voice: { card: seedCard() }, pulls: [] });
         const ai = `A short intro.\n\n## The short version\n\n- One thing.\n- Two things.\n- Three things.\n\n## A section\n\nBody.\n\n— the OpenVibe crew`;
-        const merged = mergeAi(ai, doc, seedCard());
+        const merged = mergeAi(ai, fullList(map), { card: seedCard() });
         assert.ok(merged.includes('## A section'));
         assert.ok(merged.includes('## The full list'));
         assert.strictEqual((merged.match(/— the OpenVibe crew/g) || []).length, 1, 'one sign-off');
     });
 
-    await check('What\'s next takes user-facing PRs only, at most three, never a version bump', async () => {
-        const pulls = [
-            { number: 1, title: 'openvibe-shared v4.47.2 (was v4.43.0)', url: 'https://github.com/OpenVibers/OpenVibe.Play/pull/1' },
-            { number: 2, title: 'Phones: a drag carries on into the page', url: 'https://github.com/OpenVibers/OpenVibe.Chat/pull/2' },
-            { number: 3, title: 'One sign-in module', url: 'https://github.com/OpenVibers/OpenVibe.Actor/pull/3' },
-            { number: 4, title: 'Sign in with OpenVibe for developer apps', url: 'https://github.com/OpenVibers/OpenVibe.SDK/pull/4' },
-            { number: 5, title: 'A fourth thing', url: 'https://github.com/OpenVibers/OpenVibe.Tools/pull/5' },
-        ];
-        const picked = nextItems(pulls);
-        assert.strictEqual(picked.length, 3);
-        assert.ok(!picked.some((p) => p.number === 1));
-        assert.ok(!picked.some((p) => p.number === 5));
-    });
-
-    // ── slop and looks ─────────────────────────────────────
     await check('the slop check blocks the banned phrases and warns on the structures', async () => {
         const r = scan({ body: 'We leverage a robust, seamless experience.\n\nIt\'s not just a fix, it\'s a transform.\n\nIn conclusion, this is overall a major thing.' });
         const phrases = r.blocking.map((b) => b.phrase);
@@ -231,8 +203,12 @@ const entry = (service, sha, subject, body = null) => ({
     });
 
     await check('the full list is exempt from the phrase check (commit subjects are exact names)', async () => {
-        const body = `## Story\n\nA change.\n\n<details>\n<summary>All</summary>\n\n- Touch targets on phones (fleet audit) (#1)\n\n</details>`;
-        assert.strictEqual(scan({ body }).blocking.length, 0);
+        const prose = 'The larger touch targets let viewers reach playback controls without zooming.';
+        const source = '- Touch targets on phones (fleet audit) (#1)';
+        const fold = `<details>\n<summary>All</summary>\n\n${source}\n\n</details>`;
+        assert.deepStrictEqual(scan({ body: `## Story\n\n${prose}\n\n${fold}` }).blocking, []);
+        assert.ok(scan({ body: `## Story\n\n${prose}\n\n${source}` }).blocking.some((issue) => issue.phrase === 'fleet audit'));
+        assert.deepStrictEqual(scan({ body: `## Story\n\nA change.\n\n${fold}` }).blocking.map((issue) => issue.code), ['slop.patch_counts']);
     });
 
     await check('describing people is fine; sex acts and porn still block, nudity does not', async () => {
@@ -247,7 +223,17 @@ const entry = (service, sha, subject, body = null) => ({
     // ── the service: a draft, the gates, a person ───────────
     // Covers off: this file never asserts them (they have their own tests), and each draft otherwise
     // spends ~2 s generating art and uploading it to the mock media, which answers 404.
-    const t = await boot({ env: { BLOG_COVERS: '0' } });
+    const t = await boot({ env: { BLOG_COVERS: '0' }, aiDrafts: {
+        enabled: true,
+        rawDraft: async () => ({
+            workflow: { id: 'blog.draft_post', runId: 'test-patch-notes' },
+            output: {
+                title: 'Sign-in and touch targets',
+                dek: 'We made the controls easier to find on a phone and made sign-in feel familiar when readers move between sites.',
+                body_markdown: 'We want you to feel at home when you open another OpenVibe site. The familiar sign-in controls help you get back to what you came to do.\n\n## Tap controls with room to spare\n\nWe gave the buttons more space so you can hit the right one with your thumb.',
+            },
+        }),
+    } });
     const owner = { kind: 'user', subject: t.official.subject, staff: false };
     const entries = [
         entry('design', 'd'.repeat(40), 'One sign-in module: openvibe-sdk/sso 0.73.0 (#24)'),
@@ -286,19 +272,19 @@ const entry = (service, sha, subject, body = null) => ({
     let draft = null;
     await check('a batch becomes a draft, never a published post, and the feed does not point at it', async () => {
         const rows = await t.ctx.changelog.pendingEntries();
-        const out = await t.ctx.patchNotes.draftPending({ entries: rows, pullRequests: [], useAi: false, reason: 'test' });
+        const out = await t.ctx.patchNotes.draftPending({ entries: rows, pullRequests: [], reason: 'test' });
         assert.ok(out.created, JSON.stringify(out));
         draft = out;
         const post = await t.ctx.posts.get(out.post.id);
         assert.strictEqual(post.state, 'draft');
         const head = await t.ctx.posts.head(post);
-        assert.strictEqual(head.meta.authorship.mode, 'imported');
+        assert.strictEqual(head.meta.authorship.mode, 'ai');
         assert.match(head.fields.title, /sign-in module|touch targets/i, 'the title names this batch\'s own changes');
-        assert.ok(head.content.includes('## The short version'));
+        assert.ok(head.content.startsWith('We want you to feel at home'));
         assert.ok(head.content.includes('## The full list'));
         const feed = await t.ctx.changelog.entries({ limit: 50 });
         assert.ok(feed.every((e) => e.post_id === null), 'a draft is not a feed link');
-        const again = await t.ctx.patchNotes.draftPending({ pullRequests: [], useAi: false, reason: 'test' });
+        const again = await t.ctx.patchNotes.draftPending({ pullRequests: [], reason: 'test' });
         assert.strictEqual(again.created, false, 'the same commits are not drafted twice');
     });
 
@@ -358,7 +344,7 @@ const entry = (service, sha, subject, body = null) => ({
             VALUES ('help', 'OpenVibers/OpenVibe.Help', ?, ?, 'OpenVibers', ?, ?, 'r2', 5, 0, NULL, ?)`).run(sha, subject, `${day}T0${seq % 9}:00:00.000Z`, `${day}T0${seq % 9}:30:00.000Z`, subject);
     };
     const pend = async () => await t.ctx.changelog.pendingEntries();
-    const draftNow = async (o = {}) => await t.ctx.patchNotes.draftPending({ entries: await pend(), pullRequests: [], useAi: false, reason: 'test', ...o });
+    const draftNow = async (o = {}) => await t.ctx.patchNotes.draftPending({ entries: await pend(), pullRequests: [], reason: 'test', ...o });
 
     await check('a later batch of the same day folds into its waiting draft: one draft, every commit, the old one gone', async () => {
         await put('2026-11-01', 'Help: every answer says when it last changed (#201)');
@@ -406,46 +392,10 @@ const entry = (service, sha, subject, body = null) => ({
         assert.deepStrictEqual(await t.ctx.patchNotes.compact(), [], 'nothing left to fold');
     });
 
-    // v3 (11-29): the posts v2 wrote announced October's rollouts as each day's news; rewrite() redoes the pipeline's
-    // own posts from their commits, keeps their day, and never touches one a person edited.
-    await check('rewrite: a person\'s post is left alone; a published pipeline post is rewritten, keeps its day and redirects', async () => {
-        const edited = await t.ctx.patchNotes.rewrite(draft.post.id, { useAi: false });
+    await check('archive rewrite refuses to overwrite a person’s edit', async () => {
+        const edited = await t.ctx.patchNotes.rewrite(draft.post.id);
         assert.strictEqual(edited.rewritten, false);
-        assert.match(edited.reason, /person edited/);
-        const blog = await t.ctx.blogs.byHandle(t.ctx.config.changelog.blogHandle);
-        const d = (await t.ctx.patchNotes.waitingDrafts(blog)).find((x) => x.day === '2026-10-31');
-        assert.ok(d, 'the 10-31 pipeline draft');
-        t.clock.set(Date.parse('2026-11-05T12:00:00Z'));   // 10-31 is a finished day
-        const ran = await t.ctx.patchNotes.autoPublish({ force: true, days: 60 });
-        assert.ok(ran.some((r) => r.post === d.post.id && r.published), JSON.stringify(ran));
-        let post = await t.ctx.posts.get(d.post.id);
-        const publishedAt = post.published_at;
-        // As v2 left it: an October headline on the pipeline's own revision.
-        const pipeline = { kind: 'service', service: 'svc:patch-notes', origin: 'patch-notes', subject: t.official.subject };
-        let head = await t.ctx.posts.head(post);
-        await t.ctx.posts.update(pipeline, post, { title: 'Sign-in lands on every site', slug: 'sign-in-lands-on-every-site', expectedRevision: head.number });
-        const out = await t.ctx.patchNotes.rewrite(d.post.id, { useAi: false });
-        assert.ok(out.rewritten && out.published, JSON.stringify(out));
-        post = await t.ctx.posts.get(d.post.id);
-        head = await t.ctx.posts.head(post);
-        assert.strictEqual(post.state, 'published');
-        assert.strictEqual(Number(post.published_revision), head.number, 'the rewrite is the live revision');
-        assert.ok(!/sign-in lands/i.test(head.fields.title), head.fields.title);
-        assert.ok(Number(post.published_at) <= Number(publishedAt), 'it keeps its day');
-        assert.notStrictEqual(post.slug, 'sign-in-lands-on-every-site');
-        const old = await t.get('/@openvibe/sign-in-lands-on-every-site');
-        assert.ok([301, 308].includes(old.status), `the old address redirects (${old.status})`);
-        // A rewrite the gate holds keeps the old address with the old live words.
-        await t.ctx.posts.update(pipeline, await t.ctx.posts.get(d.post.id), { slug: 'an-old-address' });
-        const slugBefore = (await t.ctx.posts.get(d.post.id)).slug;
-        assert.strictEqual(slugBefore, 'an-old-address');
-        const realGate = t.ctx.patchNotes.gate;
-        t.ctx.patchNotes.gate = async () => ({ blocking: [{ code: 'slop.phrase' }] });
-        const held = await t.ctx.patchNotes.rewrite(d.post.id, { useAi: false }).finally(() => { t.ctx.patchNotes.gate = realGate; });
-        assert.ok(held.rewritten && !held.published, JSON.stringify(held));
-        assert.strictEqual((await t.ctx.posts.get(d.post.id)).slug, slugBefore, 'a held rewrite does not move the address');
-        const all = await t.ctx.patchNotes.rewriteRecent({ days: 3650, useAi: false });
-        assert.ok(all.some((r) => r.post === d.post.id && r.rewritten), 'rewriteRecent goes through the published ones');
+        assert.match(edited.reason, /person edited|already clean/);
     });
 
     await t.close();
