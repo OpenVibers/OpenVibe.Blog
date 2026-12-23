@@ -283,6 +283,8 @@ html[data-theme-mode=light] .ovdb-sec-panel :is(img, video, th, td) { border-col
 html[data-theme-mode=light] .ovdb-sec-panel :is(code, details, blockquote) { background: var(--bg-tertiary); }
 /* Theme ink, not the part's hue: 4.5:1 at any hue (#618); the bar keeps the hue. */
 html[data-theme-mode=light] .ovdb-sec-panel blockquote strong:only-child { color: var(--text-primary); }
+/* The words under a recording sit in the player's own card: no second box behind them. */
+.ovdb-sec-panel .ov-audio .ov-audio-words { background: none; }
 .bh-artcards.ovdb-grid { margin-top: 8px; }
 .bh-tabs { gap: 8px; }
 .bh-tabs a { border-radius: 3px; border-color: transparent; background: color-mix(in srgb, var(--bg-secondary, #121826) 80%, #000); color: var(--text-secondary, #96a7c2); font: 900 15px/1 'OV Brand', 'Nunito', system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
