@@ -324,22 +324,25 @@ async function createApp(opts = {}) {
             ...require('openvibe-shared/agent-layer').agentManifest(require('./agent-descriptor')),
             skills: [{ name: 'Draft my project’s devblog', url: `${config.baseUrl}/skills/devblog.json`, task: 'blog.devblog.write', workflow: 'content.devblog', result: 'draft' }],
         }));
+        const agentPages = require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname });
         require('openvibe-shared/agent-layer').mount(agentRouter, {
             descriptor: require('./agent-descriptor'),
-            render: require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname }).renderPublicPage,
+            render: agentPages.renderPublicPage,
         });
+        // A twin keeps its page's cache policy, redirects included (server/agent-pages.js twinGate).
+        const twinGate = agentPages.twinGate(agentRouter);
         app.use((req, res, next) => {
             // The manifest and MCP card exactly: the rest of /.well-known/ (security.txt) belongs to the app.
             if (['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp'].includes(req.path)) return agentRouter(req, res, next);
             if (String(req.path || '').endsWith('.md') || (req.query && req.query.format === 'markdown')
-                || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
+                || req.accepts(['html', 'text/markdown']) === 'text/markdown') return twinGate(req, res, next);
             return next();
         });
     }
     app.use('/write', rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHeaders: false }), createEditorRoutes({ ...ctx, publicRoutes }));
     app.use(publicRoutes.router);
     // A short link (12-17): /<slug> an admin set on a post, answered only after every real route above has passed.
-    app.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/, async (req, res, next) => {
+    app.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/i, async (req, res, next) => {
         let to = null;
         try { to = await shortLinks.resolve(req.params[0]); } catch { to = null; }
         if (!to) return next();

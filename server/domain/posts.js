@@ -27,6 +27,7 @@ const blocks = require('openvibe-publishing/blocks');
 const { ApiError } = require('../http/errors');
 const { actorRef, canPublish } = require('./publication');
 const reviewKind = require('./review-kind');
+const erasureGuard = require('./erasure-guard');
 const { checkCapability, CAPABILITIES } = require('../auth/capabilities');
 
 /**
@@ -295,6 +296,24 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
 
     // Patch notes v2 (server/patch-notes/index.js): refuses a publish the reviewer's checks block.
     let publishGate = null;
+    async function validatePublication(post, rev) {
+        const { tags } = await publication.termsOf(post);
+        const series = post.series_id ? await blogs.seriesById(post.series_id) : null;
+        const patchNotes = [...tags, series?.title].some((label) => /^patch[\s_-]+notes$/i.test(String(label || '').trim()));
+        const template = require('../patch-notes/slop').templateIssues({ title: rev.fields.title, dek: rev.fields.summary, body: rev.content }, { patchNotes });
+        if (template.length) throw new ApiError(409, 'post.patch_template', template[0].message);
+        await devblogReview(post, rev);
+        const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));
+        if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} is AI-generated and needs a person's or the AI editor's approval (${ok.reason})`);
+        if (publishGate) {
+            const gate = await publishGate(post, rev);
+            if (gate && gate.blocking && gate.blocking.length) {
+                const codes = [...new Set(gate.blocking.map((b) => b.code))].join(', ');
+                throw new ApiError(409, 'post.patch_notes_blocked', `This Patch notes draft has ${gate.blocking.length} blocking problem${gate.blocking.length === 1 ? '' : 's'} (${codes}). Fix them, or have the editor override a banned phrase with a reason, then publish.`);
+            }
+        }
+    }
+
     function setPublishGate(fn) { publishGate = typeof fn === 'function' ? fn : null; }
 
     async function devblogReview(post, rev) {
@@ -309,14 +328,27 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
      */
     async function recordReceipt({ post, blog, event, decision }, actor) {
         const by = actorRef(actor);
+        // A person whose account was erased while this publish was in flight: the receipt keeps the kind, not the name,
+        // as their erasure leaves it (erasure-guard; checked after the post's row lock).
+        const name = by.type === 'user' && await erasureGuard.isErased(db, by.id) ? null : by.id;
         const cover = (await api.coversOf([post.id])).get(post.id) || null;
         const { rows } = await db.prepare(`INSERT INTO blog_publication_receipts (post_id, revision, url, visibility, public, event_id, event_visibility,
                 publisher_kind, published_by, cover_media_id, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`).run(
             post.id, post.published_revision, publication.postUrl(blog, post), post.visibility,
             post.visibility === 'public' && Boolean(decision && decision.listable),
             event ? event.event_id : null, event ? event.visibility : null,
-            by.type === 'user' ? 'person' : 'service', by.id, cover, Number(post.published_at));
+            by.type === 'user' ? 'person' : 'service', name, cover, Number(post.published_at));
         return receiptDto(rows[0]);
+    }
+
+    /**
+     * The person who scheduled a job, as the receipt's publisher; null (the Blog service) when none is on record or their
+     * account was erased. Read in the publish's own transaction, right before its receipt is written.
+     */
+    async function scheduledBy(jobId) {
+        const row = await db.prepare('SELECT scheduled_by FROM blog_schedule_requesters WHERE job_id = ?').get(jobId);
+        if (!row || !row.scheduled_by || await erasureGuard.isErased(db, row.scheduled_by)) return null;
+        return { type: 'user', id: row.scheduled_by };
     }
 
     /** The receipt of the publication a published post shows now, read in the caller's transaction. */
@@ -330,8 +362,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         VISIBILITIES, MEDIA_ROLES,
 
         get: async (id) => await q.byId.get(String(id || '')) || null,
-        bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '')) || null,
-        deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '')) || null,
+        // Stored slugs are lowercase (slugify + the editor pattern); lookups ignore case so a
+        // custom address typed/pasted in any case still resolves (the public layer 301s to the
+        // canonical spelling — see resolvePost).
+        bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
+        deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
         blogOf,
 
         /** Must exist and not be deleted, else 404. */
@@ -547,7 +582,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
          */
         // at (11-29): when the post counts as published, for the pipeline's own posts only (auto-publish dates a day's
         // update to that day); never later than now. The HTTP routes never pass it.
-        async applyPublish(postId, revisionNumber, actor, { traceparent, at } = {}) {
+        // jobId (a due scheduled publish): its receipt names the person who scheduled that job, read in this transaction.
+        async applyPublish(postId, revisionNumber, actor, { traceparent, at, jobId = null } = {}) {
             return await store.tx(async () => {
                 const post = await db.prepare('SELECT * FROM blog_posts WHERE id = ? FOR UPDATE').get(postId);
                 if (!post || post.state === 'deleted') throw new ApiError(409, 'post.deleted', 'The post was deleted');
@@ -558,16 +594,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     return { changed: false, post: cur, receipt: await currentReceipt(cur) };
                 };
                 if (post.state === 'published' && post.published_revision === rev.number) return await unchanged();
-                await devblogReview(post, rev);
-                const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));
-                if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} is AI-generated and needs a person's or the AI editor's approval before it can be published (${ok.reason})`);
-                if (publishGate) {
-                    const gate = await publishGate(post, rev);
-                    if (gate && gate.blocking && gate.blocking.length) {
-                        const codes = [...new Set(gate.blocking.map((b) => b.code))].join(', ');
-                        throw new ApiError(409, 'post.patch_notes_blocked', `This Patch notes draft has ${gate.blocking.length} blocking problem${gate.blocking.length === 1 ? '' : 's'} (${codes}). Fix them, or have the editor override a banned phrase with a reason, then publish.`);
-                    }
-                }
+                await validatePublication(post, rev);
                 const before = await publication.beforeChange(await blogOf(post), post);
                 const now = store.now();
                 const when = Number.isFinite(at) && at > 0 && at < now ? at : now;
@@ -580,7 +607,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 if (sharing) await sharing.syncAudience(post.id, post.visibility);
                 // Dated more than two days back: published quietly (no product event; publication.afterChange).
                 const out = await publication.afterChange(before, post.id, { actor, traceparent, quiet: now - when > 2 * 86400000 });
-                const receipt = await recordReceipt(out, actor);
+                const receipt = await recordReceipt(out, (jobId && await scheduledBy(jobId)) || actor);
                 return { changed: true, post: out.post, receipt };
             });
         },
@@ -642,15 +669,22 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const rev = action === 'publish' ? (revision ? await store.revisions.get(post.id, parseInt(revision, 10)) : await store.revisions.head(post.id)) : null;
             if (action === 'publish') {
                 if (!rev) throw new ApiError(404, 'revision.not_found', 'No such revision');
-                await devblogReview(post, rev);
-                const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));
-                if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} needs a person's or the AI editor's approval before it can be scheduled (${ok.reason})`);
+                await validatePublication(post, rev);
             }
             return await store.tx(async () => {
                 const { job, created } = await store.scheduler.schedule({ entityId: post.id, action, runAt: t, revision: rev ? rev.number : null });
                 const cur = await q.byId.get(post.id);
                 if (action === 'publish' && (cur.state === 'draft' || cur.state === 'unpublished')) {
                     await db.prepare("UPDATE blog_posts SET state = 'scheduled', updated_at = ? WHERE id = ?").run(store.now(), post.id);
+                }
+                // The receipt of a due publish names the person who made the job. Only the request that made it says who:
+                // a repeat of an existing job (whoever sends it) never adds or changes a name, so a job made by the
+                // service, or before this record existed, stays the service's. Not a person erased meanwhile
+                // (erasure-guard, after the post's row lock).
+                const by = actorRef(viewer);
+                if (created && action === 'publish' && by.type === 'user' && !await erasureGuard.isErased(db, by.id)) {
+                    await db.prepare('INSERT INTO blog_schedule_requesters (job_id, scheduled_by, created_at) VALUES (?, ?, ?) ON CONFLICT (job_id) DO NOTHING')
+                        .run(job.id, by.id, store.now());
                 }
                 return { job, created, post: await q.byId.get(post.id) };
             });
@@ -675,7 +709,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const summary = await store.scheduler.runDue({
                 worker,
                 handler: async (job) => (job.action === 'publish'
-                    ? (await api.applyPublish(job.entityId, job.revision, null)).changed
+                    ? (await api.applyPublish(job.entityId, job.revision, null, { jobId: job.id })).changed
                     : (await api.applyUnpublish(job.entityId, null)).changed),
             });
             for (const job of summary.failed) {

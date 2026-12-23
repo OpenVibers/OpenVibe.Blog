@@ -34,13 +34,31 @@ const { boot, check, done } = require('./helpers/boot');
         assert.strictEqual(seen.json().short_link.slug, 'example123');
     });
 
-    await check('/example123 redirects to the post', async () => {
-        const r = await t.get('/example123');
-        assert.strictEqual(r.status, 302, r.text.slice(0, 200));
-        assert.strictEqual(new URL(r.headers.get('location'), t.base).pathname, postPath);
-        assert.match(r.headers.get('cache-control'), /(?:^|,\s*)no-store(?:,|$)/);
-        const slash = await t.get('/example123/');
-        assert.strictEqual(slash.status, 302, 'a trailing slash works too');
+    await check('/example123 redirects to the post in either case', async () => {
+        for (const method of ['GET', 'HEAD']) {
+            for (const path of ['/example123', '/Example123/']) {
+                const r = await t.get(path, { method });
+                assert.strictEqual(r.status, 302, `${method} ${path}`);
+                assert.strictEqual(new URL(r.headers.get('location'), t.base).pathname, postPath);
+                assert.match(r.headers.get('cache-control'), /(?:^|,\s*)no-store(?:,|$)/);
+            }
+        }
+    });
+
+    await check('the short link\'s Markdown twin moves with it and keeps its private, no-store policy', async () => {
+        const twins = [['.md', {}], ['?format=markdown', {}], ['', { accept: 'text/markdown' }]];
+        for (const method of ['GET', 'HEAD']) {
+            for (const alias of ['/example123', '/Example123']) {
+                for (const [suffix, headers] of twins) {
+                    const label = `${method} ${alias}${suffix} ${JSON.stringify(headers)}`;
+                    const r = await t.get(alias + suffix, { method, headers });
+                    assert.strictEqual(r.status, 302, label);
+                    assert.strictEqual(r.headers.get('location'), `${postPath}.md`, label);
+                    assert.strictEqual(r.headers.get('cache-control'), 'private, no-store', label);
+                    assert.match(String(r.headers.get('vary')), /\bAccept\b/, label);
+                }
+            }
+        }
     });
 
     await check('the same short link stops redirecting after access is revoked or its blog is suspended', async () => {
@@ -51,9 +69,11 @@ const { boot, check, done } = require('./helpers/boot');
         const setStatus = (status) => db.prepare('UPDATE blogs SET status = ? WHERE id = ?').run(status, post.blog_id);
         const setVisibility = (visibility) => db.prepare('UPDATE blog_posts SET visibility = ? WHERE id = ?').run(visibility, postId);
         const expectHidden = async (as, reason) => {
-            const response = await t.get('/example123', { as });
-            assert.strictEqual(response.status, 404, reason);
-            assert.strictEqual(response.headers.get('location'), null, reason);
+            for (const path of ['/example123', '/Example123', '/Example123.md']) {
+                const response = await t.get(path, { as });
+                assert.strictEqual(response.status, 404, reason);
+                assert.strictEqual(response.headers.get('location'), null, reason);
+            }
         };
         try {
             assert.strictEqual(post.visibility, 'public');
@@ -83,15 +103,17 @@ const { boot, check, done } = require('./helpers/boot');
     });
 
     await check('the site\'s own addresses, bad slugs and taken slugs are refused', async () => {
-        const reserved = await t.get(`/api/v1/posts/${postId}/short-link`, { as: boss, method: 'PUT', json: { slug: 'write' } });
-        assert.strictEqual(reserved.status, 409, reserved.text);
+        for (const slug of ['write', 'Write']) {
+            const reserved = await t.get(`/api/v1/posts/${postId}/short-link`, { as: boss, method: 'PUT', json: { slug } });
+            assert.strictEqual(reserved.status, 409, reserved.text);
+        }
         const bad = await t.get(`/api/v1/posts/${postId}/short-link`, { as: boss, method: 'PUT', json: { slug: '../admin' } });
         assert.strictEqual(bad.status, 422, bad.text);
         const other = await t.get('/api/v1/blogs/writer/posts', { as: writer, json: { title: 'Second', body: 'Two.' } });
         const taken = await t.get(`/api/v1/posts/${other.json().post.id}/short-link`, { as: boss, method: 'PUT', json: { slug: 'example123' } });
         assert.strictEqual(taken.status, 409, taken.text);
         const docs = await t.get('/docs/api');
-        assert.notStrictEqual(docs.status, 302, 'a real page is never a short link');
+        assert.strictEqual(docs.status, 200, 'a real page is never a short link');
     });
 
     await check('an unpublished post\'s short link answers nothing, and a removed one is gone', async () => {

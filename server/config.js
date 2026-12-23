@@ -66,8 +66,7 @@ function load(env = process.env) {
             tag: env.CHANGELOG_AI_TAG !== 'off',
         },
         // Patch notes v2 (server/patch-notes/): how many workstreams get an H2, and how many published posts the AI
-        // prompt gets as voice samples. The draft is always a draft; CHANGELOG_AI_DRAFT=off skips the AI prose and
-        // writes the deterministic one.
+        // prompt gets as voice samples. CHANGELOG_AI_DRAFT=off leaves the changes pending for a writer.
         patchNotes: {
             maxStories: Math.max(2, Math.min(8, int(env.BLOG_PATCH_NOTES_STORIES, 6))),
             samples: Math.max(0, Math.min(4, int(env.BLOG_PATCH_NOTES_SAMPLES, 2))),
