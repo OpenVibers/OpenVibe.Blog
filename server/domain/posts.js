@@ -351,6 +351,20 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         return { type: 'user', id: row.scheduled_by };
     }
 
+    /**
+     * A due scheduled publish: may the person who made the job still publish this post on this blog? Their membership
+     * now (owner or editor, or the author of their own post on an active blog), never the role they had when they
+     * scheduled it. A Network role from their sign-in (staff, editorial) cannot be proven while they are away, so it
+     * does not count here. A job with no person on record (made by the service, before people were recorded, or the
+     * name erased) runs as before. Read in the publish's own transaction, after the post's row lock.
+     */
+    async function scheduleStillAllowed(jobId, post) {
+        const row = await db.prepare('SELECT scheduled_by FROM blog_schedule_requesters WHERE job_id = ?').get(jobId);
+        if (!row || !row.scheduled_by) return true;
+        const person = { kind: 'user', subject: row.scheduled_by, staff: false, editorial: false };
+        return await access.canWrite(store, person, await blogOf(post), 'publish', post);
+    }
+
     /** The receipt of the publication a published post shows now, read in the caller's transaction. */
     async function currentReceipt(post) {
         if (!post || post.state !== 'published') return null;
@@ -594,6 +608,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     return { changed: false, post: cur, receipt: await currentReceipt(cur) };
                 };
                 if (post.state === 'published' && post.published_revision === rev.number) return await unchanged();
+                // Lost the right since scheduling (removed, made a lesser role, the blog suspended): the post stays
+                // non-public, and after the job's retries it goes back to draft with blog.schedule.failed (runScheduled).
+                if (jobId && !await scheduleStillAllowed(jobId, post)) {
+                    throw new ApiError(403, 'schedule.publisher_forbidden', 'The person who scheduled this publish can no longer publish on this blog');
+                }
                 await validatePublication(post, rev);
                 const before = await publication.beforeChange(await blogOf(post), post);
                 const now = store.now();
@@ -703,7 +722,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
 
         /**
          * Worker step: claim and run due jobs. A failed job (after its retries) emits
-         * blog.schedule.failed and returns a scheduled post to draft.
+         * blog.schedule.failed and returns a scheduled post to draft. That includes a publish whose scheduler can no
+         * longer publish on the blog (applyPublish, scheduleStillAllowed).
          */
         async runScheduled(worker) {
             const summary = await store.scheduler.runDue({

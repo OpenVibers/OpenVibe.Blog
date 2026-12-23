@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A due scheduled publish checks who scheduled it** (plan card 34, SRC-04). Before the job publishes, the person
+  who scheduled it must still be able to publish that post on that blog, by their membership at that moment (a
+  sign-in role such as staff can't be proven then and doesn't count). Removed, made an author of someone else's post,
+  or the blog suspended: the post stays non-public, and after the job's retries it is a draft again with
+  `blog.schedule.failed`. A job with no person on record runs as before. `server/domain/posts.js`;
+  `test/schedule-authority.test.js`.
 - **A post's parts follow a light theme** (plan 133, UI note #2628). Under Bright, Daylight or any light theme the
   devblog parts' floor, prose panel, links, headings and quotes take the theme's colours instead of the dark slab;
   dark themes look as before. `public/css/blog.css`; `test/devblog-light-panels-chrome.test.js`.
