@@ -100,6 +100,137 @@ const MIN = 60 * 1000;
         }
     });
 
+    // Two ticks: the first runs the job once; then the retries run out (or it is done).
+    const dueAndRunOut = async () => { t.clock.advance(11 * MIN); await runOut(); };
+    const editor = async (name) => {
+        const u = t.network.addUser(name);
+        assert.strictEqual((await t.get(`/api/v1/blogs/ann/members/${u.subject}`, { method: 'PUT', as: ann, json: { role: 'editor' } })).status, 200);
+        return u;
+    };
+
+    await check('an editor removed and then their account erased: the post still never goes public', async () => {
+        const eve = await editor('eve');
+        const p = await mk('Removed then erased');
+        assert.strictEqual((await scheduleAt(p.id, eve, t.clock.now() + 10 * MIN)).status, 201);
+        assert.strictEqual((await t.get(`/api/v1/blogs/ann/members/${eve.subject}`, { method: 'DELETE', as: ann })).status, 200);
+        await t.ctx.accountData.erase([eve.subject]);
+        await dueAndRunOut();
+        assert.strictEqual((await failedFor(p.id)).length, 1, 'blog.schedule.failed');
+        assert.strictEqual((await t.ctx.posts.get(p.id)).state, 'draft');
+        await nonPublic(p.id, '/@ann/removed-then-erased');
+    });
+
+    await check('an editor whose account is erased while their schedule is being made: that job never publishes either', async () => {
+        const fred = await editor('fred');
+        const p = await mk('Erased while scheduling');
+        const real = t.ctx.store.scheduler.schedule;
+        t.ctx.store.scheduler.schedule = async (...args) => { await t.ctx.accountData.erase([fred.subject]); return await real(...args); };
+        let s;
+        try { s = await scheduleAt(p.id, fred, t.clock.now() + 10 * MIN); } finally { t.ctx.store.scheduler.schedule = real; }
+        assert.strictEqual(s.status, 201, s.text);
+        await dueAndRunOut();
+        assert.strictEqual((await failedFor(p.id)).length, 1);
+        await nonPublic(p.id, '/@ann/erased-while-scheduling');
+    });
+
+    await check('the owner sets the same time again after removing the editor who set it: the post publishes, named after the owner', async () => {
+        const gus = await editor('gus');
+        const p = await mk('Owner sets it again');
+        const at = t.clock.now() + 10 * MIN;
+        const first = await scheduleAt(p.id, gus, at);
+        assert.strictEqual(first.status, 201);
+        assert.strictEqual((await t.get(`/api/v1/blogs/ann/members/${gus.subject}`, { method: 'DELETE', as: ann })).status, 200);
+        const again = await scheduleAt(p.id, ann, at);
+        assert.ok(again.status < 300, again.text);
+        assert.strictEqual(again.json().post.state, 'scheduled');
+        // A double click by the owner is still one job.
+        const twice = await scheduleAt(p.id, ann, at);
+        assert.deepStrictEqual([twice.json().job.id, twice.json().created], [again.json().job.id, false]);
+        await dueAndRunOut();
+        assert.strictEqual((await t.ctx.posts.get(p.id)).state, 'published');
+        assert.deepStrictEqual(await failedFor(p.id), []);
+        const receipts = (await t.get(`/api/v1/posts/${p.id}/receipts`, { as: ann })).json().receipts;
+        assert.deepStrictEqual(receipts.map((r) => r.published_by), [{ kind: 'person', id: ann.subject }]);
+    });
+
+    await check('a repeat by someone who may not publish now never takes over a job that still runs', async () => {
+        const hal = await editor('hal');
+        const p = await mk('Repeat keeps the maker');
+        const at = t.clock.now() + 10 * MIN;
+        const first = await scheduleAt(p.id, ann, at);
+        assert.strictEqual(first.status, 201);
+        const again = await scheduleAt(p.id, hal, at);
+        assert.deepStrictEqual([again.json().job.id, again.json().created], [first.json().job.id, false]);
+        await dueAndRunOut();
+        const receipts = (await t.get(`/api/v1/posts/${p.id}/receipts`, { as: ann })).json().receipts;
+        assert.deepStrictEqual(receipts.map((r) => r.published_by), [{ kind: 'person', id: ann.subject }]);
+    });
+
+    await check('a Network admin with no membership cannot schedule a publish on the official blog that would fail when due', async () => {
+        const admin = t.network.addUser('admin', { role: 'admin' });
+        const r = await t.get('/api/v1/blogs/openvibe/posts', { as: t.official, json: { title: 'Official schedule', body: LONG } });
+        assert.strictEqual(r.status, 201, r.text);
+        const p = r.json().post;
+        const s = await scheduleAt(p.id, admin, t.clock.now() + 10 * MIN);
+        assert.strictEqual(s.status, 403, s.text);
+        assert.strictEqual(s.json().code, 'schedule.publisher_forbidden');
+        assert.strictEqual((await t.ctx.posts.get(p.id)).state, 'draft', 'nothing scheduled');
+        assert.deepStrictEqual(await t.ctx.posts.pendingJobs(p), []);
+        // They can still publish it now, and a member of the official blog can still schedule it.
+        assert.strictEqual((await scheduleAt(p.id, t.official, t.clock.now() + 10 * MIN)).status, 201);
+        await dueAndRunOut();
+        assert.strictEqual((await t.ctx.posts.get(p.id)).state, 'published');
+    });
+
+    await check('a schedule a service made for a person (X-OV-Origin ai) is checked against that person when due', async () => {
+        const ivy = await editor('ivy');
+        const svc = t.network.serviceToken('helper', ['blog.post.schedule', 'blog.post.read']);
+        const p = await mk('Made by a service for a person');
+        const s = await t.get(`/api/v1/posts/${p.id}/schedule`, { as: svc, headers: { 'X-OV-Origin': 'ai', 'X-OV-Subject': ivy.subject }, json: { at: new Date(t.clock.now() + 10 * MIN).toISOString(), revision: 1 } });
+        assert.strictEqual(s.status, 201, s.text);
+        assert.strictEqual((await t.get(`/api/v1/blogs/ann/members/${ivy.subject}`, { method: 'DELETE', as: ann })).status, 200);
+        await dueAndRunOut();
+        assert.strictEqual((await failedFor(p.id)).length, 1);
+        await nonPublic(p.id, '/@ann/made-by-a-service-for-a-person');
+    });
+
+    await check('a row made before acting_subject existed is checked against scheduled_by', async () => {
+        const jo = await editor('jo');
+        const kept = await mk('Old row kept');
+        const gone = await mk('Old row removed');
+        const at = t.clock.now() + 10 * MIN;
+        const a = await scheduleAt(kept.id, ann, at);
+        const b = await scheduleAt(gone.id, jo, at);
+        const { db } = t.ctx.store;
+        for (const s of [a, b]) await db.prepare('UPDATE blog_schedule_requesters SET acting_subject = NULL WHERE job_id = ?').run(s.json().job.id);
+        assert.strictEqual((await t.get(`/api/v1/blogs/ann/members/${jo.subject}`, { method: 'DELETE', as: ann })).status, 200);
+        await dueAndRunOut();
+        assert.strictEqual((await t.ctx.posts.get(kept.id)).state, 'published');
+        assert.strictEqual((await failedFor(gone.id)).length, 1);
+        await nonPublic(gone.id, '/@ann/old-row-removed');
+    });
+
+    await check('a failed lookup of who scheduled it is never read as "allowed": the job retries and nothing goes public', async () => {
+        const p = await mk('Lookup fails');
+        assert.strictEqual((await scheduleAt(p.id, ann, t.clock.now() + 10 * MIN)).status, 201);
+        t.clock.advance(11 * MIN);
+        const { db } = t.ctx.store;
+        const real = db.prepare;
+        db.prepare = function (sql) {
+            if (/FROM blog_schedule_requesters/.test(sql) && /acting_subject/.test(sql)) throw new Error('database unavailable');
+            return real.call(this, sql);
+        };
+        let tick;
+        try { tick = await t.ctx.worker.scheduleTick(); } finally { db.prepare = real; }
+        assert.strictEqual(tick.done.length, 0, JSON.stringify(tick));
+        assert.strictEqual((await t.ctx.posts.get(p.id)).state, 'scheduled');
+        await nonPublic(p.id, '/@ann/lookup-fails');
+        // The database answers again: the next attempt publishes.
+        t.clock.advance(MIN);
+        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 1);
+        assert.strictEqual((await t.ctx.posts.get(p.id)).state, 'published');
+    });
+
     await t.close();
     done();
 })();

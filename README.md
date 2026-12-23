@@ -90,8 +90,9 @@ Other tables in the same database:
     published" as the effect).
   - `blog.schedule.failed` when a job gives up.
   - When a scheduled publish is due, the person who scheduled it must still be able to publish that
-    post on that blog (their membership then). If they can't, the post stays non-public and the job
-    ends in `blog.schedule.failed`.
+    post on that blog (their membership then; also when a service scheduled it for them). If they
+    can't, or their account was erased since, the post stays non-public and the job ends in
+    `blog.schedule.failed`. Scheduling a publish needs that membership too.
 - **Organizing:**
   - Author pages, both per blog and network-wide.
   - Tags, nested categories and ordered series.
@@ -423,7 +424,7 @@ Each grant is `[client, capability, audience]`:
 |---|---|
 | Scheduled publication is idempotent across worker restarts: a worker dies after applying and before completing, the app restarts on the same database, and after the lease expires the job re-runs with exactly one published event and one Search upsert. Duplicate scheduling is one job; the same time set again after a cancel is a new job that runs; and a failing job emits `blog.schedule.failed`. | `test/schedule.test.js` |
 | Each publish, by hand or when a schedule is due, records a receipt: the URL, the audience, whether the published event went out public or internal, who published it (for a schedule, the person who made the job: a repeat never changes it, and a job made by the service stays the service's) and the cover at that moment. A person whose account is erased is not named, even by a schedule or publish that was in flight when the erasure ran. Publishing the same revision again repeats the exact receipt and records nothing; an unlisted post is never receipted as public; a refused publish leaves none. `GET /api/v1/posts/{id}/receipts` is for the post's writers and staff. | `test/publication-receipts.test.js` |
-| A due scheduled publish checks that the person who scheduled it can still publish that post on that blog: removed, made an author of someone else's post, or the blog suspended, and the post stays non-public, then goes back to draft with `blog.schedule.failed` (no published event, receipt, feed entry or Search document). A person who still may publish, and a job with no person on record, publish as before. | `test/schedule-authority.test.js` |
+| A due scheduled publish checks that the person who scheduled it can still publish that post on that blog: removed, made an author of someone else's post, or the blog suspended, and the post stays non-public, then goes back to draft with `blog.schedule.failed` (no published event, receipt, feed entry or Search document). The same for a scheduler whose account was erased since, and for a job a service made for a person. A sign-in role alone cannot schedule a publish (403), and the owner setting the same time again over a job that would be refused gets a job of their own. A person who still may publish, and a job with no person on record, publish as before. | `test/schedule-authority.test.js` |
 | Revisions survive edits: they're immutable, 412 on a stale base, and revert makes a new revision. | `test/lifecycle.test.js` |
 | Feeds, canonical HTML, sitemap and Search converge on publication state: publish, revise, unpublish and delete. | `test/lifecycle.test.js` |
 | Feeds and canonical URLs stay stable across slug changes: the feed id is unchanged, old paths 301 and chains collapse. | `test/slug-media.test.js` |
