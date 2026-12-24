@@ -2,7 +2,9 @@
 /**
  * In-process stand-ins for Blog's neighbours, with a real RS256 key pair:
  *   Network    JWKS, /oauth/token (client_credentials → service tokens with the requested scope as
- *              capabilities), /internal/identity/resolve-batch (needs identity.subject.resolve)
+ *              capabilities), /internal/identity/resolve-batch (needs identity.subject.resolve),
+ *              /internal/ai-training/check (needs network.ai_training.read; everyone on until aiTraining.set(subject,
+ *              false); aiTraining.down = true answers 503; aiTraining.calls counts the checks)
  *   Community  /api/v1/comments/threads/resolve, GET thread, POST comment, PUT visibility
  *   Media      /api/v2/<app>/objects/:id → 200 | 404 | 410 by a table the test controls
  * userToken()/serviceToken() mint the tokens browsers and services present to Blog.
@@ -34,6 +36,12 @@ async function startNetwork() {
     const directory = new Map();   // subject → { username, display_name }
     const grants = [];
     const authorizationCodes = new Map();
+    // "Use my public posts for AI training": subject → { use, revision }; a person never set is on at revision 0.
+    const training = new Map();
+    const aiTraining = {
+        down: false, calls: 0,
+        set(subject, use) { const had = training.get(subject); const revision = had ? had.revision + 1 : 1; training.set(subject, { use, revision }); return revision; },
+    };
     let issuer = null;
     const srv = await listen((req, raw, json) => {
         if (req.url === '/api/.well-known/jwks') return json(200, { public_key: publicPem, algorithm: 'RS256' });
@@ -83,6 +91,19 @@ async function startNetwork() {
             }
             return json(404, { error: 'no such person' });
         }
+        if (req.url === '/internal/ai-training/check' && req.method === 'POST') {
+            aiTraining.calls++;
+            if (aiTraining.down) return json(503, { error: 'unavailable' });
+            const token = String(req.headers.authorization || '').slice(7);
+            const v = serviceAuth.verifyServiceToken(token, { publicKey: publicPem, issuer, audience: 'openvibe.network' });
+            if (!v.ok || !(v.claims.cap || []).includes('network.ai_training.read')) return json(403, { code: 'capability.denied' });
+            const subjects = {};
+            for (const s of JSON.parse(raw || '{}').subjects || []) {
+                const a = training.get(s);
+                subjects[s] = a ? { use_for_training: a.use, revision: a.revision } : { use_for_training: true, revision: 0 };
+            }
+            return json(200, { subjects, checked_at: new Date().toISOString() });
+        }
         if (req.url === '/internal/notifications/push' && req.method === 'POST') return json(202, { queued: true });
         return json(404, { error: 'not found' });
     });
@@ -121,7 +142,7 @@ async function startNetwork() {
         const claims = delegatedClaims({ user: { id: 1, subject_id: u.subject, username: u.username, display_name: u.display_name }, by, services, scope, issuer });
         return jwt.sign(claims, privatePem, { algorithm: 'RS256' });
     }
-    return { ...srv, publicPem, grants, directory, addUser, userToken, authorizeUser, serviceToken, signService, delegatedToken };
+    return { ...srv, publicPem, grants, directory, aiTraining, addUser, userToken, authorizeUser, serviceToken, signService, delegatedToken };
 }
 
 async function startCommunity({ network }) {

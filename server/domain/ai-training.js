@@ -1,0 +1,95 @@
+'use strict';
+
+/**
+ * "Use my public posts for AI training" (the person's OpenVibe.Network switch) on Blog's public pages.
+ *
+ * The reader is openvibe-sdk/ai-training (its header comment is the guide): Network's answer per person, kept at the
+ * highest revision, with network.ai_training.changed events (POST /internal/events, app.js) applied on top. A page
+ * passes `train` to the shared page signals (openvibe-shared agent-layer: noai, noimageai in the robots meta and the
+ * X-Robots-Tag; ai-train=no on the Markdown twin). It only narrows: a page stays public, indexed and in the sitemap.
+ *
+ * The people of a post are everyone who wrote it: its author, every person named in meta.authorship.authors of a
+ * revision up to the one readers see (an editor's revision is theirs), and each section byline that is a Network
+ * account. A post says no when ONE of them said no, when its author's account is gone (an erased author is 'deleted',
+ * which Network answers off), and on every doubt: Network not answering, a token that cannot be minted, a lookup here
+ * that failed. Nothing is stored: the answer is asked right before each page, feed or llms-full is written.
+ */
+const { createAiTraining } = require('openvibe-sdk/ai-training');
+const { serviceAuth } = require('openvibe-contracts');
+const blocks = require('../render/blocks');
+
+const USER = /^usr_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+function createPostTraining({ store, config, fetchImpl = globalThis.fetch, log = console, reader = null }) {
+    const tokens = config.oauth.clientSecret ? serviceAuth.createTokenClient({
+        tokenUrl: `${config.networkInternalUrl}/oauth/token`, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        audience: 'openvibe.network', scope: 'network.ai_training.read', fetchImpl,
+    }) : null;
+    // Without the client secret no token can be minted, so the reader answers off for everybody.
+    const ai = reader || createAiTraining({
+        networkUrl: config.networkInternalUrl, fetch: fetchImpl, log,
+        token: async () => (tokens ? tokens.getToken() : null),
+    });
+
+    /** Post id → the people who wrote what readers see. `shown`: post id → the revision this page shows. */
+    async function peopleOf(posts, shown = new Map()) {
+        const out = new Map(posts.map((p) => [p.id, new Set([String(p.author_subject || '')])]));
+        if (!posts.length) return out;
+        const rows = await store.db.many(`SELECT r.entity_id, r.number, (r.meta->'authorship'->'authors')::text AS authors,
+                CASE WHEN r.number = p.published_revision AND NOT (r.entity_id = ANY($2::text[])) THEN r.content END AS content
+            FROM blog_post_revisions r JOIN blog_posts p ON p.id = r.entity_id
+            WHERE r.entity_id = ANY($1::text[]) AND r.number <= COALESCE(p.published_revision, r.number)`, [posts.map((p) => p.id), [...shown.keys()]]);
+        const add = (id, subject) => { if (typeof subject === 'string' && subject) out.get(id).add(subject); };
+        const bylines = (id, content) => {
+            for (const s of blocks.sectionsOf(blocks.bodyBlocks(String(content || '')))) if (USER.test(String(s.by || ''))) add(id, s.by);
+        };
+        for (const r of rows) {
+            let authors = [];
+            try { authors = JSON.parse(r.authors || '[]'); } catch { authors = []; }
+            for (const a of Array.isArray(authors) ? authors : []) add(r.entity_id, a);
+            if (r.content != null) bylines(r.entity_id, r.content);
+        }
+        for (const [id, rev] of shown) {
+            if (!out.has(id)) continue;
+            bylines(id, rev.content);
+            const rec = rev.meta && rev.meta.authorship;
+            for (const a of rec && Array.isArray(rec.authors) ? rec.authors : []) add(id, a);
+        }
+        return out;
+    }
+
+    /** Post id → true only when every person of the post said yes and Network said so. */
+    async function allowedPosts(posts, { shown, refresh = false } = {}) {
+        const answer = new Map(posts.map((p) => [p.id, false]));
+        try {
+            const people = await peopleOf(posts, shown);
+            const on = new Set(await ai.filter([...new Set([...people.values()].flatMap((s) => [...s]))], { refresh }));
+            for (const [id, who] of people) answer.set(id, who.size > 0 && [...who].every((s) => on.has(s)));
+        } catch (err) {
+            log.warn(`[Blog] ai-training lookup failed, saying no: ${(err && err.message) || err}`);
+        }
+        return answer;
+    }
+
+    /**
+     * May a page of these posts (and these extra people, e.g. the person an author page is about) be used for AI
+     * training? False when any one of them may not, true for a page that names nobody.
+     */
+    async function pageTrain(posts, { extra = [], shown, refresh = false } = {}) {
+        const list = posts.filter(Boolean);
+        const [answers, people] = await Promise.all([
+            allowedPosts(list, { shown, refresh }),
+            extra.length ? ai.filter(extra, { refresh }).catch(() => []) : [],
+        ]);
+        return [...answers.values()].every(Boolean) && extra.every((s) => people.includes(s));
+    }
+
+    return {
+        allowedPosts, pageTrain, peopleOf,
+        /** A verified network.ai_training.changed@1 (the account-data consumer's onEvent). */
+        onEvent: (event) => ai.onEvent(event),
+        reader: ai,
+    };
+}
+
+module.exports = { createPostTraining };
