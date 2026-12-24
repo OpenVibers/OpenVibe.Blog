@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **An old address stays its post's for good** (the owner, Ask 48, 12-19). A post's author changes its address in the
+  editor (or `PATCH /api/v1/posts/{id}`); every old one, in any case, still 301s to the newest. An address another
+  post of the blog has, had, or had when it was deleted is now refused in plain words (409 `post.slug_taken`,
+  nothing of that save is kept) instead of quietly becoming `-2` or taking over the old link; an address made from a
+  title skips those too; one asked for by `POST /api/v1/blogs/{handle}/posts` is refused the same way, and no draft
+  is made. A new post no longer frees an old address's redirect. `npm run seed` finds its post by its old address
+  after an owner renamed it, so a rerun makes no numbered copy. A post the previous release put on a deleted post's
+  address keeps it (a retitle stays there) and may go back to it. `server/domain/posts.js`, `server/seed.js`;
+  `test/slug-history.test.js`, `test/slug-media.test.js`, `test/seed-ops.test.js`.
 - **A post's parts follow a light theme** (plan 133, UI note #2628). Under Bright, Daylight or any light theme the
   devblog parts' floor, prose panel, links, headings and quotes take the theme's colours instead of the dark slab;
   dark themes look as before. `public/css/blog.css`; `test/devblog-light-panels-chrome.test.js`.
