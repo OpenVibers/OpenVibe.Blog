@@ -6,7 +6,8 @@
   posts for AI training" on OpenVibe.Network, their post, its Markdown twin and `.json`, their author pages, a list or
   feed that carries their post, and the API feed say `noai, noimageai` (header and robots meta; the twin
   `ai-train=no`), and `llms-full.txt` leaves the post out. A post is everyone who wrote it: its author, each person
-  whose revision it holds, and each section credited to an account; one "no" is enough. Blog reads the switch with
+  whose revision it holds, and each section credited to an account; one "no" is enough. A member blog's own front and
+  its feeds also say no when one of its owners did, with no post on it or only another person's. Blog reads the switch with
   `openvibe-sdk/ai-training` and hears `network.ai_training.changed` on `/internal/events`; Network not answering
   is a no. Pages stay public, indexed and in the sitemap. `llms-full.txt` is cached five minutes (was an hour).
   Shared 4.505.0. Needs the Network grant `[blog, network.ai_training.read, openvibe.network]`.

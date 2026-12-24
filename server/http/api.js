@@ -322,8 +322,8 @@ function createApi(ctx) {
         const items = await reading.feedItems(blog, { limit: s.item_count, fullContent: Boolean(s.full_content) });
         res.set('Cache-Control', cache.htmlHeaders({ maxAge: 300 }));
         res.removeHeader('X-Robots-Tag');
-        // The same answer as the public feed (http/public.js): one person of one item who said no makes it say no.
-        if (!await aiTraining.pageTrain(items.map((i) => i.post))) require('openvibe-shared/agent-layer').noTraining(res);
+        // The same answer as the public feed (http/public.js): one person of one item, or an owner, who said no makes it say no.
+        if (!await aiTraining.pageTrain(items.map((i) => i.post), { blog })) require('openvibe-shared/agent-layer').noTraining(res);
         return seo.jsonFeed({ title: blog.title, link: publication.abs(publication.blogPath(blog)), feedUrl: publication.abs(reading.urls.feed(blog, 'json')), description: blog.description || undefined }, items);
     }));
 

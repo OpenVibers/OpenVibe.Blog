@@ -219,7 +219,8 @@ function createPublicRoutes(ctx) {
             feeds,
             theme: { slug: blog.theme, vars: blogs.themeVars(blog) },
             lang: blog.language,
-            train: await aiTraining.pageTrain(items.map((i) => i.post)),
+            // A member blog's front carries its owner's words (its title and description), with or without a post.
+            train: await aiTraining.pageTrain(items.map((i) => i.post), { blog }),
             prev: pager.prev ? pager.prev.href : null,
             next: pager.next ? pager.next.href : null,
             jsonLd: [blogLd],
@@ -295,8 +296,9 @@ function createPublicRoutes(ctx) {
         const feedUrl = publication.abs(reading.urls.feed(blog, kind));
         res.set('Cache-Control', cache.htmlHeaders({ maxAge: 300 }));
         res.vary('Accept-Encoding');
-        // A feed carries its posts' words: one person of one item who said no makes the feed say no.
-        if (!await aiTraining.pageTrain(items.map((i) => i.post))) noTraining(res);
+        // A feed carries its posts' words and its blog's: one person of one item, or an owner of the blog, who said no
+        // makes the feed say no.
+        if (!await aiTraining.pageTrain(items.map((i) => i.post), { blog })) noTraining(res);
         if (kind === 'rss') return res.type('application/rss+xml').send(seo.rssFeed({ title: blog.title, link, description: blog.description || blog.title, feedUrl, language: blog.language }, items));
         if (kind === 'json') return res.type('application/feed+json').send(JSON.stringify(seo.jsonFeed({ title: blog.title, link, feedUrl, description: blog.description || undefined, language: blog.language }, items)));
         const listed = items.filter((i) => i.decision.listable);

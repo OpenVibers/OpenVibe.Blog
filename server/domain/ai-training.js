@@ -72,16 +72,33 @@ function createPostTraining({ store, config, fetchImpl = globalThis.fetch, log =
     }
 
     /**
-     * May a page of these posts (and these extra people, e.g. the person an author page is about) be used for AI
-     * training? False when any one of them may not, true for a page that names nobody.
+     * The people a member blog's own words belong to (its title and description on its front and in its feeds): its
+     * owner and every person with the owner role. The official blog has none. A lookup that failed throws (a no).
      */
-    async function pageTrain(posts, { extra = [], shown, refresh = false } = {}) {
+    async function ownersOf(blog) {
+        if (!blog || blog.kind !== 'member') return [];
+        const rows = await store.db.many("SELECT subject FROM blog_memberships WHERE blog_id = $1 AND role = 'owner'", [blog.id]);
+        return [...new Set([String(blog.owner_subject || ''), ...rows.map((r) => r.subject)])];
+    }
+
+    /**
+     * May a page of these posts (and these extra people, e.g. the person an author page is about, and with `blog` the
+     * owners of the member blog whose front or feed it is) be used for AI training? False when any one of them may not,
+     * true for a page that names nobody.
+     */
+    async function pageTrain(posts, { extra = [], blog = null, shown, refresh = false } = {}) {
         const list = posts.filter(Boolean);
+        const named = async () => {
+            const who = [...new Set([...extra, ...(await ownersOf(blog))])];
+            if (!who.length) return true;
+            const on = await ai.filter(who, { refresh });
+            return who.every((s) => on.includes(s));
+        };
         const [answers, people] = await Promise.all([
             allowedPosts(list, { shown, refresh }),
-            extra.length ? ai.filter(extra, { refresh }).catch(() => []) : [],
+            named().catch((err) => { log.warn(`[Blog] ai-training lookup failed, saying no: ${(err && err.message) || err}`); return false; }),
         ]);
-        return [...answers.values()].every(Boolean) && extra.every((s) => people.includes(s));
+        return [...answers.values()].every(Boolean) && people;
     }
 
     return {

@@ -114,6 +114,33 @@ const saysNo = (r) => /noai/.test(String(r.headers.get('x-robots-tag') || '')) &
             assert.strictEqual((await t.get('/@carol/carol-alone')).headers.get('x-robots-tag'), null, 'carol alone is still yes');
         });
 
+        await check('a member blog\'s own front and feeds say no when its owner did, with no post on it or only another person\'s', async () => {
+            const gina = t.network.addUser('gina', { display_name: 'Gina Owner' });
+            const hal = t.network.addUser('hal', { display_name: 'Hal Open' });
+            assert.strictEqual((await t.get('/api/v1/blogs', { as: gina, json: { description: 'Gina writes about her garden.' } })).status, 201);
+            assert.strictEqual((await t.get('/api/v1/blogs', { as: hal, json: { description: 'Hal writes about his bike.' } })).status, 201);
+            t.network.aiTraining.set(gina.subject, false);
+            // Nothing published yet: the page is the blog's title and description, gina's words.
+            for (const path of ['/@gina', '/@gina/feed.xml', '/@gina/atom.xml', '/@gina/feed.json', '/api/v1/blogs/gina/feed']) {
+                const res = await t.get(path);
+                assert.strictEqual(res.status, 200, path);
+                assert.ok(saysNo(res), `${path}: ${res.headers.get('x-robots-tag')}`);
+            }
+            assert.match(robotsMeta((await t.get('/@gina')).text), /noai, noimageai/);
+            const twin = await t.get('/@gina.md');
+            assert.strictEqual(twin.status, 200);
+            assert.match(twin.headers.get('content-signal') || '', /ai-train=no/);
+            // An editor who said yes publishes on gina's blog: the post is his, the front is still gina's.
+            assert.strictEqual((await t.get(`/api/v1/blogs/gina/members/${hal.subject}`, { method: 'PUT', as: gina, json: { role: 'editor' } })).status, 200);
+            await publish(hal, 'gina', 'Hal on Gina\'s blog');
+            assert.strictEqual((await t.get('/@gina/hal-on-ginas-blog')).headers.get('x-robots-tag'), null, 'the post is hal\'s');
+            assert.ok(saysNo(await t.get('/@gina')), 'the front');
+            assert.ok(saysNo(await t.get('/@gina/feed.xml')), 'the feed');
+            // A blog whose owner said yes, empty or not, keeps the default.
+            for (const path of ['/@hal', '/@hal/feed.xml']) assert.doesNotMatch(String((await t.get(path)).headers.get('x-robots-tag') || ''), /noai/, path);
+            assert.match((await t.get('/@hal.md')).headers.get('content-signal') || '', /ai-train=yes/);
+        });
+
         await check('Network not answering says no for a person Blog knows nothing about', async () => {
             await publish(frank, 'frank', 'Frank arrives');
             t.network.aiTraining.down = true;
@@ -134,6 +161,8 @@ const saysNo = (r) => /noai/.test(String(r.headers.get('x-robots-tag') || '')) &
             const post = { id: 'pst_x', author_subject: carol.subject };
             assert.strictEqual((await broken.allowedPosts([post])).get('pst_x'), false);
             assert.strictEqual(await broken.pageTrain([post]), false);
+            assert.strictEqual(await broken.pageTrain([], { blog: { id: 'blg_x', kind: 'member', owner_subject: carol.subject } }), false, 'a blog whose owners cannot be read');
+            assert.strictEqual(await broken.pageTrain([], { blog: { id: 'blg_o', kind: 'official', owner_subject: null } }), true, 'the official blog has no owner to ask');
             const failing = createPostTraining({ store: t.ctx.store, config: t.ctx.config, log: { warn() {} }, reader: { filter: async () => { throw new Error('boom'); } } });
             assert.strictEqual(await failing.pageTrain([], { extra: [carol.subject] }), false, 'an author page whose person cannot be read');
             assert.strictEqual(await failing.pageTrain([]), true, 'a page that names nobody keeps the default');
