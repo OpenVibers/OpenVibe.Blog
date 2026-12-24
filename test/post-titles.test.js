@@ -15,7 +15,9 @@ const BAD = [
 ];
 // What the writer's own cut (headline(): the first clause) and sentence case would leave of them.
 const CUT = ['Layout fallback serves the shared summary', 'One shared home summary within 160 chars', 'Security regression suites for the four classes', 'Dev blog: the wiki is safer now'];
-const GOOD = ['Your player stays put', 'Find a channel from its page', 'Chat follows you to the clip', 'Search Party', 'Help, rewritten by a person', 'Experts get their own address, openvibe.expert'];
+const GOOD = ['Your player stays put', 'Find a channel from its page', 'Chat follows you to the clip', 'Search Party', 'Help, rewritten by a person', 'Experts get their own address, openvibe.expert', 'Now on OpenVibe.Live', 'Faster sign in, e.g. on phones'];
+// Code is read at its dot too: a file, a name in code, a version.
+const DOTTED = ['Shared summary in layout.js', 'Server.js no longer crashes', 'Read the README.md first', 'posts.create checks the address', 'Wiki pages open in index.html', 'Player 2.4.1 is out'];
 const body = '## Your chat stays with the clip\n\nWe kept the conversation in view while you watch a clip. It’s one small step toward making the moments you save feel like they did live.';
 const entry = (service, sha, subject) => ({ service, repo: `OpenVibers/OpenVibe.${service}`, sha, subject, committed_at: '2026-12-20T02:00:00.000Z', deployed_at: '2026-12-20T02:00:00.000Z', release: 'r1', major: 0 });
 
@@ -29,14 +31,21 @@ const entry = (service, sha, subject) => ({ service, repo: `OpenVibers/OpenVibe.
         assert.strictEqual(titleIssue('Chat stays put', [entry('chat', 'a'.repeat(40), 'Chat stays put (#12)')]), 'title.commit');
     });
 
+    await check('a file, a name in code or a version is code at its dot', () => {
+        for (const t of DOTTED) assert.strictEqual(titleIssue(t), 'title.code', t);
+    });
+
     await check('a regression suite is no post: the weekly devblog skips it whatever its prefix', () => {
         assert.strictEqual(meaningful({ subject: 'feat: Security regression suites for the four classes that apply to the wiki' }), false);
         assert.strictEqual(meaningful({ subject: 'Security Regression Suites for the Four Classes That Apply to the Wiki' }), false);
         assert.strictEqual(meaningful({ subject: 'feat: Add video chapters' }), true);
+        // "Log in" is something a visitor does, not a log (USER_FACING names it).
+        for (const subject of ['feat: Log in with a passkey', 'Log in with a passkey', 'feat: log-in remembers your site']) assert.strictEqual(meaningful({ subject }), true, subject);
+        assert.strictEqual(meaningful({ subject: 'feat: Logs say which stream stalled' }), false);
     });
 
     await check('a draft filed before this check cannot be published under such a title', async () => {
-        for (const title of [...BAD, ...CUT]) {
+        for (const title of [...BAD, ...CUT, ...DOTTED]) {
             const r = await evaluate({ title, dek: 'A plain dek about the page and what it does for you, for members on a phone today.', body, authorship: { mode: 'human' } });
             assert.ok(r.blocking.some((b) => b.code === 'title.not_for_visitors'), title);
         }
@@ -55,7 +64,7 @@ const entry = (service, sha, subject) => ({ service, repo: `OpenVibers/OpenVibe.
     const entries = [entry('chat', 'c'.repeat(40), 'Chat: keep the clip conversation beside the player (#40)')];
 
     await check('the patch notes writer’s commit-like title is refused, a visitor’s is kept', async () => {
-        for (const title of BAD) {
+        for (const title of [...BAD, ...DOTTED]) {
             writerTitle = title;
             const p = await t.ctx.patchNotes.plan({ entries, blog });
             assert.ok(!p.doc, title);
