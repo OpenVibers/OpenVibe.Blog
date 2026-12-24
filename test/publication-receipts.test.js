@@ -316,5 +316,67 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         for (const id of people) assert.ok(!record.includes(id), 'a hash, never the id');
     });
 
+    await check('an edit that changes who can read a published post, or its address, is receipted; other edits are not', async () => {
+        const p = await mk('Receipt audience', { visibility: 'unlisted' });
+        const r = await publish(p.id);
+        assert.strictEqual(r.status, 200, r.text);
+        const patch = (json) => t.get(`/api/v1/posts/${p.id}`, { as: ann, method: 'PATCH', json });
+        const updated = async () => (await t.events('blog.post.updated')).filter((e) => e.subject.id === p.id);
+        t.clock.advance(MIN);
+        assert.strictEqual((await patch({ visibility: 'public' })).status, 200);
+        const [wide] = await updated();
+        assert.strictEqual(wide.visibility, 'public', 'the change went out as a public event');
+        let list = (await receipts(p.id)).json().receipts;
+        assert.strictEqual(list.length, 2, 'made public: a receipt says so');
+        assert.deepStrictEqual([list[0].visibility, list[0].public, list[0].event], ['public', true, { id: wide.event_id, visibility: 'public' }]);
+        assert.deepStrictEqual(list[0].published_by, { kind: 'person', id: ann.subject });
+        assert.strictEqual(list[0].published_at, new Date(t.clock.now()).toISOString(), 'when readers got it');
+        assert.deepStrictEqual([list[1].visibility, list[1].public], ['unlisted', false], 'the first publication keeps its own');
+        const again = await publish(p.id);
+        assert.strictEqual(again.json().changed, false);
+        assert.deepStrictEqual(again.json().receipt, list[0], 'a repeat answers with the post as readers get it now');
+        assert.strictEqual((await patch({ visibility: 'private' })).status, 200);
+        list = (await receipts(p.id)).json().receipts;
+        assert.deepStrictEqual([list[0].visibility, list[0].public, list[0].event.visibility], ['private', false, 'internal'], 'never public once private');
+        assert.strictEqual((await patch({ slug: 'receipt-audience-moved' })).status, 200);
+        list = (await receipts(p.id)).json().receipts;
+        assert.strictEqual(list[0].url, `${t.ctx.config.baseUrl}/@ann/receipt-audience-moved`, 'the new address');
+        const n = list.length;
+        assert.strictEqual((await patch({ allow_comments: false })).status, 200);
+        assert.strictEqual((await patch({ expected_revision: 1, body: `${LONG} draft` })).status, 200, 'a new revision, not published yet');
+        assert.strictEqual((await receipts(p.id)).json().receipts.length, n, 'nothing readers get changed: no receipt');
+    });
+
+    await check('the Share sheet changing who can read a published post is receipted too, naming who changed it', async () => {
+        const p = await mk('Receipt share sheet');
+        assert.strictEqual((await publish(p.id)).status, 200);
+        const share = (audience, as = ann) => t.get(`/api/v1/post/${p.id}/share`, { as, method: 'PUT', headers: { 'x-requested-with': 'ov-share' }, json: { audience } });
+        const updated = async () => (await t.events('blog.post.updated')).filter((e) => e.subject.id === p.id);
+        t.clock.advance(MIN);
+        const r = await share('private');
+        assert.strictEqual(r.status, 200, r.text);
+        let list = (await receipts(p.id)).json().receipts;
+        assert.strictEqual(list.length, 2, 'made Only me from the sheet: a receipt says so');
+        const [narrow] = await updated();
+        assert.deepStrictEqual([list[0].visibility, list[0].public, list[0].event], ['private', false, { id: narrow.event_id, visibility: 'internal' }], 'never public once private');
+        assert.deepStrictEqual(list[0].published_by, { kind: 'person', id: ann.subject });
+        assert.strictEqual(list[0].published_at, new Date(t.clock.now()).toISOString());
+        const again = await publish(p.id);
+        assert.deepStrictEqual(again.json().receipt, list[0], 'a repeat answers with the post as readers get it now');
+        assert.strictEqual((await share('link')).status, 200);
+        list = (await receipts(p.id)).json().receipts;
+        assert.deepStrictEqual([list[0].visibility, list[0].public], ['unlisted', false], 'anyone with the link');
+        // Staff may only narrow it: the receipt names the staff member who did.
+        const staff = t.network.addUser('staffer', { role: 'admin' });
+        const s = await share('private', staff);
+        assert.strictEqual(s.status, 200, s.text);
+        list = (await receipts(p.id)).json().receipts;
+        assert.deepStrictEqual([list[0].visibility, list[0].published_by], ['private', { kind: 'person', id: staff.subject }]);
+        // Only me to Specific people keeps the post private for everyone else: nothing readers in general get changed.
+        const n = (await receipts(p.id)).json().receipts.length;
+        assert.strictEqual((await share('people')).status, 200);
+        assert.strictEqual((await receipts(p.id)).json().receipts.length, n, 'still private: no receipt');
+    });
+
     done();
 })();
