@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Automatic post titles say what a visitor can do now** (the owner, 12-23). A title over 60 letters, with a label
+  before a colon ("Dev Blog: …"), a developer's word (fallback, tagline, suite, schema, chars, "…-first"), code (a path,
+  a file or a name in code at its dot: "layout.js", "posts.create", "2.4.1"), or a commit message said again is refused:
+  the Patch notes writer files no draft with it (`writer_title`), a draft filed before this check cannot be published
+  until a person fixes it (`title.not_for_visitors`), and the weekly devblog takes the first of the writer's names that
+  passes, or makes no draft (422 `devblog.title`, the owner may retry). A week of tests or regression suites is no
+  devblog; a week that lets you "log in" some new way still is. `server/patch-notes/text.js`, `review.js`, `index.js`,
+  `draft.js`, `server/devblog/index.js`; `test/post-titles.test.js`.
 - **An old address stays its post's for good** (the owner, Ask 48, 12-19). A post's author changes its address in the
   editor (or `PATCH /api/v1/posts/{id}`); every old one, in any case, still 301s to the newest. An address another
   post of the blog has, had, or had when it was deleted is now refused in plain words (409 `post.slug_taken`,

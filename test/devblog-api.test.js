@@ -66,6 +66,28 @@ const BODY = `Tonight's show ran long.\n\n## Reading the room\n\nI waited for th
         assert.match(page.text, /<link rel="stylesheet" href="\/shared\/devblog\.css/);
     });
 
+    await check('a title made by hand: the scene and its own lines are kept, drawn on the page and explained', async () => {
+        const art = { hue: 8, scene: 'homework', words: { text: 'I had an agent|analyzed it', wrong: 'analyzed', right: 'analyze!', grade: 'F' } };
+        const r = await t.get('/api/v1/blogs/quinn/posts', { as: quinn, json: { title: 'I had an agent analyzed it', body: BODY, layout: 'devblog', art: { ...art, words: { ...art.words, unknown: 'x', right: '  analyze!  ' } } } });
+        assert.strictEqual(r.status, 201, r.text);
+        const made = r.json().post;
+        assert.deepStrictEqual((await t.ctx.store.revisions.head(made.id)).fields.art, art, 'only the scene\'s own lines, trimmed');
+        const edit = await t.get(`/api/v1/posts/${made.id}`, { as: quinn, method: 'PATCH', json: { expected_revision: 1, summary: 'A word was missing.' } });
+        assert.strictEqual(edit.status, 200, edit.text);
+        assert.deepStrictEqual((await t.ctx.store.revisions.head(made.id)).fields.art, art, 'an edit elsewhere keeps it');
+        const live = await t.get(`/api/v1/posts/${made.id}/publish`, { as: quinn, json: {} });
+        const page = await t.get(`/@quinn/${live.json().post.slug}`);
+        assert.match(page.text, /<h1 class="ovdb-head-art"><svg class="ovth ovth-homework"/);
+        assert.ok(page.text.includes('<span class="ovdb-sr">I had an agent analyzed it</span>'), 'the heading stays text');
+        for (const [bad, code] of [[{ scene: 'comic', words: { text: 'x' } }, 'post.art_scene'], [{ scene: 'constructor', words: {} }, 'post.art_scene'], [{ scene: 'homework', words: {} }, 'post.art_words'], [{ scene: 'homework' }, 'post.art_words']]) {
+            const no = await t.get('/api/v1/blogs/quinn/posts', { as: quinn, json: { title: 'Bad', body: BODY, art: bad } });
+            assert.strictEqual(no.status, 422, `${JSON.stringify(bad)}: ${no.text}`);
+            assert.ok(no.text.includes(code), no.text);
+        }
+        const guide = (await t.get('/docs/api.md')).text;
+        assert.ok(guide.includes('`art.scene`') && guide.includes('ransom') && guide.includes('**quote**'), 'the guide names the scenes and their lines');
+    });
+
     await check('Draft with AI takes the same look: a bot hands over its notes', async () => {
         const r = await t.get('/api/v1/blogs/quinn/posts/ai-draft', { as: quinn, json: { topic: 'Tonight\'s show', brief: 'Notes: waited for the quiet; kept a journal.', ...look } });
         assert.strictEqual(r.status, 201, r.text);
