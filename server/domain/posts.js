@@ -98,18 +98,25 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
     const q = {
         byId: db.prepare('SELECT * FROM blog_posts WHERE id = ?'),
         bySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state <> 'deleted'"),
-        deletedBySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state = 'deleted' ORDER BY deleted_at DESC LIMIT 1"),
+        foldedSlug: db.prepare(`SELECT * FROM blog_posts WHERE blog_id = ? AND lower(slug) = lower(?) AND state <> 'deleted'
+                                ORDER BY (slug = lower(slug)) DESC, created_at, id LIMIT 1`),
+        deletedBySlug: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND slug = ? AND state = 'deleted' LIMIT 1"),
+        deletedByFold: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND lower(slug) = lower(?) AND state = 'deleted' LIMIT 1"),
+        redirectPath: db.prepare('SELECT from_path FROM blog_redirects WHERE from_path = ?'),
+        foldedRedirectPath: db.prepare(`SELECT from_path FROM blog_redirects WHERE lower(from_path) = lower(?)
+                                        ORDER BY (from_path = lower(from_path)) DESC, created_at, from_path LIMIT 1`),
         // The live post an old address of this blog still redirects to (the slug it had before a rename).
         byOldAddress: db.prepare(`SELECT p.* FROM blog_redirects r JOIN blog_posts p ON p.id = r.entity_id
                                   WHERE r.from_path = ? AND p.blog_id = ? AND p.state <> 'deleted'`),
         // Ask 48 (12-19): an address another post has, had (an old address that still redirects to it), or had when it
         // was deleted (410) stays that post's for good. Before Ask 48 a new post could take a deleted post's address, so
         // a deleted post may share it with a newer one; then the newer one (it has it now, or the address redirects to
-        // it) is the holder, and the deleted one does not keep it from that post.
-        slugHeld: db.prepare(`SELECT id FROM blog_posts WHERE blog_id = @blog AND slug = @slug AND id <> @self
-                                AND (state <> 'deleted' OR NOT (EXISTS (SELECT 1 FROM blog_posts WHERE id = @self AND slug = @slug)
-                                                                OR EXISTS (SELECT 1 FROM blog_redirects WHERE from_path = @path AND entity_id = @self)))
-                              UNION ALL SELECT entity_id AS id FROM blog_redirects WHERE from_path = @path AND entity_id <> @self LIMIT 1`),
+        // it) is the holder, and the deleted one does not keep it from that post. Addresses compare without case
+        // (@slug is lowercase): an old row or redirect that differs only in case holds the address too.
+        slugHeld: db.prepare(`SELECT id FROM blog_posts WHERE blog_id = @blog AND lower(slug) = @slug AND id <> @self
+                                AND (state <> 'deleted' OR NOT (EXISTS (SELECT 1 FROM blog_posts WHERE id = @self AND lower(slug) = @slug)
+                                                                OR EXISTS (SELECT 1 FROM blog_redirects WHERE lower(from_path) = lower(@path) AND entity_id = @self)))
+                              UNION ALL SELECT entity_id AS id FROM blog_redirects WHERE lower(from_path) = lower(@path) AND entity_id <> @self LIMIT 1`),
         insert: db.prepare(`INSERT INTO blog_posts (id, blog_id, slug, state, visibility, entitlement_key, author_subject, series_id, series_position,
                             allow_comments, noindex, created_at, updated_at)
                             VALUES (@id, @blog_id, @slug, 'draft', @visibility, @entitlement_key, @author_subject, @series_id, @series_position,
@@ -212,7 +219,16 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         if (!KEY_RE.test(k)) throw new ApiError(422, 'post.invalid_entitlement', 'entitlement key must match ^[a-z][a-z0-9_.:-]{0,127}$');
         return { visibility: vis, entitlement_key: k };
     }
-    /** Is this address another post's, now or ever? */
+    const addressTaken = () => new ApiError(409, 'post.slug_taken', 'That post address is already in use. Choose another address.');
+    async function addressWrite(fn) {
+        try { return await store.tx(fn); } catch (err) {
+            // A check in slugFor gives quick feedback; the database wins when two edits race.
+            if (err.code === '23505' && err.constraint === 'blog_posts_slug') throw addressTaken();
+            throw err;
+        }
+    }
+
+    /** Is this address another post's, now or ever, in any case? */
     async function slugHeld(blog, slug, postId) {
         const self = postId || '';
         return Boolean(await q.slugHeld.get({ blog: blog.id, slug, self, path: publication.postPath(blog, { slug }) }));
@@ -230,7 +246,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!await slugHeld(blog, s, postId)) return s;
             if (chosen) throw new ApiError(409, 'post.slug_taken', `Another post uses or once used the address "${base}", so it stays theirs. Pick a different address. Nothing was saved.`);
         }
-        throw new ApiError(409, 'post.slug_taken', 'No free slug for that title');
+        throw addressTaken();
     }
 
     /** The acting person (usr_) or refuse. */
@@ -393,11 +409,28 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         VISIBILITIES, MEDIA_ROLES,
 
         get: async (id) => await q.byId.get(String(id || '')) || null,
-        // Stored slugs are lowercase (slugify + the editor pattern); lookups ignore case so a
-        // custom address typed/pasted in any case still resolves (the public layer 301s to the
-        // canonical spelling — see resolvePost).
-        bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
-        deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
+        // A post's address in any case: the exact spelling first (an old row may differ only in case), then the
+        // folded match readAddress would choose. The public page answers a 301 to the stored spelling.
+        bySlug: async (blog, slug) => {
+            const s = String(slug || '');
+            return await q.bySlug.get(blog.id, s) || await q.foldedSlug.get(blog.id, s) || null;
+        },
+        // Preserve an exact old spelling before falling back to a folded one. Do not choose a
+        // different post if the selected one is unreadable. For old case-colliding rows, the
+        // lowercase spelling wins a folded match, then the oldest row with a stable ID tie-break.
+        async readAddress(blog, slug) {
+            const path = publication.postPath(blog, { slug });
+            const exact = await q.bySlug.get(blog.id, slug);
+            if (exact) return { post: exact };
+            const history = await q.redirectPath.get(path);
+            if (history) return { history: history.from_path };
+            if (await q.deletedBySlug.get(blog.id, slug)) return { gone: true };
+            const folded = await q.foldedSlug.get(blog.id, slug);
+            if (folded) return { post: folded };
+            const old = await q.foldedRedirectPath.get(path);
+            if (old) return { history: old.from_path };
+            return { gone: Boolean(await q.deletedByFold.get(blog.id, slug)) };
+        },
         /** The live post with this address now or before a rename (its old address still redirects to it), else null. */
         async byAddress(blog, slug) {
             const lower = String(slug || '').toLowerCase();
@@ -501,7 +534,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if ((wanted === undefined || wanted === null || wanted === '') && sharing) wanted = await sharing.defaultOf(subject, 'post');
             const vis = visibilityOf(blog, wanted, input.entitlementKey ?? input.entitlement_key);
             const rec = authorshipFor(viewer, input, null);
-            return await store.tx(async () => {
+            return await addressWrite(async () => {
                 const now = store.now();
                 const id = newPostId(now);
                 // Never an address another post had: its redirect stays. One from the title gets a number; one the caller
@@ -551,7 +584,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const blog = await blogOf(post);
             if (!await access.canWrite(store, viewer, blog, 'edit', post)) throw new ApiError(403, 'post.forbidden', 'You cannot edit this post');
             if (post.state === 'deleted') throw new ApiError(404, 'post.not_found', 'No such post');
-            return await store.tx(async () => {
+            return await addressWrite(async () => {
                 const before = await publication.beforeChange(blog, post);
                 const head = await store.revisions.head(post.id);
                 let revision = head;

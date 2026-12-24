@@ -145,7 +145,8 @@ Other tables in the same database:
 |---|---|
 | `/` | the official blog |
 | `/@:handle` | a member's blog |
-| `/@:handle/:slug`, `/@:handle/:slug.json` | a post, and the same post as data |
+| `/@:handle/:slug`, `/@:handle/:slug.json` | a post, and the same post as data (case variants redirect to the stored address) |
+| `/:short-link` | a staff-set address (any case) that answers 302 to a public published post, comment cursor kept |
 | `/@:handle/tags/:tag` · `/tags/:tag` | tag pages, per blog and network-wide |
 | `/@:handle/categories/:category` | category pages; a parent includes its children, with breadcrumbs |
 | `/@:handle/series/:series` | series pages, in order |
@@ -425,7 +426,7 @@ Each grant is `[client, capability, audience]`:
 | Feeds, canonical HTML, sitemap and Search converge on publication state: publish, revise, unpublish and delete. | `test/lifecycle.test.js` |
 | Feeds and canonical URLs stay stable across slug changes: the feed id is unchanged, old paths 301 and chains collapse. | `test/slug-media.test.js` |
 | Every old address of a post 301s to the newest for good (any case); an address another post has, had or had when deleted is refused in plain words; a private draft's old address shows nothing. | `test/slug-history.test.js` |
-| Custom addresses ignore case: a mixed-case or renamed address 301s to the canonical post (HTML, `.json`, Markdown) with its comment cursor. A Markdown twin (`.md`, `?format=markdown`, `Accept: text/markdown`; GET and HEAD) keeps its page's cache policy, redirects included: `private, no-store` stays so, a twin chosen by Accept is never `public` and varies on Accept, a restricted or deleted post never redirects, and a `.json` path has no twin (`.json.md` is 404). | `test/slug-case.test.js`, `test/short-links.test.js` |
+| Custom addresses ignore case: a mixed-case or renamed address 301s to the canonical post (HTML, `.json`, Markdown) with its comment cursor. A Markdown twin (`.md`, `?format=markdown`, `Accept: text/markdown`; GET and HEAD) keeps its page's cache policy, redirects included: `private, no-store` stays so, a twin chosen by Accept is never `public` and varies on Accept, a restricted or deleted post never redirects, and a `.json` path has no twin (`.json.md` is 404). | `test/slug-case.test.js`, `test/short-links.test.js`, `test/post-address-case.test.js` |
 | A person who turned off "Use my public posts for AI training" (event or Network's answer) makes every post they wrote say `noai, noimageai` on the page, its twin (`ai-train=no`) and `.json`, and their author pages and feeds; one of a post's people is enough; `llms-full.txt` leaves the post out; Network not answering says no; the page stays public and indexed. | `test/ai-training.test.js` |
 | VIP-only and private posts never leak through cache headers, Search, feeds or sitemaps. Visibility changes tombstone with a higher revision, and the entitlement seam fails closed. | `test/privacy.test.js` |
 | Members-only posts through OpenVibe.VIP: the owner, resource and default gate are sent; members read; strangers, signed-out readers and a VIP outage get the teaser and join link, and the body is absent from pages, `.json`, API, feeds, sitemaps, Search and product events; a cached yes ends within the TTL and at once on `vip.membership.changed`. | `test/members-vip.test.js` |

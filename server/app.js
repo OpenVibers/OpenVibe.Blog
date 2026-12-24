@@ -36,7 +36,7 @@ const { createServiceOutbox } = require('openvibe-sdk/events');
 const { createIndexNow } = require('openvibe-shared/indexnow');
 const analytics = require('openvibe-sdk/analytics');
 const cache = require('openvibe-shared/cache-policy');
-const { createPublicRoutes } = require('./http/public');
+const { createPublicRoutes, cursorOf } = require('./http/public');
 const { createEditorRoutes } = require('./http/editor');
 const { createApi } = require('./http/api');
 const { createDiscoveryRoutes } = require('./http/discovery');
@@ -361,7 +361,8 @@ async function createApp(opts = {}) {
         try { to = await shortLinks.resolve(req.params[0]); } catch { to = null; }
         if (!to) return next();
         res.set('Cache-Control', 'private, no-store');
-        return res.redirect(302, to);
+        // The comments cursor goes along, as on a post's own address redirects.
+        return res.redirect(302, to + cursorOf(req));
     });
     app.use((req, res) => publicRoutes.notFound(req, res));
 

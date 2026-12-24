@@ -256,7 +256,7 @@ ${split ? '' : raw(settingsFields())}
 </section>
 <section class="ed-card" aria-labelledby="ed-details-h"><h2 id="ed-details-h">Details</h2>
 ${post ? h`<label for="slug">Address</label>
-<div class="ed-slug"><span class="ed-slug-base" title="${addressPath}" aria-hidden="true"><span class="ed-slug-base-text"><bdi dir="ltr">${addressPath}</bdi></span></span><input id="slug" name="slug"${own} value="${post.slug}" pattern="[a-z0-9][a-z0-9-]{0,79}" data-published="${post.first_published_at ? '1' : ''}" aria-describedby="ed-full-address"></div>
+<div class="ed-slug"><span class="ed-slug-base" title="${addressPath}" aria-hidden="true"><span class="ed-slug-base-text"><bdi dir="ltr">${addressPath}</bdi></span></span><input id="slug" name="slug"${own} value="${post.slug}" pattern="[A-Za-z0-9][A-Za-z0-9\\-]{0,79}" data-published="${post.first_published_at ? '1' : ''}" aria-describedby="ed-full-address"></div>
 <p class="ed-full-address" id="ed-full-address"><span class="sr-only">Full address: </span><span data-slug-address="${addressBase}">${addressBase}${post.slug}</span></p>
 <button type="button" class="ed-slug-match" data-slug-match hidden>Match the title</button><p class="ed-help">Every old address keeps working: it sends people here. An address another post has used can't be taken.${post.first_published_at ? '' : ' Until the post is published, the address follows the title.'}</p>` : ''}
 <label for="tags">Tags</label><input id="tags" name="tags"${own} value="${(terms.tags || []).join(', ')}" placeholder="streaming, release notes">
@@ -333,7 +333,7 @@ ${coverNow ? h`<img class="ed-cover-img" src="https://openvibe.media/o/${coverNo
 <p class="meta">${o.shortLink ? h`<a href="/${o.shortLink}">openvibe.blog/${o.shortLink}</a> sends people straight here.` : 'A short address on openvibe.blog that sends people straight to this post.'}</p>
 <form method="post" action="/write/posts/${post.id}/short-link">${csrfField(csrf)}
 <label for="short-slug">Address</label>
-<div class="ed-row"><span class="meta">openvibe.blog/</span><input id="short-slug" name="slug" value="${o.shortLink || ''}" pattern="[a-z0-9][a-z0-9\-]{0,79}" maxlength="80" placeholder="example123" autocomplete="off" spellcheck="false" required></div>
+<div class="ed-row"><span class="meta">openvibe.blog/</span><input id="short-slug" name="slug" value="${o.shortLink || ''}" pattern="[A-Za-z0-9][A-Za-z0-9\\-]{0,79}" maxlength="80" placeholder="example123" autocomplete="off" spellcheck="false" required></div>
 <div class="ed-row"><button type="submit" class="ed-primary">Save</button>${o.shortLink ? h`<button type="submit" name="remove" value="1" class="ed-quiet" formnovalidate>Remove</button>` : ''}</div>
 </form></section>`;
     return String(h`<div class="ed-page">

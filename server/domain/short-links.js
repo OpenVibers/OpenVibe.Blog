@@ -33,13 +33,14 @@ function createShortLinks({ store, posts, publication, sharing }) {
         const slug = clean(raw);
         if (!SLUG.test(slug)) throw fail(422, 'short_link.invalid', 'Use lowercase letters, digits and hyphens, starting with a letter or digit (up to 80)');
         if (RESERVED.has(slug)) throw fail(409, 'short_link.reserved', `openvibe.blog/${slug} is one of the site's own addresses`);
-        const taken = await db.prepare('SELECT post_id FROM blog_short_links WHERE slug = ?').get(slug);
-        if (taken && taken.post_id !== post.id) throw fail(409, 'short_link.taken', `openvibe.blog/${slug} already points to another post`);
-        await store.tx(async () => {
-            await db.prepare('DELETE FROM blog_short_links WHERE post_id = ?').run(post.id);
-            await db.prepare('INSERT INTO blog_short_links (slug, post_id, created_by, created_at) VALUES (?, ?, ?, ?)')
+        try {
+            await db.prepare(`INSERT INTO blog_short_links (slug, post_id, created_by, created_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT (post_id) DO UPDATE SET slug = excluded.slug, created_by = excluded.created_by, created_at = excluded.created_at`)
                 .run(slug, post.id, viewer.subject || null, store.now());
-        });
+        } catch (err) {
+            if (err.code !== '23505' || err.constraint !== 'blog_short_links_pkey') throw err;
+            throw fail(409, 'short_link.taken', `openvibe.blog/${slug} already points to another post. Choose another address.`);
+        }
         return { slug, url: publication.abs(`/${slug}`) };
     }
 
