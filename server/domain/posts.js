@@ -9,7 +9,7 @@
  *
  * Content lives in blog_post_revisions (openvibe-publishing/revisions): content = Markdown body,
  * fields = { title, summary, layout?, art?, site?, sections? }, meta = { authorship } (openvibe-publishing/authorship record).
- * The presentation fields (2026-11-28, the devblog look): layout 'devblog' | 'article', art { style, hue, kicker },
+ * The presentation fields (2026-11-28, the devblog look): layout 'devblog' | 'article', art { style, hue, kicker, scene, words },
  * site (the site or bot the post is about: its hue), sections [{ heading, author { name, url?, avatar? } }].
  * blog_posts.published_revision says which revision readers see; editing a published post adds a
  * revision without changing what readers see until that revision is published.
@@ -19,6 +19,7 @@
  * re-runs it after the lease expires, and the second run changes nothing and emits nothing.
  */
 const { ids } = require('openvibe-contracts');
+const titleHand = require('openvibe-shared/title-hand');
 const { slugify } = require('openvibe-publishing/taxonomy');
 const seo = require('openvibe-publishing/seo');
 const authorship = require('openvibe-publishing/authorship');
@@ -178,11 +179,21 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         }
         const art = has('art') ? input.art : head.art;
         if (art != null) {
-            if (typeof art !== 'object' || Array.isArray(art)) throw new ApiError(422, 'post.art', 'art is { style, hue, kicker }');
+            if (typeof art !== 'object' || Array.isArray(art)) throw new ApiError(422, 'post.art', 'art is { style, hue, kicker, scene, words }');
             const a = {};
             if (art.style != null && art.style !== '') { if (!ART_STYLES.includes(art.style)) throw new ApiError(422, 'post.art_style', `art.style is one of ${ART_STYLES.join(', ')}`); a.style = art.style; }
             if (art.hue != null && art.hue !== '') { const h = Number(art.hue); if (!Number.isFinite(h)) throw new ApiError(422, 'post.art_hue', 'art.hue is a number of degrees (0-359)'); a.hue = ((Math.round(h) % 360) + 360) % 360; }
             if (art.kicker != null && line(art.kicker, 40)) a.kicker = line(art.kicker, 40);
+            // A title made by hand (openvibe-shared/title-hand): the scene and its own short lines. An unknown scene, or one without the
+            // line it needs, is said, not dropped: the writer would look for a picture that never comes.
+            // (A scene stored long ago that the kit no longer knows never blocks an edit that does not touch it.)
+            if (art.scene != null && art.scene !== '' && (has('art') || titleHand.clean(art.scene, art.words))) {
+                const scenes = titleHand.SCENES, rule = Object.hasOwn(scenes, art.scene) ? scenes[art.scene] : null;
+                if (!rule) throw new ApiError(422, 'post.art_scene', `art.scene is one of ${Object.keys(scenes).join(', ')}`);
+                const words = titleHand.clean(art.scene, art.words);
+                if (!words) { const need = Object.keys(rule.slots).filter((k) => rule.slots[k].needed); throw new ApiError(422, 'post.art_words', `art.words for "${art.scene}" needs ${need.join(', ')}, in Latin letters, digits and plain punctuation`); }
+                a.scene = art.scene; a.words = words;
+            }
             if (Object.keys(a).length) out.art = a;
         }
         const site = has('site') ? input.site : head.site;

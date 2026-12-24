@@ -35,6 +35,7 @@ const { createHome } = require('../domain/home');
 const HOME_TITLE = 'OpenVibe.Blog: start a blog, read what OpenVibe ships';
 const HOME_DESCRIPTION = 'Start a blog with drafts, scheduling, feeds and comments on your OpenVibe account. Read OpenVibe\'s patch notes and AI digests of the news.';
 const { csrfToken, checkCsrf } = require('../auth/forms');
+const { noTraining } = require('openvibe-shared/agent-layer');
 
 const PER_PAGE = 15;
 // The comments cursor (?comments_after=…) goes along when an address redirects (a post's or a short link's).
@@ -44,7 +45,7 @@ const cursorOf = (req) => {
 };
 
 function createPublicRoutes(ctx) {
-    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing } = ctx;
+    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing, aiTraining } = ctx;
     const changelog = ctx.changelog || null;
     const homeData = ctx.home || createHome({ store });
     const router = express.Router();
@@ -63,6 +64,8 @@ function createPublicRoutes(ctx) {
 
     function send(req, res, status, page, { cacheable = false } = {}) {
         cacheHeaders(res, { cacheable: cacheable && req.viewer.kind === 'anonymous' && status === 200, robots: page.decision.robots });
+        // A person on the page said no to AI training (domain/ai-training.js): noai, noimageai in the header and the meta.
+        if (Object.prototype.hasOwnProperty.call(page, 'train') && page.train !== true) noTraining(res);
         // The public pages with a Markdown twin (server/agent-pages.js) name it in the head and in the Link header.
         const canonical = page.canonical || `${config.baseUrl}${req.path}`;
         const hasTwin = status === 200 && require('../agent-pages').TWIN_PATH_RE.test(req.path);
@@ -169,11 +172,12 @@ function createPublicRoutes(ctx) {
             Promise.all(seriesShown.map(async (sr) => ({ title: sr.title, url: `/@${blog.handle}/series/${encodeURIComponent(sr.slug)}`, posts: (await posts.listPublished({ blogId: blog.id, seriesId: sr.id, ...scope, limit: 1 })).total }))),
         ]);
         const memberItems = memberRows.length ? await reading.listItems(memberRows) : [];
+        const train = await aiTraining.pageTrain([...items, ...memberItems].map((i) => i.post));
         const canonical = seo.canonicalUrl(config.baseUrl, '/', { query: ['page', 'tab', 'q'] });
         return send(req, res, 200, {
             title: blog.title, fullTitle: HOME_TITLE, description: HOME_DESCRIPTION, summary: SITE_SUMMARY,
             decision: pageDecision(canonical, { empty: false, query: ['page', 'tab', 'q'] }),
-            canonical, feeds, theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language,
+            canonical, feeds, theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language, train,
             next: pager.next ? pager.next.href : null,
             jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items })],
             styles: [showcase.STYLESHEET], bodyClass: 'blog-home',
@@ -220,6 +224,8 @@ function createPublicRoutes(ctx) {
             feeds,
             theme: { slug: blog.theme, vars: blogs.themeVars(blog) },
             lang: blog.language,
+            // A member blog's front carries its owner's words (its title and description), with or without a post.
+            train: await aiTraining.pageTrain(items.map((i) => i.post), { blog }),
             prev: pager.prev ? pager.prev.href : null,
             next: pager.next ? pager.next.href : null,
             jsonLd: [blogLd],
@@ -247,6 +253,7 @@ function createPublicRoutes(ctx) {
             description: 'Named updates from the OpenVibe team: what changed, why we did it, and what it means for you.',
             decision: pageDecision(canonical, { empty: items.length === 0, query: ['page', 'tab', 'q'] }),
             canonical, feeds: await reading.feedsOf(blog), theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language,
+            train: await aiTraining.pageTrain(items.map((i) => i.post)),
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
             jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items })],
             styles: [showcase.STYLESHEET], bodyClass: 'blog-devbog',
@@ -294,6 +301,9 @@ function createPublicRoutes(ctx) {
         const feedUrl = publication.abs(reading.urls.feed(blog, kind));
         res.set('Cache-Control', cache.htmlHeaders({ maxAge: 300 }));
         res.vary('Accept-Encoding');
+        // A feed carries its posts' words and its blog's: one person of one item, or an owner of the blog, who said no
+        // makes the feed say no.
+        if (!await aiTraining.pageTrain(items.map((i) => i.post), { blog })) noTraining(res);
         if (kind === 'rss') return res.type('application/rss+xml').send(seo.rssFeed({ title: blog.title, link, description: blog.description || blog.title, feedUrl, language: blog.language }, items));
         if (kind === 'json') return res.type('application/feed+json').send(JSON.stringify(seo.jsonFeed({ title: blog.title, link, feedUrl, description: blog.description || undefined, language: blog.language }, items)));
         const listed = items.filter((i) => i.decision.listable);
@@ -331,6 +341,8 @@ function createPublicRoutes(ctx) {
         const description = fullText.length <= 160 ? fullText : `${fullText.slice(0, 159).replace(/\s+\S*$/, '')}…`;
         send(req, res, 200, {
             title: heading, description, canonical,
+            // An author page says no when its person did, even with no post listed.
+            train: await aiTraining.pageTrain(rows, { extra: headingPerson && headingPerson.subject ? [headingPerson.subject] : [] }),
             decision: pageDecision(canonical, { empty: total === 0, query: ['page'] }),
             theme: blog ? { slug: blog.theme, vars: blogs.themeVars(blog) } : null,
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
@@ -476,6 +488,7 @@ function createPublicRoutes(ctx) {
         const crumbs = [blogCrumb(blog), ...(firstCategory ? (await store.taxonomy.ancestors(firstCategory.id)).map((t) => ({ name: t.name, url: reading.urls.category(blog, t) })) : []), { name: rev.fields.title }];
         const comments = preview ? null : await commentsFor(req, blog, post, rev);
         const cacheable = !preview && post.state === 'published' && post.visibility === 'public';
+        const train = (await aiTraining.allowedPosts([post], { shown: new Map([[post.id, rev]]) })).get(post.id) === true;
         // The sections and the hero art of the body: the contents rail, the JSON-LD parts and the
         // picture a reader sees when the post is shared.
         const bodyTree = blockRender.bodyBlocks(rev.content);
@@ -500,6 +513,7 @@ function createPublicRoutes(ctx) {
         send(req, res, status, {
             title: rev.fields.title,
             bodyClass: 'post-page',
+            train,
             description: rev.fields.summary || ssr.markdownToText(rev.content, 160),
             decision,
             canonical: publication.postUrl(blog, post),
@@ -630,6 +644,7 @@ function createPublicRoutes(ctx) {
         if (asJson) {
             const decision = await publication.decide(blog, post, rev);
             cacheHeaders(res, { cacheable: post.state === 'published' && post.visibility === 'public' && req.viewer.kind === 'anonymous', robots: decision.robots });
+            if ((await aiTraining.allowedPosts([post], { shown: new Map([[post.id, rev]]) })).get(post.id) !== true) noTraining(res);
             return res.json(await reading.postJson({ blog, post, rev, person: await people.one(post.author_subject), decision }));
         }
         return await renderPost(req, res, { blog, post, rev });
