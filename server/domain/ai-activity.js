@@ -24,7 +24,9 @@
  * is not this hour). The payload's minute is the post's publication time (#585), the change's
  * own time when it has none. Delivery needs `ai.activity` declared in Blog's Contracts manifest
  * eventsProduced and granted by Events (Events#523): until then Events refuses it for good (403),
- * and a receipt whose event was refused is reclaimed by the next transition instead of staying
+ * so emission stays off unless BLOG_AI_ACTIVITY=on (config.aiActivity, checked in
+ * publication.recordActivity): nothing is queued and no receipt is written while it is off. Once
+ * on, a receipt whose event was refused is reclaimed by the next transition instead of staying
  * spent, so a refusal never uses up a post's one count.
  */
 

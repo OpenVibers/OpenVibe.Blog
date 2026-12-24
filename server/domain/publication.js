@@ -211,8 +211,11 @@ function createPublication({ store, config, outbox, indexnow }) {
      * counts too; quiet backdated publishes stay out (their hour is not this hour), as do suspended blogs (the due
      * path rechecks status here, at emission). This is Blog's one ai.activity producer: it replaces #585's
      * publish-only emission and keeps its rules (mode 'ai' only, the post's publication minute, nothing quiet).
+     * Off unless BLOG_AI_ACTIVITY=on (config.aiActivity): while Events refuses Blog's ai.activity (403, permanent),
+     * nothing is queued and no receipt is written, on every path, Share included.
      */
     async function recordActivity(before, postOrId, blogOrNull = null, { quiet = false } = {}) {
+        if (!(config && config.aiActivity && config.aiActivity.enabled)) return null;   // BLOG_AI_ACTIVITY, off by default
         const post = typeof postOrId === 'string' ? await db.prepare('SELECT * FROM blog_posts WHERE id = ?').get(postOrId) : postOrId;
         if (!post) return null;
         const blog = blogOrNull || await blogById.get(post.blog_id);

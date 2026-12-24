@@ -5,8 +5,8 @@
 // consumer rolls them into cohort-floored aggregates. Drafts, private/unlisted/members posts,
 // human posts, quiet backdated publishes and other transitions queue none. Delivery is tested
 // through the real publish paths (manual, scheduled, pipeline, no-JS editor, Share sheet) against
-// the real outbox: on by default with exactly one producer (main's #585 emits on a public AI
-// publish without a switch; this file's emitter replaces it, so a publish never counts twice),
+// the real outbox: off by default (BLOG_AI_ACTIVITY, until Events grants Blog the type), and when
+// on, exactly one producer (this file's emitter replaces main's #585, so a publish never counts twice),
 // only AI-mode revisions (#585: hybrid is not AI activity), the payload minute is the post's
 // publication time (#585), committed with the change or rolled back with it, a refused event's
 // receipt retried, and Network's scoped receipt lookup.
@@ -131,10 +131,29 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         return () => { t.ctx.outbox.emit = real; };
     };
 
-    // main (#585) emits on a public AI publish with no switch, and so does this, its one producer: no
-    // BLOG_AI_ACTIVITY gate. A refusal by Events (403) no longer spends the receipt (the reclaim check below).
-    await check('on by default, one producer: an AI draft counts nothing; approving and publishing it publicly counts exactly once', async () => {
-        assert.strictEqual(t.ctx.config.aiActivity, undefined, 'no switch: emission follows main');
+    // Events refuses ai.activity from Blog (403, permanent) until it grants the declared type (Events#523), and the
+    // refused event would leave each such post uncounted. So the switch is off by default: nothing is queued and
+    // nothing is receipted, on any path, until BLOG_AI_ACTIVITY=on.
+    await check('off by default: a public AI publish queues no activity and spends no receipt (API, editor, Share)', async () => {
+        assert.strictEqual(t.ctx.config.aiActivity.enabled, false, 'BLOG_AI_ACTIVITY is off unless set');
+        assert.strictEqual(require('../server/config').load({ BLOG_AI_ACTIVITY: 'on' }).aiActivity.enabled, true);
+        assert.strictEqual(require('../server/config').load({ BLOG_AI_ACTIVITY: '1' }).aiActivity.enabled, false, 'only "on" turns it on');
+        const post = await mkDraft('Gated one');
+        await publish(post.id);
+        assert.strictEqual(await count(), 0, 'no ai.activity while the switch is off');
+        assert.strictEqual(await receipt(post.id), undefined, 'no receipt spent while the switch is off');
+        const form = await mkDraft('Gated form one');
+        assert.strictEqual((await t.get(`/write/posts/${form.id}/publish`, { as: fay, form: { _csrf: csrf, revision: '1' } })).status, 303);
+        assert.strictEqual(await count(), 0, 'the no-JS editor queues nothing while the switch is off');
+        assert.strictEqual(await receipt(form.id), undefined);
+        const unlisted = await publishedUnlisted('Gated share one');
+        assert.strictEqual((await share(unlisted.id, 'public')).status, 200);
+        assert.strictEqual(await count(), 0, 'the Share sheet queues nothing while the switch is off');
+        assert.strictEqual(await receipt(unlisted.id), undefined);
+    });
+    t.ctx.config.aiActivity.enabled = true;   // BLOG_AI_ACTIVITY=on for the rest (the same config object the app reads)
+
+    await check('switched on, one producer: an AI draft counts nothing; approving and publishing it publicly counts exactly once', async () => {
         const post = await mkDraft('Why we self-host');
         assert.strictEqual(await count(), 0, 'a draft emits nothing');
         await publish(post.id);
@@ -435,6 +454,6 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
 
     await t.close();
     aiSrv.close();
-    console.log('ai-activity (blog): one producer, on by default; manual/scheduled/pipeline/editor/Share counts commit with the change; refused receipts retry; Network-only receipt lookup');
+    console.log('ai-activity (blog): off by default (BLOG_AI_ACTIVITY), one producer when on; manual/scheduled/pipeline/editor/Share counts commit with the change; refused receipts retry; Network-only receipt lookup');
     done();
 })().catch((e) => { console.error(e); process.exit(1); });
