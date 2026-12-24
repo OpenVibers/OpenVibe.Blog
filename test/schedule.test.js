@@ -98,6 +98,24 @@ const MIN = 60 * 1000;
         assert.ok(ready.degraded.includes('scheduler'), 'readiness reports the failed job');
     });
 
+    await check('cancel, then schedule the same time again: a new job that runs, and a repeat is still that one job', async () => {
+        const p6 = await mk('Scheduled again');
+        const when = at();
+        const first = await t.get(`/api/v1/posts/${p6.id}/schedule`, { as: ann, json: { at: when } });
+        assert.strictEqual(first.status, 201, first.text);
+        assert.strictEqual((await t.get(`/api/v1/posts/${p6.id}/schedule`, { method: 'DELETE', as: ann })).status, 200);
+        const again = await t.get(`/api/v1/posts/${p6.id}/schedule`, { as: ann, json: { at: when } });
+        assert.strictEqual(again.status, 201, again.text);
+        assert.strictEqual(again.json().created, true);
+        assert.notStrictEqual(again.json().job.id, first.json().job.id, 'not the cancelled job');
+        assert.strictEqual(again.json().job.status, 'pending');
+        const repeat = await t.get(`/api/v1/posts/${p6.id}/schedule`, { as: ann, json: { at: when } });
+        assert.deepStrictEqual([repeat.json().job.id, repeat.json().created], [again.json().job.id, false], 'a double click is one job');
+        t.clock.advance(11 * MIN);
+        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 1);
+        assert.strictEqual((await t.ctx.posts.get(p6.id)).state, 'published');
+    });
+
     await check('a time in the past is refused', async () => {
         const p5 = await mk('Too late');
         const r = await t.get(`/api/v1/posts/${p5.id}/schedule`, { as: ann, json: { at: new Date(t.clock.now() - MIN).toISOString() } });

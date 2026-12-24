@@ -3,31 +3,64 @@
 /**
  * File the next Patch notes draft from the commits since the last one. A DRAFT: it is never published here.
  *
- *   node scripts/patch-notes.js                 # the pending commits, AI prose when OpenVibe.AI is configured
- *   node scripts/patch-notes.js --no-ai         # the deterministic post
- *   node scripts/patch-notes.js --dry-run       # print the post, write nothing
- *   node scripts/patch-notes.js --reason manual # what the changelog row records
- *   node scripts/patch-notes.js --publish-waiting 30  # auto-publish the finished days' waiting drafts of the last 30
- *   node scripts/patch-notes.js --rewrite pst_…       # rewrite one of the pipeline's posts from its commits (v3)
- *   node scripts/patch-notes.js --rewrite-recent 14   # rewrite the pipeline's published posts of the last 14 days
- *                                               # days (each dated to its own day), as BLOG_AUTO_PUBLISH would
+ *   node scripts/patch-notes.js                           # file the pending changes as a draft
+ *   node scripts/patch-notes.js --dry-run                 # preview prose without saving a post
+ *   node scripts/patch-notes.js --publish-waiting 30       # auto-publish finished days with approved prose
+ *   node scripts/patch-notes.js --template-archive         # list the affected public URLs, 50 scanned per page
+ *   node scripts/patch-notes.js --template-archive --after pst_…  # continue from the returned cursor
+ *   node scripts/patch-notes.js --rewrite-archive --after pst_… # prepare the next batch of archive revisions
+ *   node scripts/patch-notes.js --rewrite pst_…            # prepare an archive revision for review
+ *   node scripts/patch-notes.js --rewrite pst_… --prose BASE64 # the same, from prose written elsewhere: JSON { title, dek, body_markdown, tags, runId }
+ *   node scripts/patch-notes.js --publish-rewrite pst_… --revision 2  # after approval of that revision in /write
  *
  * Runs with the service's environment (DATABASE_URL, OV_OAUTH_CLIENT_SECRET, OV_AI_INTERNAL_URL) and its outbox.
  */
-const { createApp } = require('../server/app');
-
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : null; };
 
 (async () => {
+    if (args.some((arg) => arg === '--rewrite-recent' || arg.startsWith('--rewrite-recent='))) {
+        console.error('--rewrite-recent is retired. Use --template-archive to list candidates, then --rewrite <post-id> to prepare a revision.');
+        process.exitCode = 1;
+        return;
+    }
+    if (args.includes('--no-ai') && ['--rewrite-archive', '--publish-waiting'].some((flag) => args.includes(flag))) {
+        console.error('--no-ai cannot be combined with --rewrite-archive or --publish-waiting');
+        process.exitCode = 1;
+        return;
+    }
+    const { createApp } = require('../server/app');
     const { ctx } = await createApp();
     try {
         const reason = opt('reason') || 'manual';
-        if (args.includes('--rewrite') || args.includes('--rewrite-recent')) {
-            const out = args.includes('--rewrite')
-                ? [await ctx.patchNotes.rewrite(opt('rewrite'), { useAi: !args.includes('--no-ai') })]
-                : await ctx.patchNotes.rewriteRecent({ days: Number(opt('rewrite-recent')) || 14, useAi: !args.includes('--no-ai') });
-            console.log(JSON.stringify(out, null, 2));
+        if (args.includes('--template-archive')) {
+            console.log(JSON.stringify(await ctx.patchNotes.templateArchive({ after: opt('after') || '' }), null, 2));
+            return;
+        }
+        if (args.includes('--rewrite-archive')) {
+            const page = await ctx.patchNotes.templateArchive({ after: opt('after') || '', limit: 10 });
+            const results = [];
+            for (const item of page.posts) {
+                try { results.push(await ctx.patchNotes.rewrite(item.post)); }
+                catch (err) { results.push({ post: item.post, url: item.url, rewritten: false, reason: err.code || 'rewrite_failed' }); }
+            }
+            console.log(JSON.stringify({ results, next: page.next }, null, 2));
+            return;
+        }
+        if (args.includes('--rewrite')) {
+            const id = opt('rewrite');
+            if (!id) throw new Error('--rewrite requires a post ID');
+            const given = opt('prose') ? JSON.parse(Buffer.from(opt('prose'), 'base64').toString('utf8')) : null;
+            if (given && !(given.title && given.dek && given.body_markdown && given.runId)) throw new Error('--prose needs title, dek, body_markdown and runId');
+            console.log(JSON.stringify(await ctx.patchNotes.rewrite(id, { useAi: !args.includes('--no-ai'), given }), null, 2));
+            return;
+        }
+        if (args.includes('--publish-rewrite')) {
+            const id = opt('publish-rewrite');
+            const revision = Number(opt('revision'));
+            if (!id || !Number.isSafeInteger(revision) || revision < 1) throw new Error('--publish-rewrite requires a post ID and revision number');
+            if (!await ctx.patchNotes.publishRewrite(id, revision)) throw new Error('No matching approved rewrite of a live template post');
+            console.log(`Published ${id} revision ${revision} at its original URL.`);
             return;
         }
         if (args.includes('--publish-waiting')) {
@@ -38,11 +71,13 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
             return;
         }
         if (args.includes('--dry-run')) {
-            const blog = await ctx.blogs.byHandle(ctx.config.changelog.blogHandle) || await ctx.blogs.ensureOfficial();
+            const blog = await ctx.blogs.byHandle(ctx.config.changelog.blogHandle);
+            if (!blog) { console.log('blog unavailable'); return; }
             let entries = await ctx.changelog.pendingEntries();
             entries = await ctx.changelog.enrich(entries);
             const plan = await ctx.patchNotes.plan({ entries, blog, useAi: !args.includes('--no-ai') });
             if (!plan) { console.log('nothing pending'); return; }
+            if (!plan.doc) { console.log(`draft waiting: ${plan.reason}`); return; }
             console.log(`title: ${plan.doc.title}\ndek: ${plan.doc.dek}\ntags: ${plan.doc.tags.join(', ')}\n\n${plan.doc.body}`);
             const b = plan.checks.blocking;
             console.log(`\n---\n${b.length} blocking, ${plan.checks.warnings.length} warnings${plan.usedAi ? ' (AI prose)' : ''}${b.length ? `: ${[...new Set(b.map((x) => x.code))].join(', ')}` : ''}`);
@@ -60,11 +95,11 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
         console.error(`[patch-notes] ${err.message}`);
         process.exitCode = 1;
     } finally {
-        // 12-13: and whatever happens next, out within 15 seconds. Twice a finished --rewrite-recent printed its answer
+        // 12-13: and whatever happens next, out within 15 seconds. Twice a finished rewrite printed its answer
         // and then sat idle for 90 minutes (the close below and process.exit never ran to the end); a plain timer does.
         setTimeout(() => process.exit(process.exitCode || 0), 15000);
         // The pool's end waits for every borrowed connection; one never given back held the process for an hour on
-        // 11-29 (--rewrite-recent had finished; the sharing loops kept logging against the closed pool). Five seconds,
+        // 11-29 (the rewrite had finished; the sharing loops kept logging against the closed pool). Five seconds,
         // then out.
         await require('../server/one-off').closeWithin(() => ctx.store.close(), 5000);
     }

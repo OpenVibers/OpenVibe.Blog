@@ -5,12 +5,16 @@
 // consumer rolls them into cohort-floored aggregates. Drafts, private/unlisted/members posts,
 // human posts, quiet backdated publishes and other transitions queue none. Delivery is tested
 // through the real publish paths (manual, scheduled, pipeline, no-JS editor, Share sheet) against
-// the real outbox: off by default (BLOG_AI_ACTIVITY), committed with the change or rolled back with
-// it, a refused event's receipt retried, and Network's scoped receipt lookup.
+// the real outbox: on by default with exactly one producer (main's #585 emits on a public AI
+// publish without a switch; this file's emitter replaces it, so a publish never counts twice),
+// only AI-mode revisions (#585: hybrid is not AI activity), the payload minute is the post's
+// publication time (#585), committed with the change or rolled back with it, a refused event's
+// receipt retried, and Network's scoped receipt lookup.
 const assert = require('assert');
 const http = require('http');
-const { activityOf, emitActivity } = require('../server/domain/ai-activity');
-const { validate } = require('openvibe-contracts');
+const { activityOf, emitActivity, minuteOf } = require('../server/domain/ai-activity');
+const contracts = require('openvibe-contracts');
+const { validate } = contracts;
 const { boot, check, done } = require('./helpers/boot');
 
 const NOW = Date.parse('2026-12-20T10:00:37.123Z');
@@ -24,7 +28,12 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         { kind: 'blog_draft', site: 'blog', at: '2026-12-20T10:00:00.000Z', counts: { actions: 1 }, actor: null },
         'entering published+public is anonymous, minute-rounded counts only');
     assert.ok(validate('ai.activity@1', p).valid, 'the pinned ai.activity@1 validator accepts the payload');
-    assert.ok(activityOf({ ...enters, authorshipMode: 'hybrid' }), 'a hybrid (person-edited AI) post counts');
+    // #585's rules: the payload minute is the post's publication time; only an AI-mode revision counts.
+    const dated = activityOf({ ...enters, atMs: Date.UTC(2026, 11, 19, 15, 43, 27, 456) });
+    assert.deepStrictEqual(dated, { kind: 'blog_draft', site: 'blog', at: '2026-12-19T15:43:00.000Z', counts: { actions: 1 }, actor: null },
+        'the minute is the publication time, not the moment the change ran');
+    assert.deepStrictEqual(contracts.validate('ai.activity@1', dated), { valid: true, errors: [] });
+    assert.strictEqual(activityOf({ ...enters, atMs: null }).at, '2026-12-20T10:00:00.000Z', 'no publication time: the change time');
     assert.ok(activityOf({ ...enters, before: { state: 'published', visibility: 'unlisted' } }), 'making an unlisted published post public counts');
 
     for (const [why, input] of [
@@ -35,6 +44,7 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         ['an unlisted post never counts', { ...enters, after: { state: 'published', visibility: 'unlisted' } }],
         ['a members post never counts', { ...enters, after: { state: 'published', visibility: 'members' } }],
         ['a draft never counts', { ...enters, after: { state: 'draft', visibility: 'public' } }],
+        ['a hybrid (person-edited AI) post is not AI activity (#585)', { ...enters, authorshipMode: 'hybrid' }],
         ['a human post is not AI activity', { ...enters, authorshipMode: 'human' }],
         ['an imported post is not AI activity', { ...enters, authorshipMode: 'imported' }],
         ['no authorship record names nothing', { ...enters, authorshipMode: null }],
@@ -121,23 +131,33 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         return () => { t.ctx.outbox.emit = real; };
     };
 
-    // Point 1: Events refuses ai.activity from Blog (403, permanent) until it grants the declared type, and a
-    // refused event would still spend its once-per-post receipt. So the switch is off by default: nothing is
-    // queued and nothing is receipted until BLOG_AI_ACTIVITY=on.
-    await check('off by default: a public AI publish queues no activity and spends no receipt', async () => {
-        assert.strictEqual(t.ctx.config.aiActivity.enabled, false, 'BLOG_AI_ACTIVITY is off unless set');
-        assert.strictEqual(require('../server/config').load({ BLOG_AI_ACTIVITY: 'on' }).aiActivity.enabled, true);
-        assert.strictEqual(require('../server/config').load({ BLOG_AI_ACTIVITY: '1' }).aiActivity.enabled, false, 'only "on" turns it on');
-        const post = await mkDraft('Gated one');
+    // main (#585) emits on a public AI publish with no switch, and so does this, its one producer: no
+    // BLOG_AI_ACTIVITY gate. A refusal by Events (403) no longer spends the receipt (the reclaim check below).
+    await check('on by default, one producer: an AI draft counts nothing; approving and publishing it publicly counts exactly once', async () => {
+        assert.strictEqual(t.ctx.config.aiActivity, undefined, 'no switch: emission follows main');
+        const post = await mkDraft('Why we self-host');
+        assert.strictEqual(await count(), 0, 'a draft emits nothing');
         await publish(post.id);
-        assert.strictEqual(await count(), 0, 'no ai.activity while the switch is off');
-        assert.strictEqual(await receipt(post.id), undefined, 'no receipt spent while the switch is off');
-        const unlisted = await publishedUnlisted('Gated share one');
-        assert.strictEqual((await share(unlisted.id, 'public')).status, 200);
-        assert.strictEqual(await count(), 0, 'the Share sheet queues nothing while the switch is off');
-        assert.strictEqual(await receipt(unlisted.id), undefined);
+        const events = await activities();
+        assert.strictEqual(events.length, 1, 'exactly one ai.activity for one publish (no second producer)');
+        const ev = events[0];
+        assert.strictEqual(ev.visibility, 'internal');
+        assert.deepStrictEqual(contracts.validate('ai.activity@1', ev.payload), { valid: true, errors: [] });
+        assert.ok(!JSON.stringify(ev).includes(post.id), 'no post id anywhere in the envelope');
+        assert.ok(!JSON.stringify(ev).includes('Why we self-host'), 'no title in the envelope');
+        assert.ok((await receipt(post.id)).event_id === ev.event_id);
     });
-    t.ctx.config.aiActivity.enabled = true;   // BLOG_AI_ACTIVITY=on for the rest (the same config object the app reads)
+
+    await check('a private AI post publishes no activity; a human post publishes no activity', async () => {
+        const priv = await mkDraft('Private thoughts');
+        await patch(priv.id, { visibility: 'private' });
+        await publish(priv.id);
+        assert.strictEqual(await count(), 1, 'the private publish added none');
+        const human = await t.get('/api/v1/blogs/fay/posts', { as: fay, json: { title: 'By hand', body: `Hand written.\n\n${LONG}` } });
+        assert.strictEqual(human.status, 201, human.text.slice(0, 200));
+        await publish(human.json().post.id);
+        assert.strictEqual(await count(), 1, 'a human publish added none');
+    });
 
     let manualPost = null;
     let unlistedPost = null;
@@ -147,8 +167,8 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         const r = await t.get(`/api/v1/posts/${post.id}/publish`, { as: fay, json: {}, headers: { traceparent: '00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01' } });
         assert.strictEqual(r.status, 200, r.text);
         const acts = await activities();
-        assert.strictEqual(acts.length, 1, 'exactly one activity event');
-        const ev = acts[0];
+        assert.strictEqual(acts.length, 2, 'exactly one more activity event');
+        const ev = acts[1];
         assert.strictEqual(ev.visibility, 'internal');
         assert.deepStrictEqual(ev.payload, { kind: 'blog_draft', site: 'blog', at: ev.payload.at, counts: { actions: 1 }, actor: null });
         assert.ok(/T\d\d:\d\d:00(\.000)?Z$/.test(ev.payload.at), `minute-rounded: ${ev.payload.at}`);
@@ -164,7 +184,7 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         assert.ok(rec && rec.event_id === ev.event_id, 'the durable receipt links this post to the emitted event (private reference)');
         // Retry: publishing the same revision again changes nothing and queues nothing more.
         await publish(post.id);
-        assert.strictEqual(await count(), 1, 'a publish retry queues no second activity');
+        assert.strictEqual(await count(), 2, 'a publish retry queues no second activity');
     });
 
     await check('manual publish rollback: a failed activity row rolls the publish back; the retry counts once', async () => {
@@ -200,9 +220,11 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
     await check('a pipeline publish dated within its day counts once', async () => {
         const post = await mkDraft('Pipeline one');
         const before = await count();
-        const out = await t.ctx.posts.applyPublish(post.id, 1, { kind: 'service', service: 'svc:blog' }, { at: t.clock.now() - 60 * 60 * 1000 });
+        const datedAt = t.clock.now() - 60 * 60 * 1000;
+        const out = await t.ctx.posts.applyPublish(post.id, 1, { kind: 'service', service: 'svc:blog' }, { at: datedAt });
         assert.strictEqual(out.changed, true);
         assert.strictEqual(await count(), before + 1, 'the pipeline publish counted');
+        assert.strictEqual((await activities()).pop().payload.at, minuteOf(datedAt), 'its minute is the post\'s publication time (#585)');
         await t.ctx.posts.applyPublish(post.id, 1, { kind: 'service', service: 'svc:blog' }, { at: t.clock.now() - 60 * 60 * 1000 });
         assert.strictEqual(await count(), before + 1, 'the pipeline retry did not');
     });
@@ -413,6 +435,6 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
 
     await t.close();
     aiSrv.close();
-    console.log('ai-activity (blog): off by default; manual/scheduled/pipeline/editor/Share counts commit with the change; refused receipts retry; Network-only receipt lookup');
+    console.log('ai-activity (blog): one producer, on by default; manual/scheduled/pipeline/editor/Share counts commit with the change; refused receipts retry; Network-only receipt lookup');
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

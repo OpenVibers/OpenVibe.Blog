@@ -18,16 +18,20 @@
  * publication event's request trace. A preset trace_id is left untouched by both stamps.
  *
  * Eligibility is the transition INTO published+public on an active blog (not the action label:
- * making an unlisted published post public counts; already-public posts do not recount), with
- * AI-originated authorship (mode ai, or hybrid after a person's edit — both carry the AI
- * workflow). Quiet backdated publishes stay out (their hour is not this hour). Delivery needs
- * `ai.activity` declared in Blog's Contracts manifest eventsProduced and granted by Events
- * (Events#523): until then Events refuses it for good (403), so emission is off unless
- * BLOG_AI_ACTIVITY=on (publication.recordActivity), and a receipt whose event was refused is
- * reclaimed by the next transition instead of staying spent.
+ * making an unlisted published post public counts; already-public posts do not recount), with an
+ * AI-generated published revision (authorship mode 'ai' only, main's #585 rule: a hybrid,
+ * human or imported revision is not AI activity). Quiet backdated publishes stay out (their hour
+ * is not this hour). The payload's minute is the post's publication time (#585), the change's
+ * own time when it has none. Delivery needs `ai.activity` declared in Blog's Contracts manifest
+ * eventsProduced and granted by Events (Events#523): until then Events refuses it for good (403),
+ * and a receipt whose event was refused is reclaimed by the next transition instead of staying
+ * spent, so a refusal never uses up a post's one count.
  */
 
 const crypto = require('crypto');
+
+// The quiet backlog (#585): a post dated more than two days back publishes quietly and counts nothing.
+const QUIET_MS = 2 * 86400000;
 
 const minuteOf = (ms) => {
     const d = new Date(ms);
@@ -37,12 +41,12 @@ const minuteOf = (ms) => {
 };
 
 /** The ai.activity@1 payload for a transition, or null when it must not be counted. */
-function activityOf({ before = null, after = null, blogStatus, authorshipMode, quiet = false, nowMs } = {}) {
+function activityOf({ before = null, after = null, blogStatus, authorshipMode, quiet = false, nowMs, atMs } = {}) {
     if (quiet || blogStatus !== 'active') return null;
     if (!after || after.state !== 'published' || after.visibility !== 'public') return null;
     if (before && before.state === 'published' && before.visibility === 'public') return null;
-    if (authorshipMode !== 'ai' && authorshipMode !== 'hybrid') return null;
-    const at = minuteOf(nowMs);
+    if (authorshipMode !== 'ai') return null;
+    const at = minuteOf(atMs != null && Number.isFinite(Number(atMs)) && Number(atMs) > 0 ? Number(atMs) : nowMs);
     if (!at) return null;
     return {
         kind: 'blog_draft',
@@ -55,8 +59,8 @@ function activityOf({ before = null, after = null, blogStatus, authorshipMode, q
 
 /** Queue the activity event inside the caller's transaction, receipted exactly once per post.
  *  Returns the envelope, or null when ineligible or the post already has its receipt. */
-async function emitActivity(outbox, store, { before = null, after = null, blogStatus, authorshipMode, quiet = false, nowMs, postId } = {}) {
-    const payload = activityOf({ before, after, blogStatus, authorshipMode, quiet, nowMs });
+async function emitActivity(outbox, store, { before = null, after = null, blogStatus, authorshipMode, quiet = false, nowMs, atMs, postId } = {}) {
+    const payload = activityOf({ before, after, blogStatus, authorshipMode, quiet, nowMs, atMs });
     if (!payload || !outbox || !store || !postId) return null;
     return await store.tx(async () => {
         // A receipt whose event Events refused for good (the outbox row's rejected_at) never counted, so it is not
@@ -109,4 +113,4 @@ async function receiptCountable({ store, publication }, eventId) {
     return Boolean(decision && decision.listable);
 }
 
-module.exports = { activityOf, emitActivity, minuteOf, receiptCountable };
+module.exports = { activityOf, emitActivity, minuteOf, receiptCountable, QUIET_MS };

@@ -214,6 +214,7 @@ function postForm({ blog, post, head, terms, series, csrf, message, action, base
     const main = h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">
 <link rel="stylesheet" href="${asset('css/editor.css')}">
+<script src="${asset('js/publishing-audio.js')}" defer></script>
 ${flash(message)}
 <form method="post" action="${action}" class="post-form" id="post-form">${csrfField(csrf)}
 ${head ? h`<input type="hidden" name="expectedRevision" value="${head.number}">` : ''}
@@ -257,7 +258,7 @@ ${split ? '' : raw(settingsFields())}
 ${post ? h`<label for="slug">Address</label>
 <div class="ed-slug"><span class="ed-slug-base" title="${addressPath}" aria-hidden="true"><span class="ed-slug-base-text"><bdi dir="ltr">${addressPath}</bdi></span></span><input id="slug" name="slug"${own} value="${post.slug}" pattern="[a-z0-9][a-z0-9-]{0,79}" data-published="${post.first_published_at ? '1' : ''}" aria-describedby="ed-full-address"></div>
 <p class="ed-full-address" id="ed-full-address"><span class="sr-only">Full address: </span><span data-slug-address="${addressBase}">${addressBase}${post.slug}</span></p>
-<button type="button" class="ed-slug-match" data-slug-match hidden>Match the title</button><p class="ed-help">The old address keeps working: it sends people here.${post.first_published_at ? '' : ' Until the post is published, the address follows the title.'}</p>` : ''}
+<button type="button" class="ed-slug-match" data-slug-match hidden>Match the title</button><p class="ed-help">Every old address keeps working: it sends people here. An address another post has used can't be taken.${post.first_published_at ? '' : ' Until the post is published, the address follows the title.'}</p>` : ''}
 <label for="tags">Tags</label><input id="tags" name="tags"${own} value="${(terms.tags || []).join(', ')}" placeholder="streaming, release notes">
 <label for="categories">Categories</label><input id="categories" name="categories"${own} value="${(terms.categories || []).join(', ')}" placeholder="Devblog, Live > Playback">
 <div class="ed-pair">

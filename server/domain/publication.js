@@ -209,10 +209,10 @@ function createPublication({ store, config, outbox, indexnow }) {
      * from its audience hook (server/sharing.js), so the receipt and the event commit with the change or not at all.
      * The transition is read from the snapshots, not the action label, so making an unlisted published post public
      * counts too; quiet backdated publishes stay out (their hour is not this hour), as do suspended blogs (the due
-     * path rechecks status here, at emission). Off unless BLOG_AI_ACTIVITY=on (config.aiActivity).
+     * path rechecks status here, at emission). This is Blog's one ai.activity producer: it replaces #585's
+     * publish-only emission and keeps its rules (mode 'ai' only, the post's publication minute, nothing quiet).
      */
     async function recordActivity(before, postOrId, blogOrNull = null, { quiet = false } = {}) {
-        if (!(config && config.aiActivity && config.aiActivity.enabled)) return null;
         const post = typeof postOrId === 'string' ? await db.prepare('SELECT * FROM blog_posts WHERE id = ?').get(postOrId) : postOrId;
         if (!post) return null;
         const blog = blogOrNull || await blogById.get(post.blog_id);
@@ -222,7 +222,11 @@ function createPublication({ store, config, outbox, indexnow }) {
             || (before && before.state === 'published' && before.visibility === 'public')) return null;
         const rev = post.published_revision ? await store.revisions.get(post.id, post.published_revision) : null;
         const rec = rev ? authorshipOf(rev) : null;
-        return await emitActivity(outbox, store, { before, after, blogStatus: blog.status, authorshipMode: rec && rec.mode, quiet, nowMs: store.now(), postId: post.id });
+        const rawAt = post.published_at;
+        let atMs = Number(rawAt);
+        if (!Number.isFinite(atMs)) atMs = typeof rawAt === 'string' ? Date.parse(rawAt) : NaN;
+        return await emitActivity(outbox, store, { before, after, blogStatus: blog.status, authorshipMode: rec && rec.mode, quiet,
+            nowMs: store.now(), atMs: Number.isFinite(atMs) ? atMs : null, postId: post.id });
     }
 
     /**
@@ -265,7 +269,7 @@ function createPublication({ store, config, outbox, indexnow }) {
                 db.afterCommit(() => { indexnow.pingSoon(urls); });
             }
         }
-        return { action, event, post, blog };
+        return { action, event, post, blog, decision };
     }
 
     return {

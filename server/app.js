@@ -34,6 +34,7 @@ const { createMedia } = require('./clients/media');
 const { createVip } = require('./clients/vip');
 const { createServiceOutbox } = require('openvibe-sdk/events');
 const { createIndexNow } = require('openvibe-shared/indexnow');
+const analytics = require('openvibe-sdk/analytics');
 const cache = require('openvibe-shared/cache-policy');
 const { createPublicRoutes } = require('./http/public');
 const { createEditorRoutes } = require('./http/editor');
@@ -45,7 +46,7 @@ const { createWorker } = require('./worker');
 const { receiptCountable } = require('./domain/ai-activity');
 const { checkCapability, CAPABILITIES } = require('./auth/capabilities');
 const { createSharing, describeRef } = require('./sharing');
-const { assetVersion } = require('./render/layout');
+const { assetVersion, PUBLISHING_FILES } = require('./render/layout');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const VERSION = require('../package.json').version;
@@ -80,6 +81,7 @@ async function createApp(opts = {}) {
     // access check every read path asks (domain/access.js canReadPost).
     const sharing = opts.sharing || createSharing({ db: store.db, config, outbox, publication, now: store.now, fetchImpl: opts.fetchImpl, log });
     const posts = createPosts({ store, blogs, publication, access, outbox, log, sharing });
+    if (typeof sharing.setAfterAudienceChange === 'function') sharing.setAfterAudienceChange(posts.afterAudienceChange);
     const people = createPeople({ store, config, fetchImpl });
     const community = createCommunity({ store, config, fetchImpl });
     const media = createMedia({ config, fetchImpl });
@@ -144,6 +146,15 @@ async function createApp(opts = {}) {
     });
     app.use(telemetry.middleware());
     ctx.telemetry = telemetry;
+    // Request analytics (openvibe-sdk/analytics): before the routes, labelled with the prefixes the routers below are
+    // mounted at. Null (nothing mounted) when ANALYTICS_INGEST_URL is unset, in a drill, or half configured.
+    const traffic = analytics.forService({
+        service: 'Blog', baseUrl: config.baseUrl, networkUrl: config.networkInternalUrl, clientId: config.oauth.clientId,
+        clientSecret: config.oauth.clientSecret, ingestUrl: config.analytics.ingestUrl, visitorKey: config.analytics.visitorKey,
+        drill: config.analytics.drill, mounts: ['/auth', '/api/ai', '/api/v1', '/write'], log,
+    });
+    if (traffic) app.use(traffic);
+    ctx.traffic = traffic;
     app.locals.ctx = ctx;
     // Per-actor limits (http/actor-limits.js) for the API, the editor and comment posts, counted once each
     // router resolved req.viewer; the per-address limits below stay.
@@ -268,10 +279,10 @@ async function createApp(opts = {}) {
     // ── Static assets (content-hashed ?v= → immutable) ──────
     // This site's own pinned copy of the OpenVibe Frame's browser files (openvibe-shared/serve).
     app.use('/shared', require('openvibe-shared/serve').handler());
-    app.get('/css/publishing-blocks.css', (req, res) => {
+    // openvibe-publishing's own browser files: the blocks' styles and the audio block's player.
+    for (const [rel, file] of Object.entries(PUBLISHING_FILES)) app.get('/' + rel, (req, res) => {
         const v = req.query.v;
-        res.type('css').set('Cache-Control', cache.assetHeaders('css/publishing-blocks.css', { hashed: !!v && v === assetVersion('css/publishing-blocks.css') }))
-            .sendFile(require.resolve('openvibe-publishing/blocks.css'));
+        res.type(path.extname(rel).slice(1)).set('Cache-Control', cache.assetHeaders(rel, { hashed: !!v && v === assetVersion(rel) })).sendFile(file);
     });
     app.use(express.static(PUBLIC_DIR, {
         index: false, redirect: false,
@@ -342,22 +353,25 @@ async function createApp(opts = {}) {
             ...require('openvibe-shared/agent-layer').agentManifest(require('./agent-descriptor')),
             skills: [{ name: 'Draft my project’s devblog', url: `${config.baseUrl}/skills/devblog.json`, task: 'blog.devblog.write', workflow: 'content.devblog', result: 'draft' }],
         }));
+        const agentPages = require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname });
         require('openvibe-shared/agent-layer').mount(agentRouter, {
             descriptor: require('./agent-descriptor'),
-            render: require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname }).renderPublicPage,
+            render: agentPages.renderPublicPage,
         });
+        // A twin keeps its page's cache policy, redirects included (server/agent-pages.js twinGate).
+        const twinGate = agentPages.twinGate(agentRouter);
         app.use((req, res, next) => {
             // The manifest and MCP card exactly: the rest of /.well-known/ (security.txt) belongs to the app.
             if (['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp'].includes(req.path)) return agentRouter(req, res, next);
             if (String(req.path || '').endsWith('.md') || (req.query && req.query.format === 'markdown')
-                || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
+                || req.accepts(['html', 'text/markdown']) === 'text/markdown') return twinGate(req, res, next);
             return next();
         });
     }
     app.use('/write', rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHeaders: false }), createEditorRoutes({ ...ctx, publicRoutes }));
     app.use(publicRoutes.router);
     // A short link (12-17): /<slug> an admin set on a post, answered only after every real route above has passed.
-    app.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/, async (req, res, next) => {
+    app.get(/^\/([a-z0-9][a-z0-9-]{0,79})\/?$/i, async (req, res, next) => {
         let to = null;
         try { to = await shortLinks.resolve(req.params[0]); } catch { to = null; }
         if (!to) return next();

@@ -12,13 +12,14 @@ const { startSubscriptions } = require('openvibe-sdk/account-data');
 /**
  * The process stop (openvibe-sdk/service, docs/service.md's Blog family): the worker and the
  * changelog stop taking new work, the HTTP drain runs (defaults 4000/5000), then the outbox settles
- * and the store closes. Exported so a test can inject `exit` and `signals: false`.
+ * and the store closes; the request analytics flush last (at most 1 s). Exported so a test can inject
+ * `exit` and `signals: false`.
  */
 function createLifecycle({ server, ctx, exit, signals, extra = [] }) {
     return gracefulStop({
         name: 'Blog', server, deadlineExitCode: 0, exit, signals,
         stop: [() => { clearInterval(ctx.telemetryTick); return ctx.telemetry.stop(); }, () => ctx.worker.stop(), () => ctx.changelog.stop(), () => ctx.desks.stop(), ...extra],
-        close: [() => ctx.outbox.stop(), () => ctx.store.close()],
+        close: [() => ctx.outbox.stop(), () => ctx.store.close(), () => ctx.traffic?.stop()],
     });
 }
 

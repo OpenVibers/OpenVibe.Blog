@@ -54,6 +54,24 @@ const { seedOfficialPost, loadFacts, SLUG } = require('../server/seed');
         assert.strictEqual(ld.citation.length, facts.items.length);
     });
 
+    await check('after an owner renames the seed post, a rerun finds it by its old address and makes no copy', async () => {
+        const blog = await t.ctx.blogs.ensureOfficial();
+        const seeded = await t.ctx.posts.bySlug(blog, SLUG);
+        const renamed = await t.get(`/api/v1/posts/${seeded.id}`, { as: t.official, method: 'PATCH', json: { slug: 'released-renamed-by-the-owner' } });
+        assert.strictEqual(renamed.status, 200, renamed.text);
+        const owner = { kind: 'user', subject: t.official.subject, staff: true, editorial: true, user: {} };
+        const before = (await t.ctx.posts.listForDashboard(blog, owner)).length;
+        for (let run = 0; run < 2; run++) {
+            const out = await seedOfficialPost(t.ctx, {});
+            assert.strictEqual(out.created, false, `rerun ${run + 1}`);
+            assert.strictEqual(out.post.id, seeded.id, `rerun ${run + 1}`);
+            assert.strictEqual(out.post.slug, 'released-renamed-by-the-owner');
+        }
+        assert.strictEqual((await t.ctx.posts.listForDashboard(blog, owner)).length, before, 'no numbered copy');
+        assert.strictEqual(await t.ctx.posts.bySlug(blog, `${SLUG}-2`), null);
+        assert.strictEqual((await t.get(`/@openvibe/${SLUG}`)).headers.get('location'), '/@openvibe/released-renamed-by-the-owner');
+    });
+
     await check('health, readiness, release manifest', async () => {
         assert.strictEqual((await t.get('/api/health')).json().status, 'ok');
         const ready = await t.get('/api/ready');

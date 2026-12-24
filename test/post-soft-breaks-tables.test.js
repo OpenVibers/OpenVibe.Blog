@@ -24,5 +24,5 @@ for (const [name, render] of [['renderProse', renderProse], ['renderMarkdownWith
     assert.ok(/A forced<br>\s?break/.test(html), `${name}: two trailing spaces still break the line`);
 }
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'blocks.css'), 'utf8');
-assert.ok(css.includes('.post-body .md-table { overflow-x: auto;'), 'a wide table scrolls inside the post, not the page');
+assert.ok(css.includes(':is(.post-body, .ovdb-sec-panel) .md-table { overflow-x: auto;'), 'a wide table scrolls inside the post, not the page, in both layouts');
 console.log('post-soft-breaks-tables: wrapped prose reads as one paragraph, tables draw, forced breaks hold: passed');
