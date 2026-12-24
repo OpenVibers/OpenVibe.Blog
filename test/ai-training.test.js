@@ -1,0 +1,174 @@
+'use strict';
+/**
+ * "Use my public posts for AI training" (OpenVibe.Network) on Blog: a post, its Markdown twin and .json, an author page
+ * and the feeds say noai, noimageai when one person of the post said no (by network.ai_training.changed or by Network's
+ * answer), llms-full leaves the post out, and Network not answering says no. The page stays public and indexed.
+ */
+const assert = require('assert');
+const { signDeliveryHeaders } = require('openvibe-sdk/events');
+const { boot, check, done } = require('./helpers/boot');
+
+const SECRET = `whsec_${'aitraining'.repeat(4)}`;
+const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
+
+const robotsMeta = (html) => (String(html).match(/<meta name="robots" content="([^"]*)">/) || [])[1] || '';
+const saysNo = (r) => /noai/.test(String(r.headers.get('x-robots-tag') || '')) && /noimageai/.test(String(r.headers.get('x-robots-tag') || ''));
+
+(async () => {
+    const t = await boot({ env: { BLOG_EVENTS_SECRET: SECRET } });
+    const carol = t.network.addUser('carol', { display_name: 'Carol Writer' });
+    const dave = t.network.addUser('dave', { display_name: 'Dave Editor' });
+    const erin = t.network.addUser('erin', { display_name: 'Erin Quiet' });
+    const frank = t.network.addUser('frank', { display_name: 'Frank Late' });
+    const deliver = async (id, payload) => {
+        const body = JSON.stringify({ event: { event_id: id, event_type: 'network.ai_training.changed', source: 'network', version: 1, timestamp: new Date().toISOString(), payload }, seq: 1 });
+        const res = await fetch(`${t.base}/internal/events`, { method: 'POST', body, headers: { 'Content-Type': 'application/json', ...signDeliveryHeaders(body, SECRET) } });
+        return { status: res.status, json: await res.json().catch(() => null) };
+    };
+    const publish = async (user, handle, title, body = `${title}. ${LONG}`) => {
+        const r = await t.get(`/api/v1/blogs/${handle}/posts`, { as: user, json: { title, body } });
+        assert.strictEqual(r.status, 201, r.text);
+        const p = r.json().post;
+        assert.strictEqual((await t.get(`/api/v1/posts/${p.id}/publish`, { as: user, json: {} })).status, 200);
+        return p;
+    };
+
+    try {
+        for (const u of [carol, erin, frank]) assert.strictEqual((await t.get('/api/v1/blogs', { as: u, json: {} })).status, 201);
+        assert.strictEqual((await t.get(`/api/v1/blogs/carol/members/${dave.subject}`, { method: 'PUT', as: carol, json: { role: 'editor' } })).status, 200);
+        await publish(carol, 'carol', 'Carol alone');
+        await publish(erin, 'erin', 'Erin speaks');
+        // A post by two people: carol wrote it, dave's edit is a revision of his (meta.authorship.authors).
+        const r = await t.get('/api/v1/blogs/carol/posts', { as: carol, json: { title: 'Two hands', body: `Two hands. ${LONG}` } });
+        const two = r.json().post;
+        const edit = await t.get(`/api/v1/posts/${two.id}`, { as: dave, method: 'PATCH', json: { expected_revision: r.json().revision, body: `Two hands, edited by Dave. ${LONG}` } });
+        assert.strictEqual(edit.status, 200, edit.text);
+        assert.strictEqual((await t.get(`/api/v1/posts/${two.id}/publish`, { as: carol, json: {} })).status, 200);
+        // A post with a section credited to erin.
+        await publish(carol, 'carol', 'With a guest', `With a guest. ${LONG}\n\n:::section{id="guest" by="${erin.subject}"}\n## Erin's part\nWords by Erin.\n:::`);
+
+        await check('everyone on: nothing changes (no noai header or meta, the twin says ai-train=yes, llms-full lists them)', async () => {
+            const page = await t.get('/@carol/carol-alone');
+            assert.strictEqual(page.status, 200);
+            assert.strictEqual(page.headers.get('x-robots-tag'), null);
+            assert.doesNotMatch(robotsMeta(page.text), /noai/);
+            assert.match(robotsMeta(page.text), /^index/);
+            const twin = await t.get('/@carol/carol-alone.md');
+            assert.strictEqual(twin.status, 200);
+            assert.match(twin.headers.get('content-signal') || '', /ai-train=yes/);
+            assert.match(twin.text, /signal: search=yes, ai-input=yes, ai-train=yes/);
+            assert.doesNotMatch(String((await t.get('/@carol/feed.xml')).headers.get('x-robots-tag') || ''), /noai/);
+            assert.doesNotMatch(String((await t.get('/authors/erin')).headers.get('x-robots-tag') || ''), /noai/);
+            const full = (await t.get('/llms-full.txt')).text;
+            for (const slug of ['carol-alone', 'erin-speaks', 'two-hands', 'with-a-guest']) assert.ok(full.includes(`/${slug}`), slug);
+        });
+
+        await check('erin turns it off (the event): her post, twin, .json, author pages and feeds say no, and stay public and indexed', async () => {
+            // Network still answers "on" at revision 0: the event (revision 1) is what Blog goes by.
+            const ev = await deliver('evt_ai_1', { subject_id: erin.subject, revision: 1, use_for_training: false });
+            assert.strictEqual(ev.status, 200, JSON.stringify(ev.json));
+            assert.strictEqual(ev.json.outcome, 'applied');
+            const page = await t.get('/@erin/erin-speaks');
+            assert.strictEqual(page.status, 200);
+            assert.ok(saysNo(page), `X-Robots-Tag: ${page.headers.get('x-robots-tag')}`);
+            assert.match(robotsMeta(page.text), /^index\b.*noai, noimageai/);
+            assert.match(page.headers.get('cache-control'), /^public, max-age=60/);
+            const twin = await t.get('/@erin/erin-speaks.md');
+            assert.strictEqual(twin.status, 200);
+            assert.match(twin.headers.get('content-signal') || '', /ai-train=no/);
+            assert.match(twin.text, /signal: search=yes, ai-input=yes, ai-train=no/);
+            assert.ok(saysNo(twin), 'the twin keeps the header');
+            const asked = await t.get('/@erin/erin-speaks', { headers: { accept: 'text/markdown' } });
+            assert.match(asked.headers.get('content-signal') || '', /ai-train=no/, 'the twin by Accept says no too');
+            assert.ok(saysNo(await t.get('/@erin/erin-speaks.json')), '.json');
+            for (const path of ['/@erin/authors/erin', '/authors/erin', '/@erin', '/@erin/feed.xml', '/@erin/atom.xml', '/@erin/feed.json']) {
+                const res = await t.get(path);
+                assert.strictEqual(res.status, 200, path);
+                assert.ok(saysNo(res), `${path}: ${res.headers.get('x-robots-tag')}`);
+            }
+            assert.match(robotsMeta((await t.get('/authors/erin')).text), /noai, noimageai/);
+            // The post credited to erin in one section says no; carol's own post does not.
+            assert.ok(saysNo(await t.get('/@carol/with-a-guest')), 'a section byline is one of the post\'s people');
+            assert.strictEqual((await t.get('/@carol/carol-alone')).headers.get('x-robots-tag'), null);
+            const full = (await t.get('/llms-full.txt')).text;
+            assert.doesNotMatch(full, /erin-speaks/);
+            assert.doesNotMatch(full, /with-a-guest/);
+            assert.match(full, /carol-alone/);
+            assert.match((await t.get('/sitemaps/posts.xml')).text, /erin-speaks/, 'still offered to search');
+        });
+
+        await check('the same event twice, and a late "on" at the same revision, change nothing', async () => {
+            assert.strictEqual((await deliver('evt_ai_1', { subject_id: erin.subject, revision: 1, use_for_training: false })).json.outcome, 'stale');
+            assert.strictEqual((await deliver('evt_ai_0', { subject_id: erin.subject, revision: 1, use_for_training: true })).json.outcome, 'stale');
+            assert.ok(saysNo(await t.get('/@erin/erin-speaks')));
+        });
+
+        await check('a post by two people says no when one of them did (Network\'s answer, asked afresh for llms-full)', async () => {
+            assert.strictEqual((await t.get('/@carol/two-hands')).headers.get('x-robots-tag'), null, 'both on');
+            t.network.aiTraining.set(dave.subject, false);
+            assert.doesNotMatch((await t.get('/llms-full.txt')).text, /two-hands/);
+            const page = await t.get('/@carol/two-hands');
+            assert.ok(saysNo(page));
+            assert.match(robotsMeta(page.text), /noai, noimageai/);
+            assert.ok(saysNo(await t.get('/@carol/feed.xml')), 'carol\'s feed carries the post');
+            assert.strictEqual((await t.get('/@carol/carol-alone')).headers.get('x-robots-tag'), null, 'carol alone is still yes');
+        });
+
+        await check('a member blog\'s own front and feeds say no when its owner did, with no post on it or only another person\'s', async () => {
+            const gina = t.network.addUser('gina', { display_name: 'Gina Owner' });
+            const hal = t.network.addUser('hal', { display_name: 'Hal Open' });
+            assert.strictEqual((await t.get('/api/v1/blogs', { as: gina, json: { description: 'Gina writes about her garden.' } })).status, 201);
+            assert.strictEqual((await t.get('/api/v1/blogs', { as: hal, json: { description: 'Hal writes about his bike.' } })).status, 201);
+            t.network.aiTraining.set(gina.subject, false);
+            // Nothing published yet: the page is the blog's title and description, gina's words.
+            for (const path of ['/@gina', '/@gina/feed.xml', '/@gina/atom.xml', '/@gina/feed.json', '/api/v1/blogs/gina/feed']) {
+                const res = await t.get(path);
+                assert.strictEqual(res.status, 200, path);
+                assert.ok(saysNo(res), `${path}: ${res.headers.get('x-robots-tag')}`);
+            }
+            assert.match(robotsMeta((await t.get('/@gina')).text), /noai, noimageai/);
+            const twin = await t.get('/@gina.md');
+            assert.strictEqual(twin.status, 200);
+            assert.match(twin.headers.get('content-signal') || '', /ai-train=no/);
+            // An editor who said yes publishes on gina's blog: the post is his, the front is still gina's.
+            assert.strictEqual((await t.get(`/api/v1/blogs/gina/members/${hal.subject}`, { method: 'PUT', as: gina, json: { role: 'editor' } })).status, 200);
+            await publish(hal, 'gina', 'Hal on Gina\'s blog');
+            assert.strictEqual((await t.get('/@gina/hal-on-ginas-blog')).headers.get('x-robots-tag'), null, 'the post is hal\'s');
+            assert.ok(saysNo(await t.get('/@gina')), 'the front');
+            assert.ok(saysNo(await t.get('/@gina/feed.xml')), 'the feed');
+            // A blog whose owner said yes, empty or not, keeps the default.
+            for (const path of ['/@hal', '/@hal/feed.xml']) assert.doesNotMatch(String((await t.get(path)).headers.get('x-robots-tag') || ''), /noai/, path);
+            assert.match((await t.get('/@hal.md')).headers.get('content-signal') || '', /ai-train=yes/);
+        });
+
+        await check('Network not answering says no for a person Blog knows nothing about', async () => {
+            await publish(frank, 'frank', 'Frank arrives');
+            t.network.aiTraining.down = true;
+            const before = t.network.aiTraining.calls;
+            const page = await t.get('/@frank/frank-arrives');
+            assert.ok(t.network.aiTraining.calls > before, 'Network was asked');
+            assert.strictEqual(page.status, 200);
+            assert.ok(saysNo(page));
+            assert.match(robotsMeta(page.text), /^index\b.*noai, noimageai/);
+            assert.doesNotMatch((await t.get('/llms-full.txt')).text, /frank-arrives/);
+            t.network.aiTraining.down = false;
+        });
+
+        await check('a lookup that failed here is a no, never "nobody to ask"', async () => {
+            const { createPostTraining } = require('../server/domain/ai-training');
+            const everyoneOn = { filter: async (s) => s, onEvent: () => 'applied' };
+            const broken = createPostTraining({ store: { db: { many: async () => { throw new Error('db down'); } } }, config: t.ctx.config, log: { warn() {} }, reader: everyoneOn });
+            const post = { id: 'pst_x', author_subject: carol.subject };
+            assert.strictEqual((await broken.allowedPosts([post])).get('pst_x'), false);
+            assert.strictEqual(await broken.pageTrain([post]), false);
+            assert.strictEqual(await broken.pageTrain([], { blog: { id: 'blg_x', kind: 'member', owner_subject: carol.subject } }), false, 'a blog whose owners cannot be read');
+            assert.strictEqual(await broken.pageTrain([], { blog: { id: 'blg_o', kind: 'official', owner_subject: null } }), true, 'the official blog has no owner to ask');
+            const failing = createPostTraining({ store: t.ctx.store, config: t.ctx.config, log: { warn() {} }, reader: { filter: async () => { throw new Error('boom'); } } });
+            assert.strictEqual(await failing.pageTrain([], { extra: [carol.subject] }), false, 'an author page whose person cannot be read');
+            assert.strictEqual(await failing.pageTrain([]), true, 'a page that names nobody keeps the default');
+        });
+    } finally {
+        await t.close();
+    }
+    done();
+})();

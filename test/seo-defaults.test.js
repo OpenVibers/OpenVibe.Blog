@@ -134,7 +134,7 @@ const getLlms = (base, etag) => new Promise((resolve, reject) => {
             await update(blog, member, '000');
             for (const [, , file] of formats) assert.strictEqual((await t.get('/@feedcheck' + file)).status, 404);
             assert.strictEqual((await conditional(prev)).status, 304, 'member switches do not change official discovery');
-            assert.match((await t.get('/llms-full.txt')).headers.get('cache-control'), /max-age=3600/, 'the full summary is not feed-dependent');
+            assert.match((await t.get('/llms-full.txt')).headers.get('cache-control'), /max-age=300\b/, 'the full summary is not feed-dependent (five minutes: the AI training recheck)');
         } finally { await t.close(); }
     });
 

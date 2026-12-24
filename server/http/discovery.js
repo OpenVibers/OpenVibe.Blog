@@ -24,7 +24,7 @@ const { SITE_SUMMARY } = require('../render/layout');
 // The date /.well-known/security.txt must be refreshed by: one year on, a person re-reads and re-commits it.
 const SECURITY_EXPIRES = '2027-10-29T00:00:00.000Z';
 
-function createDiscoveryRoutes({ config, store, blogs, publication, reading }) {
+function createDiscoveryRoutes({ config, store, blogs, publication, reading, aiTraining }) {
     const router = express.Router();
     const { db } = store;
     const abs = (p) => seo.canonicalUrl(config.baseUrl, p);
@@ -139,13 +139,17 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
 
     router.get('/llms-full.txt', async (_req, res) => {
         // Only public, published, indexable posts (the sitemap's gate), each as its summary — or a
-        // clipped excerpt when the author wrote no summary. Full post bodies are never included.
-        const posts = (await postEntries()).filter((e) => e.decision.indexable).map((e) => ({
+        // clipped excerpt when the author wrote no summary. Full post bodies are never included. A post one of whose
+        // people said no to AI training (or Network cannot tell) is left out, asked afresh right before it is written.
+        const indexable = (await postEntries()).filter((e) => e.decision.indexable);
+        const allowed = await aiTraining.allowedPosts(indexable.map((e) => e.post), { shown: new Map(indexable.map((e) => [e.post.id, e.rev])), refresh: true });
+        const posts = indexable.filter((e) => allowed.get(e.post.id) === true).map((e) => ({
             title: e.post.title,
             url: publication.postUrl(e.blog, e.post),
             text: e.rev.fields.summary || ssr.markdownToText(e.rev.content || '', 160),
         }));
-        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(sharedSeo.llmsFull({
+        // Five minutes, the reader's own recheck: an hour kept a post out of date that long after its person said no.
+        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(sharedSeo.llmsFull({
             site: 'OpenVibe.Blog',
             summary: SITE_SUMMARY,
             base: config.baseUrl,

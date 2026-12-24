@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **A person's "no" to AI training reaches their posts** (the owner, 12-24). When a person turns off "Use my public
+  posts for AI training" on OpenVibe.Network, their post, its Markdown twin and `.json`, their author pages, a list or
+  feed that carries their post, and the API feed say `noai, noimageai` (header and robots meta; the twin
+  `ai-train=no`), and `llms-full.txt` leaves the post out. A post is everyone who wrote it: its author, each person
+  whose revision it holds, and each section credited to an account; one "no" is enough. A member blog's own front and
+  its feeds also say no when one of its owners did, with no post on it or only another person's. Blog reads the switch with
+  `openvibe-sdk/ai-training` and hears `network.ai_training.changed` on `/internal/events`; Network not answering
+  is a no. Pages stay public, indexed and in the sitemap. `llms-full.txt` is cached five minutes (was an hour).
+  Shared 4.505.0. Needs the Network grant `[blog, network.ai_training.read, openvibe.network]`.
+  `server/domain/ai-training.js`; `test/ai-training.test.js`.
 - **Automatic post titles say what a visitor can do now** (the owner, 12-23). A title over 60 letters, with a label
   before a colon ("Dev Blog: …"), a developer's word (fallback, tagline, suite, schema, chars, "…-first"), code (a path,
   a file or a name in code at its dot: "layout.js", "posts.create", "2.4.1"), or a commit message said again is refused:

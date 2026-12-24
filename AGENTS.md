@@ -33,7 +33,8 @@ Community's threads, Events' delivery.
 
 - Callers: people in the browser; Network and other services with a Network service token audience
   `openvibe.blog` and the route's capability; an `X-OV-Subject` membership header for on-behalf calls.
-- Depends on: Network (SSO client `blog`, JWKS, `identity.subject.resolve`), Community
+- Depends on: Network (SSO client `blog`, JWKS, `identity.subject.resolve`, `network.ai_training.read` and
+  `network.ai_training.changed`: without them every post says noai, never yes), Community
   (`community.comment.write`, optionally moderate), Media (`media.object.read`, namespace `blog`),
   AI (`blog.draft_post`, drafts only), VIP (`vip.resource.policy.evaluate`, default
   `http://127.0.0.1:4620`), Events (SDK outbox), Search (consumes `blog.index_document.*`),
