@@ -285,7 +285,7 @@ route('post', '/posts/{id}/publish', {
 route('get', '/posts/{id}/receipts', {
     operationId: 'listPostReceipts', summary: 'Every publication of a post, newest first', tags: ['posts'], security: PERSON,
     parameters: [POST, query('limit', { type: 'integer', minimum: 1, maximum: 100, default: 20 }, 'How many')],
-    description: 'blog.post.read; the post\'s writers and staff. public is true only for a public, listable post; event is null for a quiet publish.',
+    description: 'blog.post.read; the post\'s writers and staff. One for each publish, and for each edit that changes a published post\'s audience or address. public is true only for a public, listable post; event is null for a quiet publish.',
     responses: { 200: json('The receipts', { type: 'object', required: ['receipts'], properties: { receipts: arrayOf(receipt('object')) } }), ...errors([401, 404, 429]) },
 });
 route('post', '/posts/{id}/schedule', {

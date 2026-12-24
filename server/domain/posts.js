@@ -355,8 +355,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
     /**
      * Write the receipt of a publication, in its transaction. "public" is the same test the published event uses (a
      * public, listable post), so the receipt never says public for an unlisted, members-only or private post.
+     * at: when readers got it, for an edit that changed a published post's audience or address (default: its publish).
      */
-    async function recordReceipt({ post, blog, event, decision }, actor) {
+    async function recordReceipt({ post, blog, event, decision }, actor, { at } = {}) {
         const by = actorRef(actor);
         // A person whose account was erased while this publish was in flight: the receipt keeps the kind, not the name,
         // as their erasure leaves it (erasure-guard; checked after the post's row lock).
@@ -367,7 +368,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             post.id, post.published_revision, publication.postUrl(blog, post), post.visibility,
             post.visibility === 'public' && Boolean(decision && decision.listable),
             event ? event.event_id : null, event ? event.visibility : null,
-            by.type === 'user' ? 'person' : 'service', name, cover, Number(post.published_at));
+            by.type === 'user' ? 'person' : 'service', name, cover, Number(at ?? post.published_at));
         return receiptDto(rows[0]);
     }
 
@@ -605,8 +606,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 // The editor's "Who can read it" moves the share row too, so the sheet and the select never disagree.
                 if (sharing && sets.visibility) await sharing.syncAudience(post.id, sets.visibility);
                 await setTerms(blog, post, input);
-                const { post: after } = await publication.afterChange(before, post.id, { actor: viewer, traceparent });
-                return { post: after, revision, created };
+                const out = await publication.afterChange(before, post.id, { actor: viewer, traceparent });
+                // A published post made public, unlisted, members-only or private, or moved to a new address, sends an
+                // updated event: readers now get what its last receipt does not say, so the change is receipted too.
+                if (out.action === 'updated' && out.post.state === 'published') await recordReceipt(out, viewer, { at: store.now() });
+                return { post: out.post, revision, created };
             });
         },
 
@@ -646,6 +650,22 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 const out = await publication.afterChange(before, post.id, { actor, traceparent, quiet: now - when > 2 * 86400000 });
                 const receipt = await recordReceipt(out, (jobId && await scheduledBy(jobId)) || actor);
                 return { changed: true, post: out.post, receipt };
+            });
+        },
+
+        /**
+         * After the Share sheet (or applying a default to posts already written) moved a post's audience: re-sync it and,
+         * when a published post now has another audience, receipt what readers get, naming who changed it (actor, from
+         * the share log; null is the Blog service). before: the post as it was, read in the share's own transaction.
+         */
+        async afterAudienceChange(before, postId, actor = null) {
+            return await store.tx(async () => {
+                if (!await db.prepare('SELECT id FROM blog_posts WHERE id = ? FOR UPDATE').get(postId)) return null;
+                const out = await publication.afterChange(before, postId, { actor: null });
+                if (out.action === 'updated' && out.post.state === 'published' && before && before.visibility !== out.post.visibility) {
+                    await recordReceipt(out, actor, { at: store.now() });
+                }
+                return out;
             });
         },
 
