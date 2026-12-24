@@ -47,6 +47,7 @@ const { MIGRATIONS } = require('../server/db');
         const first = await published('Supreme misinformation', 'Supreme-MisInforMATION');
         const second = await published('Another public post', 'another-public');
         const originalPath = '/@alex/supreme-misinformation';
+        let legacyAlone;   // a post the pre-migration fixture gives a mixed-case address
 
         await check('a stored lowercase slug is 200 and mixed-case slug/author/JSON send one 301 to it', async () => {
             assert.equal(first.slug, 'supreme-misinformation');
@@ -63,7 +64,9 @@ const { MIGRATIONS } = require('../server/db');
         await check('creation and editing refuse a case-only clash with a plain 409 instead of appending a suffix', async () => {
             for (const response of [await create('Duplicate', 'SuPrEmE-MiSiNfOrMaTiOn'), await rename(second, 'SUPREME-misinformation')]) {
                 assert.equal(response.status, 409, response.text);
-                assert.match(response.text, /already in use\. Choose another address/);
+                assert.equal(response.json().code, 'post.slug_taken');
+                // main's Ask 48 wording for an address another post holds.
+                assert.match(response.text, /Another post uses or once used the address \\"supreme-misinformation\\", so it stays theirs\. Pick a different address\./);
             }
             await serves('/@alex/another-public', 'Another public post');
             const auto = await create('Supreme misinformation');
@@ -136,7 +139,10 @@ const { MIGRATIONS } = require('../server/db');
         await check('concurrent writes cannot claim the same normalized post or short address', async () => {
             const race = await Promise.all([create('Racer A', 'SaMe'), create('Racer B', 'SAME')]);
             assert.deepEqual(race.map(({ status }) => status).sort(), [201, 409]);
-            assert.match(race.find(({ status }) => status === 409).text, /already in use/);
+            const lost = race.find(({ status }) => status === 409);
+            assert.equal(lost.json().code, 'post.slug_taken');
+            // The check before the write or, when both pass it at once, the database's own rule.
+            assert.match(lost.text, /already in use|so it stays theirs/);
             const winner = race.find(({ status }) => status === 201).json().post;
             assert.equal(winner.slug, 'same');
             const shortRace = await Promise.all([alias(second, 'NeW-Alias'), alias(winner, 'NEW-ALIAS')]);
@@ -147,7 +153,7 @@ const { MIGRATIONS } = require('../server/db');
         await check('pre-migration case collisions preserve exact and stable folded choices without revealing private destinations', async () => {
             const secret = await published('Never show this secret', 'legacy-collision', 'private');
             const legacy = await published('The legacy spelling', 'legacy-seed');
-            const legacyAlone = await published('Only legacy', 'legacy-alone-seed');
+            legacyAlone = await published('Only legacy', 'legacy-alone-seed');
             const db = t.ctx.store.db;
             // Rows from before the migration: only the table's owner may switch its trigger off. The app's runtime
             // role (hosted PostgreSQL) is DML only, so the fixture runs on the owner's handle.
@@ -173,6 +179,23 @@ const { MIGRATIONS } = require('../server/db');
             await assert.rejects(db.prepare('UPDATE blog_posts SET slug = ? WHERE id = ?').run('Brand-New', second.id),
                 (err) => err.code === '23514');
             assert.equal((await t.ctx.posts.get(second.id)).slug, 'another-public');
+        });
+
+        await check('a legacy mixed-case address, now or in its history, stays its post\'s in any case', async () => {
+            // The legacy row 'Legacy-Alone' holds 'legacy-alone': a title takes the next number, not the database's 409.
+            const titled = await create('Legacy alone');
+            assert.equal(titled.status, 201, titled.text);
+            assert.equal(titled.json().post.slug, 'legacy-alone-2');
+            const moved = await rename(legacyAlone, 'legacy-alone-moved');
+            assert.equal(moved.status, 200, moved.text);
+            // Its old mixed-case address now only redirects, and it is still that post's: refused, in any case.
+            for (const slug of ['legacy-alone', 'LEGACY-alone']) {
+                const taken = await create('Taker', slug);
+                assert.equal(taken.status, 409, `${slug}: ${taken.text}`);
+                assert.equal(taken.json().code, 'post.slug_taken');
+            }
+            await redirect('/@alex/legacy-alone', '/@alex/legacy-alone-moved');
+            await redirect('/@alex/Legacy-Alone', '/@alex/legacy-alone-moved');
         });
 
         await check('the address migration applies on a database that already ran every other Blog migration', async () => {

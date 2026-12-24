@@ -96,6 +96,9 @@ function createSharing({ db, config, outbox, publication, now = Date.now, fetchI
         }
     }
 
+    // Set by the app once posts exist: re-syncs a post after its audience moved and receipts what readers now get.
+    let afterAudience = null;
+
     /** The row's audience change keeps the old column in step and re-indexes (a no-op when already there). */
     async function onAudienceChange(ref, audience, tx) {
         if (ref.service !== SERVICE || ref.kind !== KIND) return;
@@ -109,9 +112,16 @@ function createSharing({ db, config, outbox, publication, now = Date.now, fetchI
         }
         const blog = await tx.maybe('SELECT id, handle, kind FROM blogs WHERE id = $1', [row.blog_id]);
         if (blog) before.url = blog.kind === 'official' ? `/${row.slug}` : `/@${blog.handle}/${row.slug}`;
+        // The SDK logs who changed the audience right after this hook, in this transaction, while it holds the share
+        // row: the first audience.changed entry after the log as it stands now is this change's.
+        const seen = Number(await tx.value('SELECT COALESCE(MAX(sequence), 0) FROM share_log WHERE service = $1 AND kind = $2 AND resource_id = $3', [SERVICE, KIND, ref.id]));
         tx.afterCommit(async () => {
-            try { await publication.afterChange(before, ref.id, { actor: null }); }
-            catch (err) { log.warn('[Sharing] search sync:', err.message); }
+            try {
+                const by = await db.value(`SELECT actor FROM share_log WHERE service = $1 AND kind = $2 AND resource_id = $3 AND action = 'audience.changed'
+                    AND sequence > $4 ORDER BY sequence LIMIT 1`, [SERVICE, KIND, ref.id, seen]);
+                const actor = by && by.type === 'user' && by.id ? { type: 'user', id: by.id } : null;   // a person, or the service
+                await (afterAudience ? afterAudience(before, ref.id, actor) : publication.afterChange(before, ref.id, { actor: null }));
+            } catch (err) { log.warn('[Sharing] search sync:', err.message); }
         });
     }
 
@@ -141,6 +151,8 @@ function createSharing({ db, config, outbox, publication, now = Date.now, fetchI
         DEFAULTABLE,
         refOf,
         shareViewer,
+        /** fn(before, postId, actor): what runs once an audience change from the sheet commits (default: Search sync). */
+        setAfterAudienceChange: (fn) => { afterAudience = typeof fn === 'function' ? fn : null; },
         /** Register a post with the sharing system (inside the post's own transaction). */
         register: async (viewer, id, audience = 'private') => await shares.register(at(id), {
             owner_subject: viewer && viewer.subject ? { type: String(viewer.subject).startsWith('gst_') ? 'guest' : 'user', id: viewer.subject } : { type: 'service', id: SERVICE },

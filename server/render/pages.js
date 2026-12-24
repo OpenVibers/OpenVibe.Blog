@@ -22,34 +22,24 @@ function saveButton(shareUrl, post, rev) {
     try { site = new URL(shareUrl).hostname.replace(/^www\./, ''); } catch { return ''; }
     return String(h` <button data-ov-save data-site="${site}" data-kind="post" data-id="${String(post.id)}" data-title="${rev.fields.title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`);
 }
+/**
+ * Ask your agent (openvibe-shared kit.askAgent, plan 122): one chip beside Share that opens the reader's Vibe in the Dock
+ * with a question about this post waiting in its box, its title and address included; it never sends for them. Not on a
+ * private post, the same as Save.
+ */
+function askButton(shareUrl, post, rev) {
+    if (post.visibility === 'private') return '';
+    return ' ' + kit.askAgent({ text: `About the post “${rev.fields.title}” (${shareUrl}): `, small: false });
+}
 // The devblog look (openvibe-shared/devblog, 4.348.0): a post as its title art and its parts over their pictures.
 const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw, escapeHtml: esc } = ssr;
 const { markAttr } = require('./name-mark');
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
-// A post may fold a block away: <details><summary>…</summary>…</details>. The package's renderer
-// escapes raw HTML on purpose, so Blog renders exactly this one shape itself — the summary as text,
-// the inside as Markdown — and leaves every other tag to be escaped. Patch notes keep the full commit
-// list there.
-const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi;
-function renderMarkdownWithDetails(source, given) {
-    // A post is long-form: a wrapped line is one sentence going on, not a line break (12-10: the dev blog's post broke
-    // every sentence mid-line). Two trailing spaces or a backslash still break a line.
-    const opts = { softBreaks: true, ...given };
-    const text = String(source || '');
-    let out = '';
-    let last = 0;
-    DETAILS.lastIndex = 0;
-    let m;
-    while ((m = DETAILS.exec(text))) {
-        out += ssr.renderMarkdown(text.slice(last, m.index), opts);
-        out += `<details class="ov-details"><summary>${esc(m[1].replace(/<[^>]*>/g, '').trim())}</summary>${ssr.renderMarkdown(m[2], opts)}</details>`;
-        last = m.index + m[0].length;
-    }
-    out += ssr.renderMarkdown(text.slice(last), opts);
-    return out;
-}
+// The prose of a post without rich blocks: the same renderer as the blocks' prose, so folds, tables and list leads come
+// out alike in both layouts.
+const renderMarkdownWithDetails = (source, given) => blockRender.renderProse(source, given);
 
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 
@@ -259,7 +249,7 @@ function postPage(o) {
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
     const shareArt = cover[0]?.mediaId || heroArt;
     const shareImage = shareArt ? urlFor(shareArt) : null;
-    const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
+    const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(askButton(shareUrl, post, rev))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
     const badge = { members: 'Members only', private: 'Private', unlisted: 'Unlisted' }[post.visibility];
     const updated = publicUpdate(post);
     // The contents: the sections of the body. A block's section keeps its own id and heading; a Markdown

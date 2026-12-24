@@ -104,7 +104,18 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         redirectPath: db.prepare('SELECT from_path FROM blog_redirects WHERE from_path = ?'),
         foldedRedirectPath: db.prepare(`SELECT from_path FROM blog_redirects WHERE lower(from_path) = lower(?)
                                         ORDER BY (from_path = lower(from_path)) DESC, created_at, from_path LIMIT 1`),
-        slugTaken: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND lower(slug) = ? AND id <> COALESCE(?, '') AND state <> 'deleted' LIMIT 1"),
+        // The live post an old address of this blog still redirects to (the slug it had before a rename).
+        byOldAddress: db.prepare(`SELECT p.* FROM blog_redirects r JOIN blog_posts p ON p.id = r.entity_id
+                                  WHERE r.from_path = ? AND p.blog_id = ? AND p.state <> 'deleted'`),
+        // Ask 48 (12-19): an address another post has, had (an old address that still redirects to it), or had when it
+        // was deleted (410) stays that post's for good. Before Ask 48 a new post could take a deleted post's address, so
+        // a deleted post may share it with a newer one; then the newer one (it has it now, or the address redirects to
+        // it) is the holder, and the deleted one does not keep it from that post. Addresses compare without case
+        // (@slug is lowercase): an old row or redirect that differs only in case holds the address too.
+        slugHeld: db.prepare(`SELECT id FROM blog_posts WHERE blog_id = @blog AND lower(slug) = @slug AND id <> @self
+                                AND (state <> 'deleted' OR NOT (EXISTS (SELECT 1 FROM blog_posts WHERE id = @self AND lower(slug) = @slug)
+                                                                OR EXISTS (SELECT 1 FROM blog_redirects WHERE lower(from_path) = lower(@path) AND entity_id = @self)))
+                              UNION ALL SELECT entity_id AS id FROM blog_redirects WHERE lower(from_path) = lower(@path) AND entity_id <> @self LIMIT 1`),
         insert: db.prepare(`INSERT INTO blog_posts (id, blog_id, slug, state, visibility, entitlement_key, author_subject, series_id, series_position,
                             allow_comments, noindex, created_at, updated_at)
                             VALUES (@id, @blog_id, @slug, 'draft', @visibility, @entitlement_key, @author_subject, @series_id, @series_position,
@@ -206,14 +217,23 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         }
     }
 
-    async function slugFor(blog, wanted, { postId = null, explicit = false } = {}) {
+    /** Is this address another post's, now or ever, in any case? */
+    async function slugHeld(blog, slug, postId) {
+        const self = postId || '';
+        return Boolean(await q.slugHeld.get({ blog: blog.id, slug, self, path: publication.postPath(blog, { slug }) }));
+    }
+    /**
+     * The address for a post. One from its title gets a number when the plain one is held; one its author chose
+     * (chosen) is refused instead, so a reader's old link never changes post.
+     */
+    async function slugFor(blog, wanted, postId = null, { chosen = false } = {}) {
         let base;
         try { base = slugify(wanted); } catch { throw new ApiError(422, 'post.invalid_slug', 'That title or slug has no letters or digits to make a URL from'); }
         if (!SLUG_RE.test(base)) throw new ApiError(422, 'post.invalid_slug', 'slug must be lowercase letters, digits and dashes');
-        // An explicitly chosen address is never silently changed; titles still get a free suffix.
-        for (let i = 1; i < (explicit ? 2 : 1000); i++) {
+        for (let i = 1; i < 1000; i++) {
             const s = i === 1 ? base : `${base.slice(0, 75)}-${i}`;
-            if (!await q.slugTaken.get(blog.id, s, postId)) return s;
+            if (!await slugHeld(blog, s, postId)) return s;
+            if (chosen) throw new ApiError(409, 'post.slug_taken', `Another post uses or once used the address "${base}", so it stays theirs. Pick a different address. Nothing was saved.`);
         }
         throw addressTaken();
     }
@@ -340,8 +360,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
     /**
      * Write the receipt of a publication, in its transaction. "public" is the same test the published event uses (a
      * public, listable post), so the receipt never says public for an unlisted, members-only or private post.
+     * at: when readers got it, for an edit that changed a published post's audience or address (default: its publish).
      */
-    async function recordReceipt({ post, blog, event, decision }, actor) {
+    async function recordReceipt({ post, blog, event, decision }, actor, { at } = {}) {
         const by = actorRef(actor);
         // A person whose account was erased while this publish was in flight: the receipt keeps the kind, not the name,
         // as their erasure leaves it (erasure-guard; checked after the post's row lock).
@@ -352,7 +373,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             post.id, post.published_revision, publication.postUrl(blog, post), post.visibility,
             post.visibility === 'public' && Boolean(decision && decision.listable),
             event ? event.event_id : null, event ? event.visibility : null,
-            by.type === 'user' ? 'person' : 'service', name, cover, Number(post.published_at));
+            by.type === 'user' ? 'person' : 'service', name, cover, Number(at ?? post.published_at));
         return receiptDto(rows[0]);
     }
 
@@ -398,6 +419,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const old = await q.foldedRedirectPath.get(path);
             if (old) return { history: old.from_path };
             return { gone: Boolean(await q.deletedByFold.get(blog.id, slug)) };
+        },
+        /** The live post with this address now or before a rename (its old address still redirects to it), else null. */
+        async byAddress(blog, slug) {
+            const lower = String(slug || '').toLowerCase();
+            return await api.bySlug(blog, lower) || await q.byOldAddress.get(publication.postPath(blog, { slug: lower }), blog.id) || null;
         },
         blogOf,
 
@@ -500,8 +526,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             return await addressWrite(async () => {
                 const now = store.now();
                 const id = newPostId(now);
-                const slug = await slugFor(blog, input.slug || t, { explicit: Boolean(input.slug) });
-                await store.redirects.release(publication.postPath(blog, { slug }));   // a live post owns its path
+                // Never an address another post had: its redirect stays. One from the title gets a number; one the caller
+                // chose (the API's slug) is refused with 409 like an edit, before anything is written.
+                const slug = await slugFor(blog, input.slug || t, null, { chosen: Boolean(input.slug) });
                 const ser = await seriesOf(blog, input, { series_id: null, series_position: null });
                 await q.insert.run({
                     id, blog_id: blog.id, slug, ...vis, author_subject: subject, ...ser,
@@ -577,13 +604,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     }
                 }
                 const sets = {};
-                const explicit = Boolean(input.slug && input.slug !== post.slug);
-                let wantSlug = input.slug && input.slug !== post.slug ? input.slug : null;
+                let wantSlug = input.slug !== undefined && input.slug !== '' && input.slug !== post.slug ? input.slug : null;
+                const chosen = Boolean(wantSlug);
                 // 12-18 (the owner: a renamed post kept its old title in the link): a post that was never published has no
                 // link out in the world yet, so it follows its title unless the edit chose an address of its own.
                 if (!wantSlug && !post.first_published_at && input.title !== undefined && title(input.title) !== head.fields.title) wantSlug = title(input.title);
                 if (wantSlug) {
-                    const slug = await slugFor(blog, wantSlug, { postId: post.id, explicit });
+                    const slug = await slugFor(blog, wantSlug, post.id, { chosen });
                     if (slug !== post.slug) {
                         await store.redirects.recordMove(post.id, publication.postPath(blog, post), publication.postPath(blog, { ...post, slug }), { reason: 'slug_changed' });
                         sets.slug = slug;
@@ -601,8 +628,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 // The editor's "Who can read it" moves the share row too, so the sheet and the select never disagree.
                 if (sharing && sets.visibility) await sharing.syncAudience(post.id, sets.visibility);
                 await setTerms(blog, post, input);
-                const { post: after } = await publication.afterChange(before, post.id, { actor: viewer, traceparent });
-                return { post: after, revision, created };
+                const out = await publication.afterChange(before, post.id, { actor: viewer, traceparent });
+                // A published post made public, unlisted, members-only or private, or moved to a new address, sends an
+                // updated event: readers now get what its last receipt does not say, so the change is receipted too.
+                if (out.action === 'updated' && out.post.state === 'published') await recordReceipt(out, viewer, { at: store.now() });
+                return { post: out.post, revision, created };
             });
         },
 
@@ -642,6 +672,22 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 const out = await publication.afterChange(before, post.id, { actor, traceparent, quiet: now - when > 2 * 86400000 });
                 const receipt = await recordReceipt(out, (jobId && await scheduledBy(jobId)) || actor);
                 return { changed: true, post: out.post, receipt };
+            });
+        },
+
+        /**
+         * After the Share sheet (or applying a default to posts already written) moved a post's audience: re-sync it and,
+         * when a published post now has another audience, receipt what readers get, naming who changed it (actor, from
+         * the share log; null is the Blog service). before: the post as it was, read in the share's own transaction.
+         */
+        async afterAudienceChange(before, postId, actor = null) {
+            return await store.tx(async () => {
+                if (!await db.prepare('SELECT id FROM blog_posts WHERE id = ? FOR UPDATE').get(postId)) return null;
+                const out = await publication.afterChange(before, postId, { actor: null });
+                if (out.action === 'updated' && out.post.state === 'published' && before && before.visibility !== out.post.visibility) {
+                    await recordReceipt(out, actor, { at: store.now() });
+                }
+                return out;
             });
         },
 
@@ -705,7 +751,16 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 await validatePublication(post, rev);
             }
             return await store.tx(async () => {
-                const { job, created } = await store.scheduler.schedule({ entityId: post.id, action, runAt: t, revision: rev ? rev.number : null });
+                const spec = { entityId: post.id, action, runAt: t, revision: rev ? rev.number : null };
+                let { job, created } = await store.scheduler.schedule(spec);
+                // A cancelled job keeps its key (post, action, time, revision; openvibe-publishing/schedule), so setting
+                // the same time again after a cancel would get the cancelled job back: the post says scheduled and
+                // nothing runs (nor would it name who scheduled it again). A new key after each cancelled job, so a
+                // repeat or a double click still finds that one new job.
+                for (let n = 0; job.status === 'cancelled'; n++) {
+                    if (n >= 100) throw new ApiError(409, 'schedule.too_many_cancels', 'This time was scheduled and cancelled too often: pick another time');
+                    ({ job, created } = await store.scheduler.schedule({ ...spec, key: `${post.id}:${action}:${t}:${spec.revision ?? '-'}:after:${job.id}` }));
+                }
                 const cur = await q.byId.get(post.id);
                 if (action === 'publish' && (cur.state === 'draft' || cur.state === 'unpublished')) {
                     await db.prepare("UPDATE blog_posts SET state = 'scheduled', updated_at = ? WHERE id = ?").run(store.now(), post.id);

@@ -45,7 +45,7 @@ function composeBody(facts) {
 }
 
 /**
- * Create the draft (idempotent by slug). opts: author (usr_ subject accountable for the post;
+ * Create the draft (idempotent by slug, also after the post was renamed). opts: author (usr_ subject accountable for the post;
  * default the first official owner), reviewer (usr_), publish (bool), facts (parsed file).
  */
 async function seedOfficialPost(ctx, { author, reviewer = null, publish = false, facts = loadFacts() } = {}) {
@@ -57,7 +57,8 @@ async function seedOfficialPost(ctx, { author, reviewer = null, publish = false,
     if (publish && !ids.isSubjectId('user', reviewer)) throw new Error('Publishing the seed needs the person who reviewed it: --reviewer usr_…');
     const actor = { kind: 'user', subject, staff: true, editorial: true, user: {} };
 
-    let post = await posts.bySlug(blog, SLUG);
+    // The seed post by its address now or before an owner renamed it, so a rerun never makes a second copy.
+    let post = await posts.byAddress(blog, SLUG);
     let created = false;
     if (!post) {
         const out = await posts.create(actor, blog, {
