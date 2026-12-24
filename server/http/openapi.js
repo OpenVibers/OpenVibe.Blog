@@ -158,10 +158,13 @@ route('get', '/changelog/devblog', {
     } }), ...errors([400, 429]) },
 });
 
+const titleHand = require('openvibe-shared/title-hand');
 // The devblog look's fields (2026-11-28): a bot's journal or a site's update as poster art and parts.
 const PRESENTATION = {
     layout: str({ enum: ['devblog', 'article'], description: "'devblog': the title as poster art, one part per heading over its picture (the official blog's default); 'article': plain" }),
-    art: { type: 'object', description: 'The title art', properties: { style: str({ enum: ['slab', 'neon', 'blueprint', 'stamp', 'chrome'] }), hue: { type: 'integer', minimum: 0, maximum: 359 }, kicker: str({ maxLength: 40 }) } },
+    art: { type: 'object', description: 'The title art', properties: { style: str({ enum: ['slab', 'neon', 'blueprint', 'stamp', 'chrome'] }), hue: { type: 'integer', minimum: 0, maximum: 359 }, kicker: str({ maxLength: 40 }),
+        scene: str({ enum: Object.keys(titleHand.SCENES), description: `A title made by hand instead of a lettering: ${Object.entries(titleHand.SCENES).map(([k, v]) => `${k} (${v.about})`).join('; ')}` }),
+        words: { type: 'object', description: `The scene's own short lines (a | in the big words breaks the line). ${Object.entries(titleHand.SCENES).map(([k, v]) => `${k}: ${Object.entries(v.slots).map(([n, r]) => `${n}${r.needed ? '*' : ''} up to ${r.max}`).join(', ')}`).join('. ')}. * is needed`, additionalProperties: { type: 'string' } } } },
     site: str({ maxLength: 64, description: 'The site or bot the post is about; it picks the post\'s colour when art.hue is not set' }),
     sections: arrayOf({ type: 'object', properties: { heading: str({ maxLength: 200 }), author: { type: 'object', properties: { name: str({ maxLength: 80 }), url: str({ maxLength: 2048 }), avatar: str({ maxLength: 2048 }) } } } }),
 };

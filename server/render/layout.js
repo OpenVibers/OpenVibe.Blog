@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const layout = require('openvibe-publishing/layout');
 const { escapeHtml: esc } = require('openvibe-publishing/ssr');
+const sharedSeo = require('openvibe-shared/seo');
 
 const NETWORK_URL = 'https://openvibe.network';
 const SITE_NAME = 'OpenVibe.Blog';
@@ -54,7 +55,8 @@ function themeStyle(vars) {
 /**
  * o: title, description, decision (required), canonical, type ('website'|'article'), image,
  *    jsonLd [], feeds [{ type, href, title }], body (HTML), viewer, config, csrf,
- *    theme { slug, vars }, published, modified, author, prev, next, bodyClass, styles [openvibe-shared stylesheet names]
+ *    theme { slug, vars }, published, modified, author, prev, next, bodyClass, styles [openvibe-shared stylesheet names],
+ *    train (given and not true: a person on this page said no to AI training, so robots gets noai, noimageai)
  */
 function renderPage(o) {
     if (!o.decision) throw new TypeError('renderPage needs the gate decision');
@@ -106,7 +108,8 @@ function renderPage(o) {
         title: o.fullTitle || (o.title ? `${o.title} · ${SITE_NAME}` : 'OpenVibe Blog: Announcements, Release Notes & Member Blogs'),
         description: o.description || SITE_SUMMARY,
         canonical: o.canonical,
-        decision: o.decision,
+        // openvibe-publishing/layout writes the decision's robots; shell.page's `train` is the same words (seo.noAi).
+        decision: sharedSeo.mayTrain(o) ? o.decision : { ...o.decision, robots: sharedSeo.noAi(o.decision.robots) },
         summary: o.summary,
         facts: o.facts,
         updated: o.updated,

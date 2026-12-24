@@ -376,7 +376,7 @@ Called elsewhere, as the service principal `blog`: `identity.subject.resolve` an
 - **Packages** (all pinned by release tarball): `openvibe-publishing` v1.15.0 (async PostgreSQL stores: revisions,
   schedule, taxonomy, citations, media, discussion, seo, authorship, index-hooks, ssr, layout), `openvibe-contracts`
   v0.97.0, `openvibe-shared` v4.183.0 (Frame, app icon, footer, legal, release, metrics, ready, theme presets),
-  `openvibe-sdk` v0.240.0 (sso, db, PostgreSQL events outbox, service tokens, per-actor limits, testing).
+  `openvibe-sdk` v0.243.0 (sso, db, PostgreSQL events outbox, service tokens, per-actor limits, testing).
 - **OpenVibe.Network:**
   - SSO: the OAuth client `blog` is already seeded with redirect
     `https://openvibe.blog/auth/callback`.
@@ -420,11 +420,13 @@ Each grant is `[client, capability, audience]`:
 |---|---|
 | Scheduled publication is idempotent across worker restarts: a worker dies after applying and before completing, the app restarts on the same database, and after the lease expires the job re-runs with exactly one published event and one Search upsert. Duplicate scheduling is one job; the same time set again after a cancel is a new job that runs; and a failing job emits `blog.schedule.failed`. | `test/schedule.test.js` |
 | Each publish, by hand or when a schedule is due, records a receipt: the URL, the audience, whether the published event went out public or internal, who published it (for a schedule, the person who made the job: a repeat never changes it, and a job made by the service stays the service's) and the cover at that moment. A person whose account is erased is not named, even by a schedule or publish that was in flight when the erasure ran. Publishing the same revision again repeats the exact receipt and records nothing; an unlisted post is never receipted as public; a refused publish leaves none. An edit that makes a published post public, unlisted, members-only or private (in the editor or the Share sheet), or moves its address, records a receipt of that change too, so the newest receipt says what readers get now. `GET /api/v1/posts/{id}/receipts` is for the post's writers and staff. | `test/publication-receipts.test.js` |
+| A draft that repeats the old patch notes template is refused when published now (the API, the no-script form, two at once), when scheduled, and when a job comes due (one queued before the check existed, or one whose post was tagged Patch notes while it waited). None of them writes a receipt or a published event, and the post stays off its page, the list and the feed. | `test/publication-prose-receipts.test.js` |
 | Revisions survive edits: they're immutable, 412 on a stale base, and revert makes a new revision. | `test/lifecycle.test.js` |
 | Feeds, canonical HTML, sitemap and Search converge on publication state: publish, revise, unpublish and delete. | `test/lifecycle.test.js` |
 | Feeds and canonical URLs stay stable across slug changes: the feed id is unchanged, old paths 301 and chains collapse. | `test/slug-media.test.js` |
 | Every old address of a post 301s to the newest for good (any case); an address another post has, had or had when deleted is refused in plain words; a private draft's old address shows nothing. | `test/slug-history.test.js` |
 | Custom addresses ignore case: a mixed-case or renamed address 301s to the canonical post (HTML, `.json`, Markdown) with its comment cursor. A Markdown twin (`.md`, `?format=markdown`, `Accept: text/markdown`; GET and HEAD) keeps its page's cache policy, redirects included: `private, no-store` stays so, a twin chosen by Accept is never `public` and varies on Accept, a restricted or deleted post never redirects, and a `.json` path has no twin (`.json.md` is 404). | `test/slug-case.test.js`, `test/short-links.test.js` |
+| A person who turned off "Use my public posts for AI training" (event or Network's answer) makes every post they wrote say `noai, noimageai` on the page, its twin (`ai-train=no`) and `.json`, and their author pages and feeds; one of a post's people is enough; `llms-full.txt` leaves the post out; Network not answering says no; the page stays public and indexed. | `test/ai-training.test.js` |
 | VIP-only and private posts never leak through cache headers, Search, feeds or sitemaps. Visibility changes tombstone with a higher revision, and the entitlement seam fails closed. | `test/privacy.test.js` |
 | Members-only posts through OpenVibe.VIP: the owner, resource and default gate are sent; members read; strangers, signed-out readers and a VIP outage get the teaser and join link, and the body is absent from pages, `.json`, API, feeds, sitemaps, Search and product events; a cached yes ends within the TTL and at once on `vip.membership.changed`. | `test/members-vip.test.js` |
 | A deleted Media object yields an explicit broken-asset state in the page, JSON, feed and editor, and an outage is not a deletion. | `test/slug-media.test.js` |
@@ -587,8 +589,8 @@ First install (done once; kept for a rebuild):
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.491.0
-- openvibe-sdk: v0.240.0
-- openvibe-shared: v4.495.0
+- openvibe-contracts: v0.494.0
+- openvibe-sdk: v0.243.0
+- openvibe-shared: v4.505.0
 - openvibe-publishing: v1.15.0
 <!-- versions:end -->
