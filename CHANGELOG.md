@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **An old address stays its post's for good** (the owner, Ask 48, 12-19). A post's author changes its address in the
+  editor (or `PATCH /api/v1/posts/{id}`); every old one, in any case, still 301s to the newest. An address another
+  post of the blog has, had, or had when it was deleted is now refused in plain words (409 `post.slug_taken`,
+  nothing of that save is kept) instead of quietly becoming `-2` or taking over the old link; an address made from a
+  title skips those too; one asked for by `POST /api/v1/blogs/{handle}/posts` is refused the same way, and no draft
+  is made. A new post no longer frees an old address's redirect. `npm run seed` finds its post by its old address
+  after an owner renamed it, so a rerun makes no numbered copy. A post the previous release put on a deleted post's
+  address keeps it (a retitle stays there) and may go back to it. `server/domain/posts.js`, `server/seed.js`;
+  `test/slug-history.test.js`, `test/slug-media.test.js`, `test/seed-ops.test.js`.
 - **A due scheduled publish checks who scheduled it** (plan card 34, SRC-04). Before the job publishes, the person
   who scheduled it must still be able to publish that post on that blog, by their membership at that moment (a
   sign-in role such as staff can't be proven then and doesn't count). Removed, made an author of someone else's post,

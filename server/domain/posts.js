@@ -98,7 +98,17 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         byId: db.prepare('SELECT * FROM blog_posts WHERE id = ?'),
         bySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state <> 'deleted'"),
         deletedBySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state = 'deleted' ORDER BY deleted_at DESC LIMIT 1"),
-        slugTaken: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND slug = ? AND state <> 'deleted'"),
+        // The live post an old address of this blog still redirects to (the slug it had before a rename).
+        byOldAddress: db.prepare(`SELECT p.* FROM blog_redirects r JOIN blog_posts p ON p.id = r.entity_id
+                                  WHERE r.from_path = ? AND p.blog_id = ? AND p.state <> 'deleted'`),
+        // Ask 48 (12-19): an address another post has, had (an old address that still redirects to it), or had when it
+        // was deleted (410) stays that post's for good. Before Ask 48 a new post could take a deleted post's address, so
+        // a deleted post may share it with a newer one; then the newer one (it has it now, or the address redirects to
+        // it) is the holder, and the deleted one does not keep it from that post.
+        slugHeld: db.prepare(`SELECT id FROM blog_posts WHERE blog_id = @blog AND slug = @slug AND id <> @self
+                                AND (state <> 'deleted' OR NOT (EXISTS (SELECT 1 FROM blog_posts WHERE id = @self AND slug = @slug)
+                                                                OR EXISTS (SELECT 1 FROM blog_redirects WHERE from_path = @path AND entity_id = @self)))
+                              UNION ALL SELECT entity_id AS id FROM blog_redirects WHERE from_path = @path AND entity_id <> @self LIMIT 1`),
         insert: db.prepare(`INSERT INTO blog_posts (id, blog_id, slug, state, visibility, entitlement_key, author_subject, series_id, series_position,
                             allow_comments, noindex, created_at, updated_at)
                             VALUES (@id, @blog_id, @slug, 'draft', @visibility, @entitlement_key, @author_subject, @series_id, @series_position,
@@ -191,14 +201,23 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         if (!KEY_RE.test(k)) throw new ApiError(422, 'post.invalid_entitlement', 'entitlement key must match ^[a-z][a-z0-9_.:-]{0,127}$');
         return { visibility: vis, entitlement_key: k };
     }
-    async function slugFor(blog, wanted, postId = null) {
+    /** Is this address another post's, now or ever? */
+    async function slugHeld(blog, slug, postId) {
+        const self = postId || '';
+        return Boolean(await q.slugHeld.get({ blog: blog.id, slug, self, path: publication.postPath(blog, { slug }) }));
+    }
+    /**
+     * The address for a post. One from its title gets a number when the plain one is held; one its author chose
+     * (chosen) is refused instead, so a reader's old link never changes post.
+     */
+    async function slugFor(blog, wanted, postId = null, { chosen = false } = {}) {
         let base;
         try { base = slugify(wanted); } catch { throw new ApiError(422, 'post.invalid_slug', 'That title or slug has no letters or digits to make a URL from'); }
         if (!SLUG_RE.test(base)) throw new ApiError(422, 'post.invalid_slug', 'slug must be lowercase letters, digits and dashes');
         for (let i = 1; i < 1000; i++) {
             const s = i === 1 ? base : `${base.slice(0, 75)}-${i}`;
-            const hit = await q.slugTaken.get(blog.id, s);
-            if (!hit || hit.id === postId) return s;
+            if (!await slugHeld(blog, s, postId)) return s;
+            if (chosen) throw new ApiError(409, 'post.slug_taken', `Another post uses or once used the address "${base}", so it stays theirs. Pick a different address. Nothing was saved.`);
         }
         throw new ApiError(409, 'post.slug_taken', 'No free slug for that title');
     }
@@ -393,6 +412,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         // canonical spelling — see resolvePost).
         bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
         deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
+        /** The live post with this address now or before a rename (its old address still redirects to it), else null. */
+        async byAddress(blog, slug) {
+            const lower = String(slug || '').toLowerCase();
+            return await api.bySlug(blog, lower) || await q.byOldAddress.get(publication.postPath(blog, { slug: lower }), blog.id) || null;
+        },
         blogOf,
 
         /** Must exist and not be deleted, else 404. */
@@ -494,8 +518,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             return await store.tx(async () => {
                 const now = store.now();
                 const id = newPostId(now);
-                const slug = await slugFor(blog, input.slug || t);
-                await store.redirects.release(publication.postPath(blog, { slug }));   // a live post owns its path
+                // Never an address another post had: its redirect stays. One from the title gets a number; one the caller
+                // chose (the API's slug) is refused with 409 like an edit, before anything is written.
+                const slug = await slugFor(blog, input.slug || t, null, { chosen: Boolean(input.slug) });
                 const ser = await seriesOf(blog, input, { series_id: null, series_position: null });
                 await q.insert.run({
                     id, blog_id: blog.id, slug, ...vis, author_subject: subject, ...ser,
@@ -572,11 +597,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 }
                 const sets = {};
                 let wantSlug = input.slug !== undefined && input.slug !== '' && input.slug !== post.slug ? input.slug : null;
+                const chosen = Boolean(wantSlug);
                 // 12-18 (the owner: a renamed post kept its old title in the link): a post that was never published has no
                 // link out in the world yet, so it follows its title unless the edit chose an address of its own.
                 if (!wantSlug && !post.first_published_at && input.title !== undefined && title(input.title) !== head.fields.title) wantSlug = title(input.title);
                 if (wantSlug) {
-                    const slug = await slugFor(blog, wantSlug, post.id);
+                    const slug = await slugFor(blog, wantSlug, post.id, { chosen });
                     if (slug !== post.slug) {
                         await store.redirects.recordMove(post.id, publication.postPath(blog, post), publication.postPath(blog, { ...post, slug }), { reason: 'slug_changed' });
                         sets.slug = slug;

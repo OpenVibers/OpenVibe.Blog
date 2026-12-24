@@ -380,7 +380,7 @@ Called elsewhere, as the service principal `blog`: `identity.subject.resolve` an
 - **Packages** (all pinned by release tarball): `openvibe-publishing` v1.15.0 (async PostgreSQL stores: revisions,
   schedule, taxonomy, citations, media, discussion, seo, authorship, index-hooks, ssr, layout), `openvibe-contracts`
   v0.97.0, `openvibe-shared` v4.183.0 (Frame, app icon, footer, legal, release, metrics, ready, theme presets),
-  `openvibe-sdk` v0.237.0 (sso, db, PostgreSQL events outbox, service tokens, per-actor limits, testing).
+  `openvibe-sdk` v0.240.0 (sso, db, PostgreSQL events outbox, service tokens, per-actor limits, testing).
 - **OpenVibe.Network:**
   - SSO: the OAuth client `blog` is already seeded with redirect
     `https://openvibe.blog/auth/callback`.
@@ -428,6 +428,7 @@ Each grant is `[client, capability, audience]`:
 | Revisions survive edits: they're immutable, 412 on a stale base, and revert makes a new revision. | `test/lifecycle.test.js` |
 | Feeds, canonical HTML, sitemap and Search converge on publication state: publish, revise, unpublish and delete. | `test/lifecycle.test.js` |
 | Feeds and canonical URLs stay stable across slug changes: the feed id is unchanged, old paths 301 and chains collapse. | `test/slug-media.test.js` |
+| Every old address of a post 301s to the newest for good (any case); an address another post has, had or had when deleted is refused in plain words; a private draft's old address shows nothing. | `test/slug-history.test.js` |
 | Custom addresses ignore case: a mixed-case or renamed address 301s to the canonical post (HTML, `.json`, Markdown) with its comment cursor. A Markdown twin (`.md`, `?format=markdown`, `Accept: text/markdown`; GET and HEAD) keeps its page's cache policy, redirects included: `private, no-store` stays so, a twin chosen by Accept is never `public` and varies on Accept, a restricted or deleted post never redirects, and a `.json` path has no twin (`.json.md` is 404). | `test/slug-case.test.js`, `test/short-links.test.js` |
 | VIP-only and private posts never leak through cache headers, Search, feeds or sitemaps. Visibility changes tombstone with a higher revision, and the entitlement seam fails closed. | `test/privacy.test.js` |
 | Members-only posts through OpenVibe.VIP: the owner, resource and default gate are sent; members read; strangers, signed-out readers and a VIP outage get the teaser and join link, and the body is absent from pages, `.json`, API, feeds, sitemaps, Search and product events; a cached yes ends within the TTL and at once on `vip.membership.changed`. | `test/members-vip.test.js` |
@@ -591,8 +592,8 @@ First install (done once; kept for a rebuild):
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.490.0
-- openvibe-sdk: v0.237.0
-- openvibe-shared: v4.490.0
+- openvibe-contracts: v0.491.0
+- openvibe-sdk: v0.240.0
+- openvibe-shared: v4.495.0
 - openvibe-publishing: v1.15.0
 <!-- versions:end -->
