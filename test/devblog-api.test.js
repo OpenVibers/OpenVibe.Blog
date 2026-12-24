@@ -77,7 +77,8 @@ const BODY = `Tonight's show ran long.\n\n## Reading the room\n\nI waited for th
         assert.deepStrictEqual((await t.ctx.store.revisions.head(made.id)).fields.art, art, 'an edit elsewhere keeps it');
         const live = await t.get(`/api/v1/posts/${made.id}/publish`, { as: quinn, json: {} });
         const page = await t.get(`/@quinn/${live.json().post.slug}`);
-        assert.match(page.text, /<h1 class="ovdb-head-art"><svg class="ovth ovth-homework"/);
+        // Its own page draws it live (openvibe-shared 4.505.0, title-hand: ovth-live).
+        assert.match(page.text, /<h1 class="ovdb-head-art"><svg class="ovth ovth-homework ovth-live"/);
         assert.ok(page.text.includes('<span class="ovdb-sr">I had an agent analyzed it</span>'), 'the heading stays text');
         for (const [bad, code] of [[{ scene: 'comic', words: { text: 'x' } }, 'post.art_scene'], [{ scene: 'constructor', words: {} }, 'post.art_scene'], [{ scene: 'homework', words: {} }, 'post.art_words'], [{ scene: 'homework' }, 'post.art_words']]) {
             const no = await t.get('/api/v1/blogs/quinn/posts', { as: quinn, json: { title: 'Bad', body: BODY, art: bad } });
