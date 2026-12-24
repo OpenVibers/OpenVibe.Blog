@@ -49,11 +49,11 @@ const MED_B = 'med_01J8Z3K4M5N6P7Q8R9S0T1V2W4';
         assert.deepStrictEqual((await t.ctx.store.redirects.history(post.id)).map((h) => h.path).sort(), ['/@dan/new-name', '/@dan/old-name']);
     });
 
-    await check('a new post may take a freed slug; the redirect then yields to it', async () => {
+    await check('a new post never takes an old address: the redirect stays (Ask 48)', async () => {
         const p2 = (await t.get('/api/v1/blogs/dan/posts', { as: dan, json: { title: 'Old name', body: LONG } })).json().post;
-        assert.strictEqual(p2.slug, 'old-name');
+        assert.strictEqual(p2.slug, 'old-name-2');
         await t.get(`/api/v1/posts/${p2.id}/publish`, { as: dan, json: {} });
-        assert.strictEqual((await t.get('/@dan/old-name')).status, 200);
+        assert.strictEqual((await t.get('/@dan/old-name')).headers.get('location'), '/@dan/newest-name');
     });
 
     await check('a redirect never reveals the new slug of a post the reader may not see', async () => {

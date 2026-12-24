@@ -211,7 +211,7 @@ route('post', '/blogs/{handle}/notes/draft', {
 });
 route('post', '/blogs/{handle}/posts', {
     operationId: 'createPost', summary: 'Create a post (a draft)', tags: ['posts'], security: PERSON, parameters: [HANDLE],
-    description: 'blog.post.create. X-OV-Origin: ai marks the revision AI-authored (it then needs a review before publishing).',
+    description: 'blog.post.create. X-OV-Origin: ai marks the revision AI-authored (it then needs a review before publishing). A slug another post of the blog has or had is refused (409 post.slug_taken) and no draft is made; without a slug, one from the title skips those addresses.',
     requestBody: body({ type: 'object', required: ['title'], properties: {
         title: str({ maxLength: 200 }), body: str({ maxLength: 200000, description: 'Markdown' }), markdown: str({ maxLength: 200000, description: 'Markdown (the same as body)' }),
         ...PRESENTATION,
@@ -237,7 +237,7 @@ route('get', '/posts/{id}', {
 });
 route('patch', '/posts/{id}', {
     operationId: 'updatePost', summary: 'Edit a post: a new revision, or the row (slug, visibility, terms, flags)', tags: ['posts'], security: PERSON, parameters: [POST],
-    description: 'blog.post.update. Any content change needs expected_revision (428 without it; 412 when it is stale).',
+    description: 'blog.post.update. Any content change needs expected_revision (428 without it; 412 when it is stale). Every old slug keeps a 301 to the newest; a slug another post of the blog has or had is refused (409 post.slug_taken) and nothing is saved.',
     requestBody: body({ type: 'object', properties: {
         expected_revision: { type: 'integer', minimum: 0 }, title: str({ maxLength: 200 }), body: str({ maxLength: 200000 }), markdown: str({ maxLength: 200000 }),
         blocks: { type: 'object', description: 'A block tree; the Markdown that parses back into it is what the revision keeps', additionalProperties: true },
@@ -282,7 +282,7 @@ route('post', '/posts/{id}/publish', {
 route('get', '/posts/{id}/receipts', {
     operationId: 'listPostReceipts', summary: 'Every publication of a post, newest first', tags: ['posts'], security: PERSON,
     parameters: [POST, query('limit', { type: 'integer', minimum: 1, maximum: 100, default: 20 }, 'How many')],
-    description: 'blog.post.read; the post\'s writers and staff. public is true only for a public, listable post; event is null for a quiet publish.',
+    description: 'blog.post.read; the post\'s writers and staff. One for each publish, and for each edit that changes a published post\'s audience or address. public is true only for a public, listable post; event is null for a quiet publish.',
     responses: { 200: json('The receipts', { type: 'object', required: ['receipts'], properties: { receipts: arrayOf(receipt('object')) } }), ...errors([401, 404, 429]) },
 });
 route('post', '/posts/{id}/schedule', {

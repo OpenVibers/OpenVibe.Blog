@@ -34,6 +34,7 @@ const { createMedia } = require('./clients/media');
 const { createVip } = require('./clients/vip');
 const { createServiceOutbox } = require('openvibe-sdk/events');
 const { createIndexNow } = require('openvibe-shared/indexnow');
+const analytics = require('openvibe-sdk/analytics');
 const cache = require('openvibe-shared/cache-policy');
 const { createPublicRoutes } = require('./http/public');
 const { createEditorRoutes } = require('./http/editor');
@@ -78,6 +79,7 @@ async function createApp(opts = {}) {
     // access check every read path asks (domain/access.js canReadPost).
     const sharing = opts.sharing || createSharing({ db: store.db, config, outbox, publication, now: store.now, fetchImpl: opts.fetchImpl, log });
     const posts = createPosts({ store, blogs, publication, access, outbox, log, sharing });
+    if (typeof sharing.setAfterAudienceChange === 'function') sharing.setAfterAudienceChange(posts.afterAudienceChange);
     const people = createPeople({ store, config, fetchImpl });
     const community = createCommunity({ store, config, fetchImpl });
     const media = createMedia({ config, fetchImpl });
@@ -142,6 +144,15 @@ async function createApp(opts = {}) {
     });
     app.use(telemetry.middleware());
     ctx.telemetry = telemetry;
+    // Request analytics (openvibe-sdk/analytics): before the routes, labelled with the prefixes the routers below are
+    // mounted at. Null (nothing mounted) when ANALYTICS_INGEST_URL is unset, in a drill, or half configured.
+    const traffic = analytics.forService({
+        service: 'Blog', baseUrl: config.baseUrl, networkUrl: config.networkInternalUrl, clientId: config.oauth.clientId,
+        clientSecret: config.oauth.clientSecret, ingestUrl: config.analytics.ingestUrl, visitorKey: config.analytics.visitorKey,
+        drill: config.analytics.drill, mounts: ['/auth', '/api/ai', '/api/v1', '/write'], log,
+    });
+    if (traffic) app.use(traffic);
+    ctx.traffic = traffic;
     app.locals.ctx = ctx;
     // Per-actor limits (http/actor-limits.js) for the API, the editor and comment posts, counted once each
     // router resolved req.viewer; the per-address limits below stay.
