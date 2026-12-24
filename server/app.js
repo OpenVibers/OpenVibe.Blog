@@ -79,6 +79,7 @@ async function createApp(opts = {}) {
     // access check every read path asks (domain/access.js canReadPost).
     const sharing = opts.sharing || createSharing({ db: store.db, config, outbox, publication, now: store.now, fetchImpl: opts.fetchImpl, log });
     const posts = createPosts({ store, blogs, publication, access, outbox, log, sharing });
+    if (typeof sharing.setAfterAudienceChange === 'function') sharing.setAfterAudienceChange(posts.afterAudienceChange);
     const people = createPeople({ store, config, fetchImpl });
     const community = createCommunity({ store, config, fetchImpl });
     const media = createMedia({ config, fetchImpl });
