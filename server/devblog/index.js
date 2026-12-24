@@ -1,6 +1,6 @@
 'use strict';
 const { build } = require('../patch-notes/stories');
-const { intentOf } = require('../patch-notes/text');
+const { intentOf, normaliseSubject, sentenceCase, titleIssue, INTERNAL } = require('../patch-notes/text');
 const { createVoiceCards } = require('../patch-notes/voice');
 const { ApiError } = require('../http/errors');
 const blocks = require('openvibe-publishing/blocks');
@@ -15,7 +15,18 @@ function meaningful(e) {
     if (/^(?:test|docs?|ci|build|chore)(?:\([^)]*\))?[:\s]|^Merge\b|^openvibe-(?:shared|sdk|contracts|publishing)\s+v|^(?:pin|bump)\b|dependenc/i.test(subject)) return false;
     let files = e.files; if (typeof files === 'string') { try { files = JSON.parse(files); } catch { files = []; } }
     if (Array.isArray(files) && files.length && files.every(f => /(^|\/)(?:test|tests|docs|\.github)\/|\.(?:md|test\.js|spec\.js)$|(?:^|\/)package(?:-lock)?\.json$/.test(typeof f === 'string' ? f : f.filename || ''))) return false;
-    return /^(?:feat|fix)(?:\([^)]*\))?!?:\s/i.test(subject) || ['feature', 'fix'].includes(intentOf(e).kind);
+    // A change no visitor sees (tests, a regression suite, logs) is no post, whatever its prefix says (12-23).
+    const intent = intentOf(e);
+    if (!intent.explicit && (intent.kind === 'chore' || INTERNAL.test(normaliseSubject(e)))) return false;
+    return /^(?:feat|fix)(?:\([^)]*\))?!?:\s/i.test(subject) || ['feature', 'fix'].includes(intent.kind);
+}
+/** The writer's title, else the first of its other names, that a visitor would say (titleIssue); null when none is. */
+function visitorTitle(out, entries) {
+    for (const name of [out.title, ...(Array.isArray(out.names) ? out.names : [])]) {
+        const title = sentenceCase(String(name || '').replace(/\s+/g, ' ').trim(), entries);
+        if (title && !titleIssue(title, entries)) return title;
+    }
+    return null;
 }
 function candidates(entries, { from, to }) {
     const groups = new Map();
@@ -82,6 +93,11 @@ function createDevblog({ config, store, blogs, posts, access, aiDrafts, media, l
             const result = await aiDrafts.devblog(viewer, blog, { site: service, from: start, to: date(Date.parse(end) - 1), sources, stories, screenshots, voice: JSON.stringify(await voice.get(blog.kind === 'official' ? 'official' : blog.id)).slice(0, 6000) }, { ...opts, idempotencyKey: `devblog:${service}:${start}:${reservation.attempt}` });
             const out = result.output;
             if (!out?.title || !out.summary || !out.blocks || !blocks.validate(out.blocks).ok || out.checks?.length) throw new ApiError(422, 'devblog.invalid', 'The writer returned an invalid draft');
+            const title = visitorTitle(out, entries);
+            if (!title) throw new ApiError(422, 'devblog.title', 'The writer’s titles do not say what a visitor can do now; retry for another');
+            // The hero's heading is the post's title.
+            const hero = out.blocks.children?.[0]?.type === 'hero' ? out.blocks.children[0].children?.[0] : null;
+            if (hero?.type === 'text' && String(hero.value).startsWith(`# ${out.title}`)) hero.value = `# ${title}${String(hero.value).slice(out.title.length + 2)}`;
             const allowed = new Set(screenshots.map(s => s.media_id));
             const figures = [];
             const visit = n => { if (n.type === 'figure') { if (!allowed.has(n.attrs?.src)) throw new ApiError(422, 'devblog.media', 'The draft named an unknown screenshot'); figures.push(n); } for (const c of n.children || []) visit(c); };
@@ -90,7 +106,7 @@ function createDevblog({ config, store, blogs, posts, access, aiDrafts, media, l
             out.blocks.children.splice(1, 0, { type: 'text', value: `Written by our AI writer (${result.workflow.model || 'model recorded in the AI run'}) from the team’s commits.` });
             return await store.tx(async () => {
                 const aiViewer = { kind: 'service', service: 'svc:ai', origin: 'ai', subject: viewer.subject };
-                const made = await posts.create(aiViewer, blog, { title: out.title, summary: out.summary, blocks: out.blocks, categories: ['Devblog'], tags: ['devblog', service], series: `${service} devblog`, authorship: { workflow: result.workflow, stubProvider: result.synthetic }, citations: sources.map(s => ({ url: s.url, title: s.title })), message: `Devblog draft, ${service}, week ${start}` }, opts);
+                const made = await posts.create(aiViewer, blog, { title, summary: out.summary, blocks: out.blocks, categories: ['Devblog'], tags: ['devblog', service], series: `${service} devblog`, authorship: { workflow: result.workflow, stubProvider: result.synthetic }, citations: sources.map(s => ({ url: s.url, title: s.title })), message: `Devblog draft, ${service}, week ${start}` }, opts);
                 for (const f of figures) await posts.attach(aiViewer, made.post, { mediaId: f.attrs.src, alt: f.attrs.alt, caption: f.attrs.caption });
                 await db.prepare("UPDATE blog_devblog_slots SET status = 'drafted', post_id = ?, updated_at = ? WHERE service = ? AND week_start = ?").run(made.post.id, store.now(), service, start);
                 return { ...made, created: true };
@@ -109,9 +125,9 @@ function createDevblog({ config, store, blogs, posts, access, aiDrafts, media, l
             const owner = await db.prepare("SELECT subject FROM blog_memberships WHERE blog_id = ? AND role = 'owner' ORDER BY created_at LIMIT 1").get(blog.id);
             if (!owner) continue;
             try { await draft({ kind: 'user', subject: owner.subject }, blog, { service, week }); }
-            catch (err) { if (![409, 422].includes(err.status)) log.warn(`[devblog] ${service}: ${err.code || 'draft failed'}`); }
+            catch (err) { if (![409, 422].includes(err.status) || err.code === 'devblog.title') log.warn(`[devblog] ${service}: ${err.code || 'draft failed'}`); }
         }
     }
     return { draft, tick, blogFor };
 }
-module.exports = { createDevblog, candidates, meaningful, weekOf, WEEK };
+module.exports = { createDevblog, candidates, meaningful, visitorTitle, weekOf, WEEK };
