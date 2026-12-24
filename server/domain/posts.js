@@ -541,6 +541,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!await access.canWrite(store, viewer, blog, 'edit', post)) throw new ApiError(403, 'post.forbidden', 'You cannot edit this post');
             if (post.state === 'deleted') throw new ApiError(404, 'post.not_found', 'No such post');
             return await store.tx(async () => {
+                // The caller read the post before this transaction: another edit or the Share sheet may have committed
+                // since. Decide from the row as it stands now, under its lock, so a change back to what that stale copy
+                // said still counts as a change (its event and receipt) and unsent fields keep their current values.
+                post = await db.prepare('SELECT * FROM blog_posts WHERE id = ? FOR UPDATE').get(post.id);
+                if (!post || post.state === 'deleted') throw new ApiError(404, 'post.not_found', 'No such post');
                 const before = await publication.beforeChange(blog, post);
                 const head = await store.revisions.head(post.id);
                 let revision = head;

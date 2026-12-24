@@ -331,6 +331,54 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         assert.strictEqual((await receipts(p.id)).json().receipts.length, n, 'nothing readers get changed: no receipt');
     });
 
+    // Two edits of one post sent at once: the waiting one read the post before the other committed. PGlite runs their
+    // transactions in turn, so its edit-permission check (after that read, before its transaction) plays the other one.
+    const whileEditing = async (postId, other, fn) => {
+        const real = t.ctx.access.canWrite;
+        let fired = false;
+        t.ctx.access.canWrite = async (...args) => {
+            const [, , , action, post] = args;
+            if (!fired && action === 'edit' && post && post.id === postId) { fired = true; await other(); }
+            return await real(...args);
+        };
+        try { return await fn(); } finally { t.ctx.access.canWrite = real; }
+    };
+
+    await check('two audience edits sent at once: the newest receipt says what readers get, and a deleted post stays deleted', async () => {
+        const p = await mk('Receipt edits at once');
+        assert.strictEqual((await publish(p.id)).status, 200);
+        const patch = (json) => t.get(`/api/v1/posts/${p.id}`, { as: ann, method: 'PATCH', json });
+        // The waiting edit read it public; the other made it private before the waiting one wrote it public again.
+        const r = await whileEditing(p.id, async () => assert.strictEqual((await patch({ visibility: 'private' })).status, 200),
+            () => patch({ visibility: 'public' }));
+        assert.strictEqual(r.status, 200, r.text);
+        assert.strictEqual(r.json().post.visibility, 'public');
+        const list = (await receipts(p.id)).json().receipts;
+        assert.deepStrictEqual(list.map((x) => x.visibility), ['public', 'private', 'public'], 'made public again: a receipt says so');
+        assert.strictEqual(list[0].public, true);
+        const sent = (await t.events('blog.post.updated')).filter((e) => e.subject.id === p.id);
+        assert.deepStrictEqual(sent.map((e) => e.visibility), ['internal', 'public'], 'each change sent its own event');
+        assert.deepStrictEqual(list[0].event, { id: sent[1].event_id, visibility: 'public' }, 'with the public event it sent');
+        // The waiting edit sends only a members key (no audience): the other edit's Only me stands, not the stale public.
+        const q = await mk('Receipt edits at once kept');
+        assert.strictEqual((await publish(q.id)).status, 200);
+        const pq = (json) => t.get(`/api/v1/posts/${q.id}`, { as: ann, method: 'PATCH', json });
+        const k = await whileEditing(q.id, async () => assert.strictEqual((await pq({ visibility: 'private' })).status, 200),
+            () => pq({ entitlement_key: 'vip:ann' }));
+        assert.strictEqual(k.status, 200, k.text);
+        assert.strictEqual(k.json().post.visibility, 'private', 'the other edit\'s audience stands');
+        assert.deepStrictEqual((await receipts(q.id)).json().receipts.map((x) => x.visibility), ['private', 'public']);
+        // Deleted while the edit waited: 404, and nothing is receipted or revived.
+        const d = await mk('Receipt edit of a deleted post');
+        assert.strictEqual((await publish(d.id)).status, 200);
+        const gone = await whileEditing(d.id, async () => assert.ok((await t.get(`/api/v1/posts/${d.id}`, { as: ann, method: 'DELETE' })).status < 300),
+            () => t.get(`/api/v1/posts/${d.id}`, { as: ann, method: 'PATCH', json: { visibility: 'private' } }));
+        assert.strictEqual(gone.status, 404, gone.text);
+        const row = await t.ctx.store.db.prepare('SELECT state, visibility FROM blog_posts WHERE id = ?').get(d.id);
+        assert.deepStrictEqual([row.state, row.visibility], ['deleted', 'public']);
+        assert.strictEqual(Number(await t.ctx.store.db.value('SELECT COUNT(*) FROM blog_publication_receipts WHERE post_id = $1', [d.id])), 1);
+    });
+
     await check('the Share sheet changing who can read a published post is receipted too, naming who changed it', async () => {
         const p = await mk('Receipt share sheet');
         assert.strictEqual((await publish(p.id)).status, 200);
