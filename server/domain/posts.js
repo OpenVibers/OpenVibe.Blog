@@ -642,8 +642,16 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 const keys = Object.keys(sets);
                 await db.prepare(`UPDATE blog_posts SET ${keys.map((k) => `${k} = @${k}`).concat('updated_at = @now').join(', ')} WHERE id = @id`)
                     .run({ ...sets, now: store.now(), id: post.id });
-                // The editor's "Who can read it" moves the share row too, so the sheet and the select never disagree.
-                if (sharing && sets.visibility) await sharing.syncAudience(post.id, sets.visibility);
+                // The editor's "Who can read it" moves the share row of a published post, so the sheet and the select
+                // never disagree. On a post that is not out it only names who may read it once published (applyPublish
+                // widens the row then): Only me and Members only narrow the row at once, nothing else opens it.
+                // The state is read after this transaction's UPDATE holds the row, so a publish or unpublish that
+                // landed while this edit waited is the one decided on.
+                if (sharing && sets.visibility) {
+                    const cur = await db.prepare('SELECT state FROM blog_posts WHERE id = ?').get(post.id);
+                    const narrows = sets.visibility === 'private' || sets.visibility === 'members';
+                    if (narrows || (cur && cur.state === 'published')) await sharing.syncAudience(post.id, sets.visibility);
+                }
                 await setTerms(blog, post, input);
                 const out = await publication.afterChange(before, post.id, { actor: viewer, traceparent });
                 // A published post made public, unlisted, members-only or private, or moved to a new address, sends an
