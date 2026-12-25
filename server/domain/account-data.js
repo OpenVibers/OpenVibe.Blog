@@ -4,9 +4,12 @@
  * Account export and deletion → Blog (ADR-033; openvibe-sdk/account-data). What Blog holds about a person:
  *
  *   their own, deleted       drafts, the display-name cache (subject_projections) and their blog memberships
- *   their member blog        every post in it is removed the way its owner would remove it (posts.remove, acting as
- *                            them: unpublished, out of Search and the feeds), then the blog is suspended, loses its
- *                            title, description and owner (the handle stays reserved)
+ *   their member blog        when no other owner runs it (even if they were demoted or removed after the last other
+ *                            owner was deleted): every post in it is removed the way its owner would remove it
+ *                            (posts.remove, acting as them: unpublished, out of Search and the feeds), then the blog is
+ *                            suspended, loses its title, description and owner (the handle stays reserved). When
+ *                            another owner runs it, it stays open and goes to the oldest remaining owner; a founderless
+ *                            blog closes the same way when its last owner is deleted
  *   posts elsewhere          stay, made authorless: author_subject becomes 'deleted' (an official post a staff member
  *                            wrote stays published); added_by and purged_by become NULL; revisions and citations are
  *                            append-only, so only inside the erasure transaction (blog.account_erasure,
@@ -78,21 +81,71 @@ async function extraExport(db, subject) {
     return files;
 }
 
+/** A unique index refused the write (PostgreSQL 23505). */
+function uniqueViolation(err) {
+    return Boolean(err) && (err.code || (err.cause && err.cause.code)) === '23505';
+}
+
 /** The account-data handle over Blog's database and posts (posts.remove for the person's own blog). */
 function create({ db, posts, log = console } = {}) {
     async function extraErase(t, subjects, counts) {
         await shareErase(t, subjects);
-        // Their member blog: each post removed as its owner would remove it (a savepoint in this transaction), while
-        // their membership still says they own it; then the blog is suspended and loses what names them.
-        const own = await t.many("SELECT id, owner_subject FROM blogs WHERE kind = 'member' AND owner_subject = ANY($1::text[])", [subjects]);
+        // A member blog that names them as its founder (owner_subject), or one with no founder that they own. It stays open
+        // only while an owner who is not being deleted runs it (blog_memberships): it goes to the oldest such owner, and
+        // their own posts there are left authorless like posts elsewhere. A blog left with no such owner closes, whether
+        // or not they still own it themselves (demoted or removed after the last other owner was deleted): nobody could
+        // manage it, and VIP refuses its members-only posts, so it must not stay open naming nobody.
+        // Every member blog they own is locked, also one another person founded: an erasure of a co-owner that runs
+        // beside this one, or an owner's membership change (blogs.setMember, removeMember), waits on the blog's row and
+        // then reads what this one committed, instead of deciding on owners that are gone (a blog handed to a deleted
+        // account, or left open with no owner).
+        const own = (await t.many(`SELECT id, owner_subject FROM blogs b WHERE kind = 'member' AND (owner_subject = ANY($1::text[])
+            OR EXISTS (SELECT 1 FROM blog_memberships m WHERE m.blog_id = b.id AND m.role = 'owner' AND m.subject = ANY($1::text[])))
+            ORDER BY id FOR UPDATE`, [subjects])).filter((b) => !b.owner_subject || subjects.includes(b.owner_subject));
+        const closing = [];
+        const now = Date.now();
         for (const blog of own) {
-            const viewer = { kind: 'user', subject: blog.owner_subject, staff: false };
+            const owners = await t.many(`SELECT subject, NOT EXISTS (SELECT 1 FROM blogs b WHERE b.kind = 'member' AND b.owner_subject = m.subject) AS free
+                FROM blog_memberships m WHERE m.blog_id = $1 AND m.role = 'owner' ORDER BY m.created_at, m.subject FOR UPDATE OF m`, [blog.id]);
+            const others = owners.filter((o) => !subjects.includes(o.subject));
+            if (!others.length) {
+                // Closed as its owner would close it: by the founder, else by the deleted owner of a founderless blog.
+                const actor = blog.owner_subject || owners.find((o) => subjects.includes(o.subject)).subject;
+                // posts.remove asks for a role that may delete every post; one who was demoted or removed gets the owner
+                // membership back for this, and loses it with the rest of theirs below, in this same transaction.
+                if (!owners.some((o) => o.subject === actor)) {
+                    await t.exec(`INSERT INTO blog_memberships (blog_id, subject, role, added_by, created_at, updated_at) VALUES ($1, $2, 'owner', NULL, $3, $3)
+                        ON CONFLICT (blog_id, subject) DO UPDATE SET role = 'owner', updated_at = excluded.updated_at`, [blog.id, actor, now]);
+                }
+                closing.push({ ...blog, actor });
+                continue;
+            }
+            if (!blog.owner_subject) continue;   // founderless and still run by another owner: nothing names them here
+            // One member blog per owner_subject (blogs_owner): an owner who already has their own blog runs this one
+            // through their membership, and the blog keeps no founder. `free` can be stale (that owner creating their own
+            // blog commits first): the index refuses the move in a savepoint, and the next owner, or nobody, is tried.
+            let moved = 0;
+            for (const heir of others.filter((o) => o.free)) {
+                try {
+                    moved = await t.tx((s) => s.exec('UPDATE blogs SET owner_subject = $2, updated_at = $3 WHERE id = $1', [blog.id, heir.subject, now]));
+                    break;
+                } catch (err) {
+                    if (!uniqueViolation(err)) throw err;
+                }
+            }
+            if (!moved) moved = await t.exec('UPDATE blogs SET owner_subject = NULL, updated_at = $2 WHERE id = $1', [blog.id, now]);
+            counts.add(counts.retained, 'blogs', moved);
+        }
+        for (const blog of closing) {
+            const viewer = { kind: 'user', subject: blog.actor, staff: false };
             const live = await t.many("SELECT id FROM blog_posts WHERE blog_id = $1 AND state <> 'deleted' ORDER BY created_at", [blog.id]);
             for (const p of live) await posts.remove(viewer, await posts.get(p.id));
             counts.add(counts.erased, 'blog_posts', live.length);
         }
-        counts.add(counts.retained, 'blogs', await t.exec(`UPDATE blogs SET status = 'suspended', owner_subject = NULL, title = 'Deleted blog', description = NULL, updated_at = $2
-            WHERE kind = 'member' AND owner_subject = ANY($1::text[])`, [subjects, Date.now()]));
+        if (closing.length) {
+            counts.add(counts.retained, 'blogs', await t.exec(`UPDATE blogs SET status = 'suspended', owner_subject = NULL, title = 'Deleted blog', description = NULL, updated_at = $2
+                WHERE id = ANY($1::text[])`, [closing.map((b) => b.id), now]));
+        }
         counts.add(counts.erased, 'blog_memberships', await t.exec('DELETE FROM blog_memberships WHERE subject = ANY($1::text[])', [subjects]));
         counts.add(counts.retained, 'tombstones', await t.exec("UPDATE blog_posts SET author_subject = 'deleted' WHERE author_subject = ANY($1::text[])", [subjects]));
         // Only this transaction may take a person's id out of the append-only rows; the setting ends with it.
@@ -110,7 +163,7 @@ function create({ db, posts, log = console } = {}) {
     }
     return createAccountData({
         db, service: 'blog', tables: TABLES, extraExport, extraErase, log,
-        note: 'Your own blog\'s posts are deleted and the blog closed. Posts you wrote on other blogs stay without your name.',
+        note: 'Your own blog\'s posts are deleted and the blog closed, unless another owner runs it. Posts you wrote on other blogs stay without your name.',
     });
 }
 

@@ -44,7 +44,7 @@
   sign-in role such as staff can't be proven then and doesn't count). Removed, made an author of someone else's post,
   or the blog suspended: the post stays non-public, and after the job's retries it is a draft again with
   `blog.schedule.failed`. The same holds for a person whose account was erased since, and for a job a service made
-  for a person (X-OV-Origin ai; `blog_schedule_requesters.acting_subject`, migration 0024). Scheduling a publish now
+  for a person (X-OV-Origin ai; `blog_schedule_requesters.acting_subject`, migration 0025). Scheduling a publish now
   needs that same membership (a sign-in role alone gets 403 `schedule.publisher_forbidden` instead of a job that
   would fail), and setting the same time again over a job that would be refused makes a new job of one's own. A job
   with no person on record runs as before. `server/domain/posts.js`; `test/schedule-authority.test.js`.
