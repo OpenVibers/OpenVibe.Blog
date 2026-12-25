@@ -37,19 +37,81 @@ function formInput(body) {
 
 const isRevision = (value) => typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 
-function editorReturnPath(req) {
-    const path = req.baseUrl + (req.path === '/' ? '' : req.path);
-    const { from, to, revision } = req.query;
+/** An editor page with only the view state that page understands (tab/filter, revision pair, preview revision). */
+function editorViewPath(base, subPath, query) {
+    const path = base + (subPath === '/' ? '' : subPath);
+    const { from, to, revision } = query;
     // Pass only the view state belonging to the matched editor page through SSO.
-    if (/^\/@[^/]+\/?$/.test(req.path)) {
-        const query = editor.studioViewQuery(req.query);
-        if (query.size) return `${path}?${query}`;
-    } else if (/^\/posts\/[^/]+\/revisions\/?$/i.test(req.path) && isRevision(from) && isRevision(to)) {
+    if (/^\/@[^/]+\/?$/.test(subPath)) {
+        const view = editor.studioViewQuery(query);
+        if (view.size) return `${path}?${view}`;
+    } else if (/^\/posts\/[^/]+\/revisions\/?$/i.test(subPath) && isRevision(from) && isRevision(to)) {
         return `${path}?${new URLSearchParams({ from, to })}`;
-    } else if (/^\/posts\/[^/]+\/preview\/?$/i.test(req.path) && isRevision(revision)) {
+    } else if (/^\/posts\/[^/]+\/preview\/?$/i.test(subPath) && isRevision(revision)) {
         return `${path}?${new URLSearchParams({ revision })}`;
     }
     return path;
+}
+
+function editorReturnPath(req) {
+    return editorViewPath(req.baseUrl, req.path, req.query);
+}
+
+/** The editor pages a person can be sent back to (the GET routes below). */
+const EDITOR_PAGE = /^\/(?:keys|voice|@[^/]+(?:\/new|\/settings)?|posts\/[^/]+(?:\/revisions|\/preview)?)?\/?$/i;
+
+/**
+ * The editor page(s) a form posted to `subPath` sits on (server/render/editor.js), the first being
+ * the one it returns to when the browser sent no usable Referer. `tab` is the Studio tab the form
+ * is in; `studio` stands for any blog's Studio (a post's New cover also sits on the Covers tab).
+ */
+function formPages(subPath) {
+    let m;
+    if ((m = /^\/posts\/([^/]+)\/revert\/?$/i.exec(subPath))) return [{ path: `/posts/${m[1]}/revisions` }];
+    if ((m = /^\/posts\/([^/]+)\/cover\/?$/i.exec(subPath))) return [{ path: `/posts/${m[1]}` }, { studio: true, tab: 'covers' }];
+    if ((m = /^\/posts\/([^/]+)/i.exec(subPath))) return [{ path: `/posts/${m[1]}` }];
+    if ((m = /^\/@([^/]+)\/(?:new|ai-draft|devblog)\/?$/i.exec(subPath))) return [{ path: `/@${m[1]}/new` }];
+    if ((m = /^\/@([^/]+)\/(?:settings|members)(?:\/|$)/i.exec(subPath))) return [{ path: `/@${m[1]}/settings` }];
+    if ((m = /^\/@([^/]+)\/sharing\/?$/i.exec(subPath))) return [{ path: `/@${m[1]}`, tab: 'settings' }];
+    if ((m = /^\/@([^/]+)\/notes(?:\/|$)/i.exec(subPath))) return [{ path: `/@${m[1]}`, tab: 'feed' }];
+    if ((m = /^\/@([^/]+)(?:\/|$)/.exec(subPath))) return [{ path: `/@${m[1]}` }];
+    if ((m = /^\/(keys|voice)(?:\/|$)/i.exec(subPath))) return [{ path: `/${m[1]}` }];
+    if (/^\/start\/?$/i.test(subPath)) return [{ path: '/' }];
+    return [];
+}
+
+/** Whether the Referer's editor page (`sub`, and `view`, the view state it keeps) is `page`, the same tab included. */
+function isFormPage(page, sub, view) {
+    const plain = (p) => p.replace(/(.)\/$/, '$1').toLowerCase();
+    if (page.studio ? !/^\/@[^/]+\/?$/.test(sub) : plain(sub) !== plain(page.path)) return false;
+    return !page.tab || view.get('tab') === page.tab;
+}
+
+/**
+ * Where a signed-out form submit returns after sign-in: the editor page the form was on. The
+ * Referer counts only when it is this origin and names that page (then it keeps that page's own
+ * view state, such as a revision pair); otherwise the page that hosts the form, never anywhere else.
+ */
+function formReturnPath(req, baseUrl) {
+    const pages = formPages(req.path);
+    const referer = req.get('referer');
+    if (referer) {
+        try {
+            const origin = new URL(baseUrl).origin;
+            const url = new URL(referer, origin);
+            const sub = url.pathname.slice(req.baseUrl.length) || '/';
+            if (url.origin === origin && url.pathname.startsWith(req.baseUrl) && sub.startsWith('/') && EDITOR_PAGE.test(sub)) {
+                // The query as that page's GET route reads it (a repeated ?tab= is no tab there), and the
+                // tab compared is the one the returned link keeps, so the check and the link agree.
+                const parse = req.app.get('query parser fn');
+                const back = editorViewPath(req.baseUrl, sub, parse ? parse(url.search.slice(1)) : {});
+                const view = new URLSearchParams(back.split('?')[1] || '');
+                if (!pages.length || pages.some((page) => isFormPage(page, sub, view))) return back;
+            }
+        } catch { /* not a URL: use the form's page */ }
+    }
+    const home = pages[0] || { path: '/' };
+    return req.baseUrl + (home.path === '/' ? '' : home.path) + (home.tab ? `?${new URLSearchParams({ tab: home.tab })}` : '');
 }
 
 function createEditorRoutes(ctx) {
@@ -69,7 +131,8 @@ function createEditorRoutes(ctx) {
                 const editorPath = editorReturnPath(req);
                 return publicRoutes.messagePage(req, res, 401, 'Sign in to write', 'The editor is for OpenVibe accounts. Sign in and you come straight back here.', { href: `/auth/login?next=${encodeURIComponent(editorPath)}`, label: 'Sign in with OpenVibe' });
             }
-            return publicRoutes.messagePage(req, res, 401, 'Sign in first', 'Your session ended. Sign in and try again.', { href: `/auth/login?next=${encodeURIComponent('/write')}`, label: 'Sign in' });
+            // A form sent after the session ended: nothing was saved; sign-in returns to the form's page.
+            return publicRoutes.messagePage(req, res, 401, 'Sign in first', 'Your session ended, so this was not saved. Sign in and you come back to the page to try again.', { href: `/auth/login?next=${encodeURIComponent(formReturnPath(req, config.baseUrl))}`, label: 'Sign in' });
         }
         if (!req.viewer.subject) return publicRoutes.messagePage(req, res, 403, 'Account not ready', 'Your OpenVibe sign-in did not include an account id. Sign out and in again.');
         next();
