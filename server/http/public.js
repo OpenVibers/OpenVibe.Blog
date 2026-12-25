@@ -45,7 +45,7 @@ const cursorOf = (req) => {
 };
 
 function createPublicRoutes(ctx) {
-    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing, aiTraining } = ctx;
+    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing, aiTraining, terms } = ctx;
     const changelog = ctx.changelog || null;
     const homeData = ctx.home || createHome({ store });
     const router = express.Router();
@@ -474,6 +474,12 @@ function createPublicRoutes(ctx) {
         return [...groups.entries()].map(([site, commits]) => ({ site, commits }));
     }
 
+    /** The registry terms the page linked, as the article's schema.org mentions. */
+    function withMentions(ld, termLinks) {
+        if (ld && termLinks && termLinks.mentions.length) ld.mentions = terms.jsonLd(termLinks.mentions);
+        return ld;
+    }
+
     /** Render one post (also used by the editor's preview with a chosen revision). */
     async function renderPost(req, res, { blog, post, rev, preview = false, status = 200 }) {
         const decision = preview ? await publication.decide(blog, post, rev, { state: 'draft' }) : await publication.decide(blog, post, rev);
@@ -510,6 +516,11 @@ function createPublicRoutes(ctx) {
             if (!windows.has(key)) windows.set(key, await patchNotesFor(blog, post, w.from, w.to));
         }
         const csrf = req.viewer.kind === 'user' ? csrfToken(config, req.viewer) : '';
+        // Term links: the shared linker decides where; Blog says if this is public prose, its own address and the opt-out.
+        const termLinks = terms ? {
+            mentions: [],
+            link: (html) => terms.link(html, { self: [publication.postUrl(blog, post), path], optOut: rev.fields.autolink === false, public: cacheable, noindex: /noindex/i.test(decision.robots || '') }),
+        } : null;
         send(req, res, status, {
             title: rev.fields.title,
             bodyClass: 'post-page',
@@ -525,7 +536,6 @@ function createPublicRoutes(ctx) {
             feeds: await reading.feedsOf(blog),
             theme: { slug: blog.theme, vars: blogs.themeVars(blog) },
             lang: blog.language,
-            jsonLd: preview ? [] : [reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt }), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
             body: pages.postPage({
                 blog, blogUrl: publication.blogPath(blog), post, rev,
                 author: { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null },
@@ -550,7 +560,10 @@ function createPublicRoutes(ctx) {
                     },
                     patchNotes: (from, to) => windows.get(`${from || ''}..${to || ''}`) || [],
                 },
+                terms: termLinks,
             }),
+            // After body (properties run in order): the article's JSON-LD names the terms the body linked.
+            jsonLd: preview ? [] : [withMentions(reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt }), termLinks), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
             styles: ['kit.css'],
         }, { cacheable });
     }

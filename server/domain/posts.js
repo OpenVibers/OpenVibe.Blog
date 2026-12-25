@@ -209,6 +209,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             }).filter(Boolean);
             if (list.length) out.sections = list;
         }
+        // autolink: false keeps the post's text plain on its public page (no term links); it carries over to later revisions.
+        const autolink = has('autolink') ? input.autolink : head.autolink;
+        if (autolink !== undefined) {
+            if (typeof autolink !== 'boolean') throw new ApiError(422, 'post.autolink', 'autolink is true or false');
+            out.autolink = autolink;
+        }
         return out;
     }
     function visibilityOf(blog, v, key) {
@@ -590,7 +596,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 let revision = head;
                 let created = false;
                 const contentChange = input.title !== undefined || input.body !== undefined || input.markdown !== undefined || input.blocks !== undefined || input.summary !== undefined
-                    || ['layout', 'art', 'site', 'sections'].some((k) => input[k] !== undefined);
+                    || ['layout', 'art', 'site', 'sections', 'autolink'].some((k) => input[k] !== undefined);
                 if (contentChange) {
                     const expected = input.expectedRevision ?? input.expected_revision;
                     if (expected == null || expected === '') throw new ApiError(428, 'revision.expected_required', 'Send expectedRevision (the revision you edited) so concurrent edits are not lost');
