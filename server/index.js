@@ -18,7 +18,7 @@ const { startSubscriptions, TOPICS } = require('openvibe-sdk/account-data');
 function createLifecycle({ server, ctx, exit, signals, extra = [] }) {
     return gracefulStop({
         name: 'Blog', server, deadlineExitCode: 0, exit, signals,
-        stop: [() => { clearInterval(ctx.telemetryTick); return ctx.telemetry.stop(); }, () => ctx.worker.stop(), () => ctx.changelog.stop(), () => ctx.desks.stop(), ...extra],
+        stop: [() => { clearInterval(ctx.telemetryTick); return ctx.telemetry.stop(); }, () => ctx.worker.stop(), () => ctx.changelog.stop(), () => ctx.desks.stop(), () => ctx.terms.close(), ...extra],
         close: [() => ctx.outbox.stop(), () => ctx.store.close(), () => ctx.traffic?.stop()],
     });
 }
