@@ -11,7 +11,7 @@ const ssr = require('openvibe-publishing/ssr');
 const { figureHtml } = require('openvibe-publishing/media');
 const { plainCaption } = require('../patch-notes/shots');
 const blockRender = require('./blocks');
-const { asset } = require('./layout');
+const { asset, audioPlayer } = require('./layout');
 const kit = require('openvibe-shared/kit');
 const ovServe = require('openvibe-shared/serve');
 
@@ -22,34 +22,24 @@ function saveButton(shareUrl, post, rev) {
     try { site = new URL(shareUrl).hostname.replace(/^www\./, ''); } catch { return ''; }
     return String(h` <button data-ov-save data-site="${site}" data-kind="post" data-id="${String(post.id)}" data-title="${rev.fields.title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`);
 }
+/**
+ * Ask your agent (openvibe-shared kit.askAgent, plan 122): one chip beside Share that opens the reader's Vibe in the Dock
+ * with a question about this post waiting in its box, its title and address included; it never sends for them. Not on a
+ * private post, the same as Save.
+ */
+function askButton(shareUrl, post, rev) {
+    if (post.visibility === 'private') return '';
+    return ' ' + kit.askAgent({ text: `About the post “${rev.fields.title}” (${shareUrl}): `, small: false });
+}
 // The devblog look (openvibe-shared/devblog, 4.348.0): a post as its title art and its parts over their pictures.
 const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw, escapeHtml: esc } = ssr;
 const { markAttr } = require('./name-mark');
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
-// A post may fold a block away: <details><summary>…</summary>…</details>. The package's renderer
-// escapes raw HTML on purpose, so Blog renders exactly this one shape itself — the summary as text,
-// the inside as Markdown — and leaves every other tag to be escaped. Patch notes keep the full commit
-// list there.
-const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi;
-function renderMarkdownWithDetails(source, given) {
-    // A post is long-form: a wrapped line is one sentence going on, not a line break (12-10: the dev blog's post broke
-    // every sentence mid-line). Two trailing spaces or a backslash still break a line.
-    const opts = { softBreaks: true, ...given };
-    const text = String(source || '');
-    let out = '';
-    let last = 0;
-    DETAILS.lastIndex = 0;
-    let m;
-    while ((m = DETAILS.exec(text))) {
-        out += ssr.renderMarkdown(text.slice(last, m.index), opts);
-        out += `<details class="ov-details"><summary>${esc(m[1].replace(/<[^>]*>/g, '').trim())}</summary>${ssr.renderMarkdown(m[2], opts)}</details>`;
-        last = m.index + m[0].length;
-    }
-    out += ssr.renderMarkdown(text.slice(last), opts);
-    return out;
-}
+// The prose of a post without rich blocks: the same renderer as the blocks' prose, so folds, tables and list leads come
+// out alike in both layouts.
+const renderMarkdownWithDetails = (source, given) => blockRender.renderProse(source, given);
 
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 
@@ -255,29 +245,11 @@ function postPage(o) {
     const newer = (a, b) => (Number(a.position) || 0) - (Number(b.position) || 0) || (Number(b.id) - Number(a.id)) || String(b.id).localeCompare(String(a.id));
     const cover = attachments.filter((a) => a.role === 'cover' && !a.broken).sort(newer);
     const gallery = attachments.filter((a) => a.role === 'gallery');
-    const devblog = isDevblogPost(o);
-    const authorSummary = String(rev.fields.summary || '').trim();
-    const bodyOptions = o.bodyOptions || { urlFor, rel };
-    const linkTerms = typeof bodyOptions.linkTerms === 'function' ? bodyOptions.linkTerms : null;
-    const rendered = blockRender.renderBody(rev.content, attachments, { ...bodyOptions, separateHero: true });
-    // Devblog draws the hero's visible prose as its banner summary (unless the author wrote a summary);
-    // the hero block's other content never renders there. Link only what the page draws, so text that is
-    // left off neither spends the shared 60-word budget nor enters the mentions JSON-LD.
-    let summaryHtml = devblog && !authorSummary ? summaryProseHtml(rendered.heroHtml) : null;
-    if (linkTerms) {
-        const hero = devblog ? (summaryHtml || '') : (rendered.heroHtml || '');
-        const out = linkBodyHero(linkTerms, hero, rendered.html || '');
-        if (devblog) {
-            if (summaryHtml) summaryHtml = out.hero || null;
-        } else if (rendered.heroHtml) {
-            rendered.heroHtml = out.hero;
-        }
-        rendered.html = out.body;
-    }
+    const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true });
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
     const shareArt = cover[0]?.mediaId || heroArt;
     const shareImage = shareArt ? urlFor(shareArt) : null;
-    const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
+    const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(askButton(shareUrl, post, rev))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
     const badge = { members: 'Members only', private: 'Private', unlisted: 'Unlisted' }[post.visibility];
     const updated = publicUpdate(post);
     // The contents: the sections of the body. A block's section keeps its own id and heading; a Markdown
@@ -292,11 +264,11 @@ function postPage(o) {
     // summary only shows when the hero has no prose of its own.
     const heroHtml = rendered.heroHtml || null;
     const heroTitle = rendered.heroHeading || null;
-    if (devblog) {
-        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: authorSummary, summaryHtml });
+    if (isDevblogPost(o)) {
+        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
     }
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer(body.html))}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
 <div class="post-wrap${toc ? ' has-toc' : ''}">
 ${raw(toc ? contentsHtml(toc) : '')}
@@ -381,124 +353,9 @@ function placeShots(sections, attachments, urlFor) {
     }
     return sections;
 }
-const TERMS_SPLIT = '<div data-ov-terms-split="1"></div>';
-/** Link the hero and body the page draws together, sharing one 60-word spacing budget and mention list. */
-function linkBodyHero(linkTerms, heroHtml, bodyHtml) {
-    if (typeof linkTerms !== 'function') return { hero: heroHtml, body: bodyHtml };
-    if (heroHtml) {
-        const linked = linkTerms(`${heroHtml}${TERMS_SPLIT}${bodyHtml}`);
-        if (typeof linked === 'string' && linked.includes(TERMS_SPLIT)) {
-            const at = linked.indexOf(TERMS_SPLIT);
-            return { hero: linked.slice(0, at), body: linked.slice(at + TERMS_SPLIT.length) };
-        }
-        if (typeof linked === 'string') return { hero: '', body: linked };
-        return { hero: heroHtml, body: bodyHtml };
-    }
-    const linked = linkTerms(bodyHtml);
-    return { hero: heroHtml, body: typeof linked === 'string' ? linked : bodyHtml };
-}
-const VOID_HTML = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-/** The inside of the hero's `<div class="ov-hero-body">`, with nested divs (a broken figure, a stat) balanced. */
-function heroBodyInner(heroHtml) {
-    const src = String(heroHtml || '');
-    const open = '<div class="ov-hero-body">';
-    const at = src.indexOf(open);
-    if (at < 0) return null;
-    const re = /<\/?div\b[^>]*>/gi;
-    re.lastIndex = at + open.length;
-    let depth = 1;
-    let m;
-    while ((m = re.exec(src))) {
-        depth += m[0][1] === '/' ? -1 : 1;
-        if (depth === 0) return src.slice(at + open.length, m.index);
-    }
-    return src.slice(at + open.length);
-}
-/**
- * The hero prose a Devblog banner shows: the top-level paragraphs inside the hero body. Headings, lists,
- * figures and folded <details> text are not drawn in the banner, so they stay out of it — and out of the
- * term linker's word count and mentions.
- */
-function summaryProseHtml(heroHtml) {
-    const inner = heroBodyInner(heroHtml);
-    if (inner == null) return null;
-    const parts = [];
-    const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>/g;
-    let depth = 0;
-    let capturing = false;
-    let buf = '';
-    let capturedTo = 0;
-    let m;
-    while ((m = tagRe.exec(inner))) {
-        const closing = m[1] === '/';
-        const tag = m[2].toLowerCase();
-        if (capturing) {
-            if (!closing && !VOID_HTML.has(tag)) { depth++; continue; }
-            if (closing && depth > 0) { depth--; continue; }
-            if (closing) {
-                buf += inner.slice(capturedTo, m.index);
-                const text = buf.trim();
-                if (text) parts.push(text);
-                capturing = false;
-                buf = '';
-            }
-            continue;
-        }
-        if (!closing && tag === 'p' && depth === 0) {
-            capturing = true;
-            buf = '';
-            capturedTo = tagRe.lastIndex;
-            continue;
-        }
-        if (closing) { if (depth > 0) depth--; continue; }
-        if (!VOID_HTML.has(tag)) depth++;
-    }
-    // The banner is a single teaser rather than the full article. A hard line break is
-    // a space here; a standalone inline image is not prose.
-    const prose = parts.filter((part) => part.replace(/<[^>]*>/g, '').trim()).join(' ').replace(/<br\s*\/?>/gi, ' ');
-    return prose ? capHeroSummary(prose) : null;
-}
-
-const HERO_SUMMARY_LIMIT = 240;
-
-/** Cap the rendered, sanitized paragraph fragments before they reach the term linker. */
-function capHeroSummary(html) {
-    const open = [];
-    let length = 0;
-    let hardCut = null;
-    let wordCut = null;
-    // Tags cost no characters. Escaped entities stay whole, and u keeps surrogate pairs whole.
-    const tokens = /<(\/?)([a-z][a-z0-9-]*)\b[^>]*>|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);|./gisu;
-    const at = (match) => ({ end: match.index, close: [...open].reverse().map((tag) => `</${tag}>`).join('') });
-    for (const match of html.matchAll(tokens)) {
-        if (match[2]) {
-            const tag = match[2].toLowerCase();
-            if (match[1]) {
-                if (open.at(-1) === tag) open.pop();
-            } else if (!VOID_HTML.has(tag)) {
-                open.push(tag);
-            }
-            continue;
-        }
-        const token = match[0];
-        const size = token.startsWith('&') && token.endsWith(';') ? 1 : token.length;
-        if (length > 0 && length < HERO_SUMMARY_LIMIT && /^\s$/u.test(token)) wordCut = at(match);
-        if (!hardCut && length + size >= HERO_SUMMARY_LIMIT) hardCut = at(match);
-        if (length + size > HERO_SUMMARY_LIMIT) {
-            const cut = wordCut || hardCut;
-            const clipped = html.slice(0, cut.end) + cut.close;
-            // A long first word with no split point may be cut inside an alias. Do not
-            // turn that fragment into a link which the author never wrote.
-            return (wordCut ? clipped : `<span data-ov-noterms>${clipped}</span>`) + '…';
-        }
-        length += size;
-    }
-    return html;
-}
-
 function devblogPostPage(o, parts) {
     const { blog, blogUrl, post, rev, author, tags, categories, series, citations, disclosure, decisionNote, comments, canEdit, urlFor } = o;
-    const { body, heroArt, cover, gallery, share, badge, updated, teaser, summaryHtml } = parts;
+    const { body, heroArt, cover, gallery, share, badge, updated, teaser } = parts;
     const sections = placeShots(devblog.splitSections(body.html), o.attachments, urlFor);
     const intro = sections.length && !sections[0].heading ? sections.shift() : null;
     // Use the feed's cover when present, then the hero art or the first body image.
@@ -508,17 +365,15 @@ function devblogPostPage(o, parts) {
     const image = leadCover ? urlFor(leadCover.mediaId) : (heroArt ? urlFor(heroArt) : (firstPicture || (inline ? urlFor(inline.mediaId) : null)));
     const fields = rev.fields || {};
     const writer = author ? { name: author.name, url: author.url, avatar: author.avatar || null } : null;
-    const summaryPlaceholder = summaryHtml ? 'OV-SUMMARY-HTML' : '';
-    const card = { title: fields.title, summary: summaryHtml ? summaryPlaceholder : teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art: fields.art || null };
+    const card = { title: fields.title, summary: teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art: fields.art || null };
     // Keep the date in the devblog hero's metadata row, but use only our timestamp there.
     const meta = '<p class="ovdb-hero-meta">';
-    let header = devblog.postHead({ ...card, date: null, image: leadCover ? null : card.image });
-    if (summaryHtml) header = header.replace(`<p class="ovdb-hero-sum">${summaryPlaceholder}</p>`, () => `<p class="ovdb-hero-sum">${summaryHtml}</p>`);
+    const header = devblog.postHead({ ...card, date: null, image: leadCover ? null : card.image });
     const firstStamp = post.published_at ? stamp(card.date) : '';
     const headerHasDate = Boolean(firstStamp) && header.includes(meta);
     const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer([intro && intro.html, ...sections.map((s) => s.html)].join('')))}
 <article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
 ${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp)) : header)}
 ${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}

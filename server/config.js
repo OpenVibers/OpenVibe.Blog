@@ -66,8 +66,7 @@ function load(env = process.env) {
             tag: env.CHANGELOG_AI_TAG !== 'off',
         },
         // Patch notes v2 (server/patch-notes/): how many workstreams get an H2, and how many published posts the AI
-        // prompt gets as voice samples. The draft is always a draft; CHANGELOG_AI_DRAFT=off skips the AI prose and
-        // writes the deterministic one.
+        // prompt gets as voice samples. CHANGELOG_AI_DRAFT=off leaves the changes pending for a writer.
         patchNotes: {
             maxStories: Math.max(2, Math.min(8, int(env.BLOG_PATCH_NOTES_STORIES, 6))),
             samples: Math.max(0, Math.min(4, int(env.BLOG_PATCH_NOTES_SAMPLES, 2))),
@@ -95,6 +94,13 @@ function load(env = process.env) {
         // it appears, changes or leaves the index (the key file is served at /<key>.txt). Unset →
         // off: no key file, nothing sent. Tests and drills never set it.
         indexnow: { key: String(env.INDEXNOW_KEY || '').trim() },
+        // Request analytics (openvibe-sdk/analytics forService): Blog's requests counted at Network's ingest. Off unless
+        // ANALYTICS_INGEST_URL is set, and off in a restore drill (BLOG_DRILL=1); a missing visitor key or credential is
+        // one log line, never a failed boot.
+        analytics: {
+            ingestUrl: trim(env.ANALYTICS_INGEST_URL || ''), visitorKey: String(env.ANALYTICS_VISITOR_KEY || ''),
+            drill: /^(1|true|yes|on)$/i.test(String(env.BLOG_DRILL || '').trim()),
+        },
         oauth: {
             clientId: env.OV_OAUTH_CLIENT_ID || 'blog',
             clientSecret: env.OV_OAUTH_CLIENT_SECRET || '',

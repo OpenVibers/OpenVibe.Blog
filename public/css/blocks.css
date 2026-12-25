@@ -2,13 +2,18 @@
 .post-body img { max-width: 100%; height: auto; border-radius: 8px; }
 .post-body pre { overflow-x: auto; background: var(--bg-tertiary, #172238); padding: 12px; border-radius: 8px; }
 .post-body blockquote { border-left: 3px solid var(--accent, #3b82f6); margin: 0; padding-left: 14px; color: var(--text-secondary); }
-/* Tables (openvibe-publishing 1.8.0, 12-10): scroll sideways inside the post, never the page */
-.post-body .md-table { overflow-x: auto; margin: 1em 0; }
-.post-body .md-table table { border-collapse: collapse; min-width: 100%; font-size: 0.95em; }
-.post-body .md-table th, .post-body .md-table td { padding: 8px 12px; border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.28)); text-align: left; vertical-align: top; }
+/* Tables (openvibe-publishing 1.8.0, 12-10): scroll sideways inside the post, never the page. Both layouts: a post with
+   section panels had no table style at all, and a phone broke "Documented" in the middle of the word (12-22). */
+:is(.post-body, .ovdb-sec-panel) .md-table { overflow-x: auto; margin: 1em 0; }
+:is(.post-body, .ovdb-sec-panel) .md-table table { border-collapse: collapse; min-width: 100%; font-size: 0.95em; line-height: 1.4; }
+:is(.post-body, .ovdb-sec-panel) .md-table :is(th, td) { padding: 8px 12px; border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.28)); text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; }
+:is(.post-body, .ovdb-sec-panel) .md-table :is(th, td):first-child { padding-left: 0; }
+:is(.post-body, .ovdb-sec-panel) .md-table :is(th, td):last-child { padding-right: 0; }
 .post-body .md-table th { color: var(--text-primary); font-weight: 650; }
-.post-body .md-table .md-center { text-align: center; }
-.post-body .md-table .md-right { text-align: right; }
+.ovdb-sec-panel .md-table th { font-weight: 650; }
+:is(.post-body, .ovdb-sec-panel) .md-table .md-center { text-align: center; }
+:is(.post-body, .ovdb-sec-panel) .md-table .md-right { text-align: right; }
+@media (max-width: 640px) { :is(.post-body, .ovdb-sec-panel) .md-table table { font-size: 0.85em; } :is(.post-body, .ovdb-sec-panel) .md-table :is(th, td) { padding: 7px 8px; } }
 /* ── The reading layout (the blog outcomes, research-2026-10-30/market/outcomes/blog.md): a 65-character measure at
    18 px, mobile leading at 1.5, a stated read time, the post's own sections as a contents list (a fold under the title
    on phones, a rail to the left of the text from 1100 px), and the series as one line above and its neighbours below. */
@@ -20,9 +25,9 @@ body.post-page .page { max-width: 1160px; }
 /* 12-18 (the owner, on the 2GP post: "Improve these blocks, like these list blocks … especially on mobile … the bold versus
    unbold parts"): a list item that opens with a bold lead reads as a small card: the lead on its own line, the text under
    it, a teal edge. Lists without a lead are unchanged. Devblog posts put their sections in .ovdb-sec-panel. */
-:is(.post-body, .ovdb-sec-panel) li:has(> strong:first-child) { list-style: none; margin: 0 0 12px -1.2em; padding: 10px 14px; border-left: 3px solid var(--accent, #2dd4bf); background: color-mix(in srgb, var(--accent, #2dd4bf) 6%, transparent); border-radius: 0 10px 10px 0; }
-:is(.post-body, .ovdb-sec-panel) li:has(> strong:first-child) > strong:first-child { display: block; margin-bottom: 4px; }
-@media (max-width: 640px) { :is(.post-body, .ovdb-sec-panel) li:has(> strong:first-child) { margin-left: -1.6em; padding: 10px 12px; } }
+:is(.post-body, .ovdb-sec-panel) li.ov-list-lead { list-style: none; margin: 0 0 12px -1.2em; padding: 10px 14px; border-left: 3px solid var(--accent, #2dd4bf); background: color-mix(in srgb, var(--accent, #2dd4bf) 6%, transparent); border-radius: 0 10px 10px 0; }
+:is(.post-body, .ovdb-sec-panel) li.ov-list-lead > strong:first-child { display: block; margin-bottom: 4px; }
+@media (max-width: 640px) { :is(.post-body, .ovdb-sec-panel) li.ov-list-lead { margin-left: -1.6em; padding: 10px 12px; } }
 .post-body h3[id] { scroll-margin-top: calc(var(--ovnav-real-h, 56px) + 16px); }
 .post-body h3:target { color: var(--accent, #3b82f6); }
 .read-time { white-space: nowrap; }

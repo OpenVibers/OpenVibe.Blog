@@ -21,7 +21,6 @@ const express = require('express');
 const ovServe = require('openvibe-shared/serve');
 const frame = require('openvibe-shared/frame');
 const seo = require('openvibe-publishing/seo');
-const OVTerms = require('openvibe-shared/ov-terms');
 const ssr = require('openvibe-publishing/ssr');
 const cache = require('openvibe-shared/cache-policy');
 const { renderPage, SITE_SUMMARY } = require('../render/layout');
@@ -36,12 +35,17 @@ const { createHome } = require('../domain/home');
 const HOME_TITLE = 'OpenVibe.Blog: start a blog, read what OpenVibe ships';
 const HOME_DESCRIPTION = 'Start a blog with drafts, scheduling, feeds and comments on your OpenVibe account. Read OpenVibe\'s patch notes and AI digests of the news.';
 const { csrfToken, checkCsrf } = require('../auth/forms');
+const { noTraining } = require('openvibe-shared/agent-layer');
 
 const PER_PAGE = 15;
+// The comments cursor (?comments_after=…) goes along when an address redirects (a post's or a short link's).
+const cursorOf = (req) => {
+    const cursor = req.query && req.query.comments_after;
+    return typeof cursor === 'string' ? `?comments_after=${encodeURIComponent(cursor)}` : '';
+};
 
 function createPublicRoutes(ctx) {
-    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing } = ctx;
-    const terms = ctx.terms || null;
+    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing, aiTraining } = ctx;
     const changelog = ctx.changelog || null;
     const homeData = ctx.home || createHome({ store });
     const router = express.Router();
@@ -60,6 +64,8 @@ function createPublicRoutes(ctx) {
 
     function send(req, res, status, page, { cacheable = false } = {}) {
         cacheHeaders(res, { cacheable: cacheable && req.viewer.kind === 'anonymous' && status === 200, robots: page.decision.robots });
+        // A person on the page said no to AI training (domain/ai-training.js): noai, noimageai in the header and the meta.
+        if (Object.prototype.hasOwnProperty.call(page, 'train') && page.train !== true) noTraining(res);
         // The public pages with a Markdown twin (server/agent-pages.js) name it in the head and in the Link header.
         const canonical = page.canonical || `${config.baseUrl}${req.path}`;
         const hasTwin = status === 200 && require('../agent-pages').TWIN_PATH_RE.test(req.path);
@@ -166,11 +172,12 @@ function createPublicRoutes(ctx) {
             Promise.all(seriesShown.map(async (sr) => ({ title: sr.title, url: `/@${blog.handle}/series/${encodeURIComponent(sr.slug)}`, posts: (await posts.listPublished({ blogId: blog.id, seriesId: sr.id, ...scope, limit: 1 })).total }))),
         ]);
         const memberItems = memberRows.length ? await reading.listItems(memberRows) : [];
+        const train = await aiTraining.pageTrain([...items, ...memberItems].map((i) => i.post));
         const canonical = seo.canonicalUrl(config.baseUrl, '/', { query: ['page', 'tab', 'q'] });
         return send(req, res, 200, {
             title: blog.title, fullTitle: HOME_TITLE, description: HOME_DESCRIPTION, summary: SITE_SUMMARY,
             decision: pageDecision(canonical, { empty: false, query: ['page', 'tab', 'q'] }),
-            canonical, feeds, theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language,
+            canonical, feeds, theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language, train,
             next: pager.next ? pager.next.href : null,
             jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items })],
             styles: [showcase.STYLESHEET], bodyClass: 'blog-home',
@@ -217,6 +224,8 @@ function createPublicRoutes(ctx) {
             feeds,
             theme: { slug: blog.theme, vars: blogs.themeVars(blog) },
             lang: blog.language,
+            // A member blog's front carries its owner's words (its title and description), with or without a post.
+            train: await aiTraining.pageTrain(items.map((i) => i.post), { blog }),
             prev: pager.prev ? pager.prev.href : null,
             next: pager.next ? pager.next.href : null,
             jsonLd: [blogLd],
@@ -244,6 +253,7 @@ function createPublicRoutes(ctx) {
             description: 'Named updates from the OpenVibe team: what changed, why we did it, and what it means for you.',
             decision: pageDecision(canonical, { empty: items.length === 0, query: ['page', 'tab', 'q'] }),
             canonical, feeds: await reading.feedsOf(blog), theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language,
+            train: await aiTraining.pageTrain(items.map((i) => i.post)),
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
             jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items })],
             styles: [showcase.STYLESHEET], bodyClass: 'blog-devbog',
@@ -291,6 +301,9 @@ function createPublicRoutes(ctx) {
         const feedUrl = publication.abs(reading.urls.feed(blog, kind));
         res.set('Cache-Control', cache.htmlHeaders({ maxAge: 300 }));
         res.vary('Accept-Encoding');
+        // A feed carries its posts' words and its blog's: one person of one item, or an owner of the blog, who said no
+        // makes the feed say no.
+        if (!await aiTraining.pageTrain(items.map((i) => i.post), { blog })) noTraining(res);
         if (kind === 'rss') return res.type('application/rss+xml').send(seo.rssFeed({ title: blog.title, link, description: blog.description || blog.title, feedUrl, language: blog.language }, items));
         if (kind === 'json') return res.type('application/feed+json').send(JSON.stringify(seo.jsonFeed({ title: blog.title, link, feedUrl, description: blog.description || undefined, language: blog.language }, items)));
         const listed = items.filter((i) => i.decision.listable);
@@ -328,6 +341,8 @@ function createPublicRoutes(ctx) {
         const description = fullText.length <= 160 ? fullText : `${fullText.slice(0, 159).replace(/\s+\S*$/, '')}…`;
         send(req, res, 200, {
             title: heading, description, canonical,
+            // An author page says no when its person did, even with no post listed.
+            train: await aiTraining.pageTrain(rows, { extra: headingPerson && headingPerson.subject ? [headingPerson.subject] : [] }),
             decision: pageDecision(canonical, { empty: total === 0, query: ['page'] }),
             theme: blog ? { slug: blog.theme, vars: blogs.themeVars(blog) } : null,
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
@@ -473,6 +488,7 @@ function createPublicRoutes(ctx) {
         const crumbs = [blogCrumb(blog), ...(firstCategory ? (await store.taxonomy.ancestors(firstCategory.id)).map((t) => ({ name: t.name, url: reading.urls.category(blog, t) })) : []), { name: rev.fields.title }];
         const comments = preview ? null : await commentsFor(req, blog, post, rev);
         const cacheable = !preview && post.state === 'published' && post.visibility === 'public';
+        const train = (await aiTraining.allowedPosts([post], { shown: new Map([[post.id, rev]]) })).get(post.id) === true;
         // The sections and the hero art of the body: the contents rail, the JSON-LD parts and the
         // picture a reader sees when the post is shared.
         const bodyTree = blockRender.bodyBlocks(rev.content);
@@ -494,47 +510,10 @@ function createPublicRoutes(ctx) {
             if (!windows.has(key)) windows.set(key, await patchNotesFor(blog, post, w.from, w.to));
         }
         const csrf = req.viewer.kind === 'user' ? csrfToken(config, req.viewer) : '';
-        const termsMatcher = !cacheable || rev.fields.autolink === false || !terms ? null : await terms.matcher();
-        const bodyMentions = [];
-        const bodyOptions = {
-            urlFor: media.urlFor, rel: blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener',
-            reactions: await community.sectionReactions(post, { ...req.ov, forwardedFor: req.ip }),
-            reactionAction: path + '/react',
-            csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
-            loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
-            path,
-            person: (subject) => {
-                const p = byPeople.get(subject);
-                return p && p.known ? { name: p.name, url: reading.urls.author(p, blog) } : null;
-            },
-            patchNotes: (from, to) => windows.get(`${from || ''}..${to || ''}`) || [],
-        };
-        if (termsMatcher) {
-            bodyOptions.linkTerms = (html) => {
-                const linked = terms.linkHtml(html, { matcher: termsMatcher, self: publication.postUrl(blog, post), density: 60 });
-                bodyMentions.push(...linked.mentions);
-                return linked.html;
-            };
-        }
-        const postBody = pages.postPage({
-            blog, blogUrl: publication.blogPath(blog), post, rev,
-            author: { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null },
-            tags, categories, series: await seriesView(blog, post), attachments, citations,
-            disclosure: rec ? publication.disclosure(rec, kinds) : null,
-            decisionNote: preview ? `preview · ${decision.robots}` : null,
-            comments, canEdit: await access.canWrite(store, req.viewer, blog, 'edit', post),
-            urlFor: media.urlFor, shareUrl: publication.postUrl(blog, post), breadcrumbs: crumbs, jsonUrl: `${path}.json`,
-            postPath: path, csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
-            viewerSubject: req.viewer.kind === 'user' ? req.viewer.subject || null : null,
-            loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
-            bodyOptions,
-        });
-        const uniqueMentions = [...new Map(bodyMentions.map((m) => [m.id || m.url, m])).values()];
-        const articleLd = preview ? null : reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt });
-        if (articleLd && uniqueMentions.length) articleLd.mentions = OVTerms.jsonLd(uniqueMentions);
         send(req, res, status, {
             title: rev.fields.title,
             bodyClass: 'post-page',
+            train,
             description: rev.fields.summary || ssr.markdownToText(rev.content, 160),
             decision,
             canonical: publication.postUrl(blog, post),
@@ -546,8 +525,32 @@ function createPublicRoutes(ctx) {
             feeds: await reading.feedsOf(blog),
             theme: { slug: blog.theme, vars: blogs.themeVars(blog) },
             lang: blog.language,
-            jsonLd: preview ? [] : [...(articleLd ? [articleLd] : []), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
-            body: postBody,
+            jsonLd: preview ? [] : [reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt }), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
+            body: pages.postPage({
+                blog, blogUrl: publication.blogPath(blog), post, rev,
+                author: { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null },
+                tags, categories, series: await seriesView(blog, post), attachments, citations,
+                disclosure: rec ? publication.disclosure(rec, kinds) : null,
+                decisionNote: preview ? `preview · ${decision.robots}` : null,
+                comments, canEdit: await access.canWrite(store, req.viewer, blog, 'edit', post),
+                urlFor: media.urlFor, shareUrl: publication.postUrl(blog, post), breadcrumbs: crumbs, jsonUrl: `${path}.json`,
+                postPath: path, csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
+                viewerSubject: req.viewer.kind === 'user' ? req.viewer.subject || null : null,
+                loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
+                bodyOptions: {
+                    urlFor: media.urlFor, rel: blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener',
+                    reactions: await community.sectionReactions(post, { ...req.ov, forwardedFor: req.ip }),
+                    reactionAction: path + '/react',
+                    csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
+                    loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
+                    path,
+                    person: (subject) => {
+                        const p = byPeople.get(subject);
+                        return p && p.known ? { name: p.name, url: reading.urls.author(p, blog) } : null;
+                    },
+                    patchNotes: (from, to) => windows.get(`${from || ''}..${to || ''}`) || [],
+                },
+            }),
             styles: ['kit.css'],
         }, { cacheable });
     }
@@ -558,7 +561,7 @@ function createPublicRoutes(ctx) {
      */
     async function membersOnly(req, res, blog, post, decision) {
         const teaser = await reading.teaser(blog, post, { reason: decision.vip || null });
-        if (req.path.endsWith('.json')) {
+        if (/\.json$/i.test(req.path)) {
             cacheHeaders(res, { cacheable: false, robots: 'noindex, nofollow' });
             return res.status(403).json({ code: 'post.members_only', detail: 'Members only', teaser });
         }
@@ -572,23 +575,27 @@ function createPublicRoutes(ctx) {
     }
 
     /** Resolve /@handle/:slug to a readable post, or answer (301 / 404 / 403 / 410) and return null. */
-    async function resolvePost(req, res, blog, slug) {
-        const post = await posts.bySlug(blog, slug);
+    async function resolvePost(req, res, blog, slug, suffix) {
+        const { post, history, gone } = await posts.readAddress(blog, slug);
         if (!post) {
-            const path = `/@${blog.handle}/${slug}`;
-            const r = await store.redirects.resolve(path, {
-                currentPath: async (id) => { const p = await posts.get(id); return p && p.state !== 'deleted' ? publication.postPath(await blogs.get(p.blog_id), p) : null; },
+            let target, targetBlog;
+            const r = history && await store.redirects.resolve(history, {
+                currentPath: async (id) => {
+                    target = await posts.get(id);
+                    if (!target || target.state === 'deleted') return null;
+                    targetBlog = target.blog_id === blog.id ? blog : await blogs.get(target.blog_id);
+                    return targetBlog ? publication.postPath(targetBlog, target) : null;
+                },
             });
-            if (r && r.status === 301) {
-                const target = await posts.get(r.entityId);
-                const decision = await access.canReadPost(store, req.viewer, await blogs.get(target.blog_id), target, entitlements, sharing);
+            if (r && r.status === 301 && target && targetBlog) {
+                const decision = await access.canReadPost(store, req.viewer, targetBlog, target, entitlements, sharing);
                 if (decision.allowed) {
-                    cacheHeaders(res, { cacheable: target.state === 'published' && target.visibility === 'public' && req.viewer.kind === 'anonymous' });
-                    res.redirect(301, r.location + (req.path.endsWith('.json') ? '.json' : ''));
+                    cacheHeaders(res, { cacheable: false });
+                    res.redirect(301, r.location + suffix + cursorOf(req));
                     return null;
                 }
             }
-            if ((r && r.status === 410) || await posts.deletedBySlug(blog, slug)) {
+            if ((r && r.status === 410) || gone) {
                 messagePage(req, res, 410, 'Gone', 'This post was deleted.', { href: publication.blogPath(blog), label: `More from ${blog.title}` });
                 return null;
             }
@@ -621,15 +628,23 @@ function createPublicRoutes(ctx) {
     router.get('/@:handle/:slug', wrap(async (req, res) => {
         const blog = await activeBlog(req);
         if (!blog) return notFound(req, res);
-        const asJson = req.params.slug.endsWith('.json');
+        const asJson = /\.json$/i.test(req.params.slug);
+        const suffix = asJson ? '.json' : '';
         const slug = asJson ? req.params.slug.slice(0, -5) : req.params.slug;
-        const post = await resolvePost(req, res, blog, slug);
+        const post = await resolvePost(req, res, blog, slug, suffix);
         if (!post) return;
+        const canonical = publication.postPath(blog, post) + suffix;
+        if (req.path !== canonical) {
+            // The access decision above is required before we disclose the stored address.
+            cacheHeaders(res, { cacheable: false });
+            return res.redirect(301, canonical + cursorOf(req));
+        }
         // Readers see the published revision; members looking at an unpublished post see its head.
         const rev = post.state === 'published' ? await store.revisions.get(post.id, post.published_revision) : await store.revisions.head(post.id);
         if (asJson) {
             const decision = await publication.decide(blog, post, rev);
             cacheHeaders(res, { cacheable: post.state === 'published' && post.visibility === 'public' && req.viewer.kind === 'anonymous', robots: decision.robots });
+            if ((await aiTraining.allowedPosts([post], { shown: new Map([[post.id, rev]]) })).get(post.id) !== true) noTraining(res);
             return res.json(await reading.postJson({ blog, post, rev, person: await people.one(post.author_subject), decision }));
         }
         return await renderPost(req, res, { blog, post, rev });
@@ -704,4 +719,4 @@ function createPublicRoutes(ctx) {
     return { router, renderPost, notFound, messagePage, pageDecision, send };
 }
 
-module.exports = { createPublicRoutes, PER_PAGE };
+module.exports = { createPublicRoutes, PER_PAGE, cursorOf };

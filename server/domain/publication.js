@@ -17,6 +17,7 @@ const ssr = require('openvibe-publishing/ssr');
 const hooks = require('openvibe-publishing/index-hooks');
 const authorship = require('openvibe-publishing/authorship');
 const reviewKind = require('./review-kind');
+const aiActivity = require('./ai-activity');
 
 // Blog's editorial policy for the gate: sources are optional on a blog; a very short post is
 // served and listed in feeds but not offered to search engines (reason "thin"). Blog keeps
@@ -225,6 +226,16 @@ function createPublication({ store, config, outbox, indexnow }) {
                 extra: { blog: { id: blog.id, handle: blog.handle }, visibility: post.visibility },
             }), { traceparent });
         }
+        // ai.activity@1 (plan-ai-activity-1217: "Blog: AI drafts/devblog posts published"): the first public
+        // publication of an AI-generated revision, emitted with the product event in the same transaction.
+        if (action === 'published') {
+            const rawAt = post.published_at;
+            let when = Number(rawAt);
+            if (!Number.isFinite(when)) when = typeof rawAt === 'string' ? Date.parse(rawAt) : NaN;
+            const revision = post.published_revision ? await store.revisions.get(post.id, post.published_revision) : null;
+            const activity = aiActivity.publishedDraft({ post, revision, action, quiet, at: Number.isFinite(when) ? when : store.now() });
+            if (activity) await outbox.emit(activity, { traceparent });
+        }
         const indexChanged = await syncIndex(blog, post, { traceparent });
         // A review can make a published page indexable without changing its publication state.
         // A withdrawal may nominate only the URL that was formerly eligible, not a new private path.
@@ -237,7 +248,7 @@ function createPublication({ store, config, outbox, indexnow }) {
                 db.afterCommit(() => { indexnow.pingSoon(urls); });
             }
         }
-        return { action, event, post, blog };
+        return { action, event, post, blog, decision };
     }
 
     return {

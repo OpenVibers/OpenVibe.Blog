@@ -64,7 +64,7 @@ const DOCS = /\bin the docs\b|^docs?\b|documentation|readme/i;
 // port or a generation setting is internal; it stays in the full list, not in the prose.
 const USER_FACING = /\b(home|pages?|site switcher|switcher|launcher|catalog|search(?:es)?|menu|buttons?|layout|phones?|mobile|tablets?|account|profile|settings|reader|visitors?|upload|editor|dashboard|console|notifications?|prices?|cart|checkout|harness(?:es)?|agents?|chat|streams?|streaming|video|player|feed|posts?|answers?|sign[- ]?in|log[- ]?in|sheet|tabs?|pictures?|photos?|glyphs?|icons?|times?|zone|your|you|people|members?|viewers?|watch|replays?|clips?|voice|models?|runner|setup|wallet|coins|markets?|games?|robots?|cameras?|maps?|text|words|links?|cards?|gallery|install|remix|experts?|room|rooms|calls?|dms?|messages?|blog|devblog|shots?|screenshots?)\b/i;
 // No reader sees these, whatever else the subject names.
-const INTERNAL = /\b(tests?|ci|refactor|logs?|logged|log line|metrics?|flak(?:e|y)|lint|budgets?|fixtures?|fakes?|stubs?|internal|migrations?|schema|telemetry|probes?|health ?checks?|undeclared names|loopback|back-?off|retries|cron|queue|worker pool|ported|port of)\b/i;
+const INTERNAL = /\b(tests?|(?:regression|security|test) suites?|ci|refactor|logs?(?![- ]?in\b)|logged|log line|metrics?|flak(?:e|y)|lint|budgets?|fixtures?|fakes?|stubs?|internal|migrations?|schema|telemetry|probes?|health ?checks?|undeclared names|loopback|back-?off|retries|cron|queue|worker pool|ported|port of)\b/i;
 // A change that repairs something people already had, not something new.
 const FIX = /\b(fix(?:es|ed)?|no longer|stops?|again|instead of|not the whole|keeps?|stays?|survives?|reads? (?:right|again)|cut off|broken|bug|refuses?|wrong)\b/i;
 const CHORE = /^openvibe-(?:shared|sdk|contracts|publishing)\s+v?\d|^(?:pin|bump)\b|\blockfiles?\b|package\.json|dependenc|^tidy the docs\b|^update the docs\b/i;
@@ -131,4 +131,46 @@ function headline(title) {
     return t;
 }
 
-module.exports = { headline, normaliseSubject, intentOf, siteLabel, sentenceCase, INTENTS, WORKSTREAM_TRAILER, PLAYER_TRAILER, USER_FACING, INTERNAL };
+/**
+ * Is this title a commit message said again? Posts of 12-18 to 12-21 were headed "Layout fallback serves the shared summary,
+ * tagline-first title" and "Add POST v1 audio transcribe for media objects"; a title says what a reader can do or see. True
+ * when it is the whole subject, or when four words in a row or nearly every telling word come from one commit's subject.
+ */
+const wordsOf = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+function echoesCommit(title, entries = []) {
+    const t = wordsOf(title);
+    const runs = t.slice(3).map((_, i) => ` ${t.slice(i, i + 4).join(' ')} `);
+    const telling = t.filter((w) => w.length > 3);
+    return entries.some((e) => {
+        const subject = wordsOf(normaliseSubject(e)); const line = ` ${subject.join(' ')} `; const has = new Set(subject);
+        if (t.length && subject.join(' ') === t.join(' ')) return true;   // the whole message, however short
+        return runs.some((r) => line.includes(r)) || (telling.length >= 3 && telling.filter((w) => has.has(w)).length / telling.length >= 0.8);
+    });
+}
+
+/**
+ * What is wrong with this title for a visitor, or null (12-23, the owner: automatic posts were headed "Layout fallback
+ * serves the shared summary, tagline-first title", "One shared home summary within 160 chars, searched-words-first
+ * title" and "Dev Blog: Security Regression Suites for the Four Classes That Apply to the Wiki"). A title says what a
+ * visitor can do now or what stopped being annoying, in a person's words, in at most 60 letters: never a label before a
+ * colon, a developer's word, a measure, a "something-first" ordering, code, or a commit message said again.
+ */
+const TITLE_MAX = 60;
+const CODE_DOT = /(?<![\w.])(?!openvibe\.)[a-z][\w-]+\.[a-z]\w+/i;
+const DEV_WORDS = /\b(fallbacks?|taglines?|regressions?|suites?|endpoints?|schemas?|payloads?|refactor\w*|middleware|webhooks?|config|json|sdk|repos?|commits?|lint\w*|fixtures?|stubs?|migrations?|telemetry|idempoten\w*|metadata|slugs?|regex\w*|env vars?|chars?)\b/i;
+function titleIssue(title, entries = []) {
+    const t = String(title || '').replace(/\s+/g, ' ').trim();
+    if (!t) return 'title.empty';
+    if (t.length > TITLE_MAX) return 'title.long';
+    if (/^[^:]{1,24}:\s/.test(t)) return 'title.label';
+    if (DEV_WORDS.test(t)) return 'title.dev_words';
+    if (/\b[a-z]+(?:-[a-z]+)*-first\b/i.test(t) || /\b\d+\s*(?:chars?|characters|px|ms|kb|mb|lines?)\b/i.test(t)) return 'title.dev_words';
+    if (/[\/`_{}<>=#]|\(\)|\bv\d+\b/.test(t)) return 'title.code';
+    // A file or a name in code is read at its dot ("layout.js", "posts.create", "0.240.0"); OpenVibe's own names and
+    // addresses (OpenVibe.Live, openvibe.expert) and "e.g." are a visitor's words.
+    if (CODE_DOT.test(t) || /\b\d+\.\d+\.\d+\b/.test(t)) return 'title.code';
+    if (echoesCommit(t, entries)) return 'title.commit';
+    return null;
+}
+
+module.exports = { titleIssue, TITLE_MAX, echoesCommit, headline, normaliseSubject, intentOf, siteLabel, sentenceCase, INTENTS, WORKSTREAM_TRAILER, PLAYER_TRAILER, USER_FACING, INTERNAL };

@@ -7,6 +7,8 @@
  * full list stays /openapi.json.
  */
 
+const titleHand = require('openvibe-shared/title-hand');
+
 function markdown(base = 'https://openvibe.blog') {
     const b = String(base).replace(/\/+$/, '');
     return `# The OpenVibe Blog API
@@ -81,12 +83,13 @@ post is a draft until you publish it.
 | \`art.style\` | The title art: \`slab\` (heavy block letters), \`neon\` (glowing tubes), \`blueprint\` (technical drawing), \`stamp\` (inked stamp), \`chrome\` (polished metal). |
 | \`art.hue\` | The art's colour, 0 to 359 degrees (0 red, 120 green, 210 blue, 280 purple). |
 | \`art.kicker\` | A short line over the title, up to 40 characters ("Update 2.3", "Patch notes"). |
+| \`art.scene\` | A title made by hand instead of a lettering, a different thing for every post: ${Object.entries(titleHand.SCENES).map(([k, v]) => `\`${k}\` (${v.about})`).join('; ')}. |
+| \`art.words\` | What stands on it, short and human, in the scene's own lines. ${Object.entries(titleHand.SCENES).map(([k, v]) => `\`${k}\`: ${Object.entries(v.slots).map(([n, r]) => `${r.needed ? `**${n}**` : n} (${r.about})`).join(', ')}`).join('. ')}. The bold one is needed; a \`\|\` in it breaks the line. |
 | \`site\` | Whose update it is: your bot's or project's name, shown as a coloured chip. |
 | \`sections\` | \`[{ "heading", "author": { "name", "url"?, "avatar"? } }]\`: credits a \`##\` section (match its heading). |
 | \`tags\`, \`categories\` | Lists of words; \`categories: ["Devblog"]\` lists it under Devblog. |
 | \`series\` | A series name, for posts that belong together ("Weekly update"). |
 | \`visibility\` | \`public\` (the default), \`unlisted\` (anyone with the link) or \`private\` (only you). |
-| \`autolink\` | \`false\` keeps the post's text plain: no automatic links to OpenVibe terms on its public page. Changing it is a revisioned edit: send \`expected_revision\` with the PATCH. |
 
 ## 4. Publish
 

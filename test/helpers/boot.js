@@ -45,7 +45,7 @@ async function boot(opts = {}) {
     let built = null;
     async function start() {
         const config = configLib.load(env);
-        built = await createApp({ config, store: createStore(testdb.db, { now: clock.now }), now: clock.now, log: opts.log || quiet, entitlementCheck: opts.entitlementCheck, limitsNow: opts.limitsNow, indexnow: opts.indexnow, accountSend: opts.accountSend, telemetrySink: opts.telemetrySink, ...(opts.covers ? { covers: opts.covers } : {}) });
+        built = await createApp({ config, store: createStore(testdb.db, { now: clock.now }), now: clock.now, log: opts.log || quiet, entitlementCheck: opts.entitlementCheck, limitsNow: opts.limitsNow, indexnow: opts.indexnow, accountSend: opts.accountSend, telemetrySink: opts.telemetrySink, ...(opts.covers ? { covers: opts.covers } : {}), ...(opts.aiDrafts ? { aiDrafts: opts.aiDrafts } : {}) });
         // Warm the shared JWKS cache so an immediately-verified token does not race the first fetch.
         await require('openvibe-sdk/auth').jwksClient(`${network.url}/api/.well-known/jwks`).keysForKid(null);
         server = await new Promise((resolve) => { const s = http.createServer(built.app); s.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -81,6 +81,15 @@ async function boot(opts = {}) {
         network, community, media, clock, official, get, events,
         csrf: (user) => require('../../server/auth/forms').csrfToken({ formSecret: env.BLOG_FORM_SECRET }, user),
         async restart() { await stop(); await start(); },
+        /**
+         * fn(db) on the migration owner's handle, for a fixture that needs DDL. On PGlite the one handle is the owner;
+         * on PostgreSQL (BLOG_TEST_STORE=pg) the app's runtime role is DML only, so the owner gets a connection of its own.
+         */
+        async asOwner(fn) {
+            if (!testdb.directUrl) return await fn(testdb.db);
+            const owner = require('openvibe-sdk/db').createDb({ url: testdb.directUrl, service: 'blog-test-owner', max: 1, log: quiet });
+            try { return await fn(owner); } finally { await owner.close(); }
+        },
         async close() { await stop(); await testdb.close(); await network.close(); await community.close(); await media.close(); fs.rmSync(dir, { recursive: true, force: true }); },
     };
     await start();

@@ -13,6 +13,7 @@
  */
 const { scan, proseOf } = require('./slop');
 const { isExplicit } = require('./explicit');
+const { titleIssue } = require('./text');
 
 const H2 = /^##\s+(.+)$/gm;
 const LINK = /\[([^\]]*)\]\(([^)\s]+)\)/g;
@@ -65,7 +66,7 @@ async function evaluate(draft) {
     const slop = scan({ title, dek, body, tags, captions });
     const forgiven = new Set(((override && override.phrases) || []).map((p) => String(p).toLowerCase()));
     for (const b of slop.blocking) {
-        if (forgiven.has(b.phrase)) warnings.push({ code: 'slop.overridden', where: b.where, message: `Overridden by the editor: "${b.phrase}".`, detail: override && override.reason });
+        if (b.code === 'slop.phrase' && forgiven.has(b.phrase)) warnings.push({ code: 'slop.overridden', where: b.where, message: `Overridden by the editor: "${b.phrase}".`, detail: override && override.reason });
         else blocking.push(b);
     }
     warnings.push(...slop.warnings);
@@ -103,6 +104,9 @@ async function evaluate(draft) {
     if (tw < 5 || tw > 9) warnings.push({ code: 'title.length', message: `The title is ${tw} words; 5–9 reads best.`, detail: title });
     if (/^patch notes?\s*:/i.test(title)) warnings.push({ code: 'title.prefix', message: 'The series already says Patch notes; drop the prefix.' });
     if (/\b\d+\b/.test(title) || /\b(changes|sites|commits)\b/i.test(title)) warnings.push({ code: 'title.count', message: 'The title counts something. Say what the reader gets instead.', detail: title });
+    // Blocks for a person too (a draft filed before this check, auto-published or approved, 12-23): they fix the title.
+    const titleProblem = titleIssue(title, entries);
+    if (titleProblem) add(blocking, 'title.not_for_visitors', `"${title}" does not say what a visitor can do now (${titleProblem}). Say it in a person's words, in at most 60 letters.`, { detail: title });
     const dw = countWords(dek);
     if (dek && (dw < 20 || dw > 35)) warnings.push({ code: 'dek.length', message: `The dek is ${dw} words; 20–35 is one sentence for the feed.`, detail: dek });
     checklist.push({ code: 'title', label: 'The title and dek match the biggest change', ok: tw >= 5 && tw <= 9 && dw >= 20 && dw <= 35 && !/^patch notes?\s*:/i.test(title), detail: `${tw}-word title, ${dw}-word dek` });

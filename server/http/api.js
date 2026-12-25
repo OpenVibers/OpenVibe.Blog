@@ -61,7 +61,7 @@ function cors(origins) {
 }
 
 function createApi(ctx) {
-    const { config, store, blogs, posts, publication, reading, access, entitlements, viewers, effects, people, limits } = ctx;
+    const { config, store, blogs, posts, publication, reading, access, entitlements, viewers, effects, people, limits, aiTraining } = ctx;
     const router = express.Router();
     router.use(cors(config.apiCorsOrigins));
     router.use(viewers.middleware());
@@ -322,6 +322,8 @@ function createApi(ctx) {
         const items = await reading.feedItems(blog, { limit: s.item_count, fullContent: Boolean(s.full_content) });
         res.set('Cache-Control', cache.htmlHeaders({ maxAge: 300 }));
         res.removeHeader('X-Robots-Tag');
+        // The same answer as the public feed (http/public.js): one person of one item, or an owner, who said no makes it say no.
+        if (!await aiTraining.pageTrain(items.map((i) => i.post), { blog })) require('openvibe-shared/agent-layer').noTraining(res);
         return seo.jsonFeed({ title: blog.title, link: publication.abs(publication.blogPath(blog)), feedUrl: publication.abs(reading.urls.feed(blog, 'json')), description: blog.description || undefined }, items);
     }));
 
@@ -362,7 +364,9 @@ function createApi(ctx) {
     });
     write('post', '/posts/:id/publish', guard('blog.post.publish'), B('blog.post.publish'), async (req, post, b) => {
         const out = await posts.publish(req.viewer, post, { revision: b.revision }, tp(req));
-        return { post: await postDto(out.post, { full: true }), changed: out.changed };
+        // The receipt from the publish's own transaction (a later publish or unpublish cannot swap it); a repeat of the
+        // same publish changes nothing and answers with the same one.
+        return { post: await postDto(out.post, { full: true }), changed: out.changed, receipt: out.receipt || null };
     });
     write('post', '/posts/:id/schedule', guard('blog.post.schedule'), B('blog.post.publish'), async (req, post, b) => {
         const out = await posts.schedule(req.viewer, post, { at: b.at, revision: b.revision, action: b.action || 'publish' });
@@ -436,6 +440,11 @@ function createApi(ctx) {
         const rev = await posts.revision(post, parseInt(req.params.n, 10));
         if (!rev) throw new ApiError(404, 'revision.not_found', 'No such revision');
         return { revision: rev, citations: await posts.citations(post, rev.number) };
+    }));
+    // Publication receipts (SRC-04): the post's writers and staff only, like its revisions.
+    router.get('/posts/:id/receipts', guard('blog.post.read'), run(async (req) => {
+        const post = await readable(req);
+        return { receipts: await posts.receipts(post, { limit: req.query.limit }) };
     }));
     router.get('/posts/:id/diff', guard('blog.post.read'), B('blog.post.diff'), run(async (req) => {
         const post = await readable(req);

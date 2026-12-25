@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- **A person's "no" to AI training reaches their posts** (the owner, 12-24). When a person turns off "Use my public
+  posts for AI training" on OpenVibe.Network, their post, its Markdown twin and `.json`, their author pages, a list or
+  feed that carries their post, and the API feed say `noai, noimageai` (header and robots meta; the twin
+  `ai-train=no`), and `llms-full.txt` leaves the post out. A post is everyone who wrote it: its author, each person
+  whose revision it holds, and each section credited to an account; one "no" is enough. A member blog's own front and
+  its feeds also say no when one of its owners did, with no post on it or only another person's. Blog reads the switch with
+  `openvibe-sdk/ai-training` and hears `network.ai_training.changed` on `/internal/events`; Network not answering
+  is a no. Pages stay public, indexed and in the sitemap. `llms-full.txt` is cached five minutes (was an hour).
+  Shared 4.505.0. Needs the Network grant `[blog, network.ai_training.read, openvibe.network]`.
+  `server/domain/ai-training.js`; `test/ai-training.test.js`.
+- **Automatic post titles say what a visitor can do now** (the owner, 12-23). A title over 60 letters, with a label
+  before a colon ("Dev Blog: …"), a developer's word (fallback, tagline, suite, schema, chars, "…-first"), code (a path,
+  a file or a name in code at its dot: "layout.js", "posts.create", "2.4.1"), or a commit message said again is refused:
+  the Patch notes writer files no draft with it (`writer_title`), a draft filed before this check cannot be published
+  until a person fixes it (`title.not_for_visitors`), and the weekly devblog takes the first of the writer's names that
+  passes, or makes no draft (422 `devblog.title`, the owner may retry). A week of tests or regression suites is no
+  devblog; a week that lets you "log in" some new way still is. `server/patch-notes/text.js`, `review.js`, `index.js`,
+  `draft.js`, `server/devblog/index.js`; `test/post-titles.test.js`.
+- **An old address stays its post's for good** (the owner, Ask 48, 12-19). A post's author changes its address in the
+  editor (or `PATCH /api/v1/posts/{id}`); every old one, in any case, still 301s to the newest. An address another
+  post of the blog has, had, or had when it was deleted is now refused in plain words (409 `post.slug_taken`,
+  nothing of that save is kept) instead of quietly becoming `-2` or taking over the old link; an address made from a
+  title skips those too; one asked for by `POST /api/v1/blogs/{handle}/posts` is refused the same way, and no draft
+  is made. A new post no longer frees an old address's redirect. `npm run seed` finds its post by its old address
+  after an owner renamed it, so a rerun makes no numbered copy. A post the previous release put on a deleted post's
+  address keeps it (a retitle stays there) and may go back to it. `server/domain/posts.js`, `server/seed.js`;
+  `test/slug-history.test.js`, `test/slug-media.test.js`, `test/seed-ops.test.js`.
+- **A post's parts follow a light theme** (plan 133, UI note #2628). Under Bright, Daylight or any light theme the
+  devblog parts' floor, prose panel, links, headings and quotes take the theme's colours instead of the dark slab;
+  dark themes look as before. `public/css/blog.css`; `test/devblog-light-panels-chrome.test.js`.
 - **The devblog look** (the owner, 11-28: updates "beautiful and extravagant", shared across sites and bots). The home
   opens with the newest post as a poster banner (its title drawn as art, the date, the summary, Read more), then square
   tabs and art cards; the pitch for writing your own follows the posts. The official blog's posts render as a devblog:

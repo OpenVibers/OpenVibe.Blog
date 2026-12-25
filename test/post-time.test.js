@@ -47,7 +47,7 @@ function runScript(source, html) {
     };
     function open(page) {
         stamps = [...page.matchAll(/<time class="ov-ts( ov-ts-quiet)?" datetime="([^"]+)"/g)].map(([, quiet, iso]) => ({
-            dataset: {}, nextElementSibling: null, getAttribute: () => iso,
+            dataset: {}, nextElementSibling: null, getAttribute: () => iso, setAttribute() {},
             classList: { contains: k => k === 'ov-ts-quiet' && !!quiet },
             after(chip) { chip.previous = this; this.nextElementSibling = chip; },
         }));
