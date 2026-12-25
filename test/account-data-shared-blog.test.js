@@ -3,8 +3,9 @@
  * ADR-033: deleting the account of a blog's founder who no longer runs it alone. Each founder starts a blog, adds
  * another member as owner, and is then demoted to editor, demoted to author, removed, or stays a co-owner. Deleting
  * the founder's account succeeds every time, and the blog stays open with the other owner's posts, the other owner
- * named as its owner (or no founder at all when that owner already has a blog of their own). A founder who is still
- * the only owner closes the blog (test/account-data.test.js).
+ * named as its owner (or no founder at all when that owner already has a blog of their own, even one created while the
+ * erasure runs). A blog with no other owner left closes: a founder who is still the only owner (test/account-data.test.js),
+ * one demoted or removed after the other owner's account was deleted, and a founderless blog whose last owner goes.
  */
 const assert = require('assert');
 const http = require('http');
@@ -114,6 +115,78 @@ async function startNetworkStub() {
             const s = await shared('sharedtwo', (founder, heir) => setRole(heir, 'sharedtwo', founder.subject, 'editor'), { heirHasBlog: true });
             await assertStays('sharedtwo', s, null);
             assert.strictEqual(await db.value("SELECT status FROM blogs WHERE handle = 'sharedtwoown'"), 'active');
+        });
+
+        /** The other owner was deleted first, so the founder, demoted or removed, is left on a blog nobody owns. */
+        async function assertCloses(handle, { founder, founders, heirs }) {
+            const r = await deleteAccount(founder);
+            assert.deepStrictEqual([r.status, r.outcome], [200, 'erased'], JSON.stringify(r.json));
+            const blog = await db.maybe('SELECT id, status, owner_subject, title FROM blogs WHERE handle = $1', [handle]);
+            assert.deepStrictEqual([blog.status, blog.owner_subject, blog.title], ['suspended', null, 'Deleted blog'], 'a blog nobody owns does not stay open');
+            for (const p of [founders, ...heirs]) assert.strictEqual(await db.value('SELECT state FROM blog_posts WHERE id = $1', [p.id]), 'deleted');
+            assert.strictEqual(Number(await db.value('SELECT count(*) FROM blog_memberships WHERE blog_id = $1 AND role = \'owner\'', [blog.id])), 0);
+            assert.strictEqual(Number(await db.value('SELECT count(*) FROM blog_memberships WHERE subject = $1', [founder.subject])), 0, 'the owner role used to close it is gone too');
+            assert.strictEqual((await t.get(`/@${handle}/${heirs[0].slug}`)).status === 200, false, 'the blog is no longer served');
+            const conf = stub.calls.filter((c) => c.url === `/internal/account-deletions/${r.deletion}/confirmations`);
+            assert.strictEqual(conf.length, 1);
+            assert.strictEqual(conf[0].body.erased.blog_posts, 3);
+        }
+
+        await check('a founder demoted to author after the other owner was deleted: deleting them closes the blog', async () => {
+            const s = await shared('orphanauthor', async (founder, heir) => {
+                await setRole(heir, 'orphanauthor', founder.subject, 'author');
+                assert.deepStrictEqual([(await deleteAccount(heir)).outcome], ['erased']);
+                assert.strictEqual(await db.value("SELECT status FROM blogs WHERE handle = 'orphanauthor'"), 'active', 'the founder still runs it, as author');
+            });
+            await assertCloses('orphanauthor', s);
+        });
+
+        await check('a founder removed after the other owner was deleted: deleting them closes the blog', async () => {
+            const s = await shared('orphangone', async (founder, heir) => {
+                assert.strictEqual((await t.get(`/api/v1/blogs/orphangone/members/${founder.subject}`, { method: 'DELETE', as: heir })).status, 200);
+                assert.deepStrictEqual([(await deleteAccount(heir)).outcome], ['erased']);
+            });
+            await assertCloses('orphangone', s);
+        });
+
+        await check('a blog left with no founder closes when its last owner is deleted', async () => {
+            const s = await shared('orphanless', (founder, heir) => setRole(heir, 'orphanless', founder.subject, 'editor'), { heirHasBlog: true });
+            await assertStays('orphanless', s, null);
+            const r = await deleteAccount(s.heir);
+            assert.deepStrictEqual([r.status, r.outcome], [200, 'erased'], JSON.stringify(r.json));
+            const blog = await db.maybe("SELECT status, owner_subject, title FROM blogs WHERE handle = 'orphanless'");
+            assert.deepStrictEqual([blog.status, blog.owner_subject, blog.title], ['suspended', null, 'Deleted blog']);
+            for (const p of [s.founders, ...s.heirs]) assert.strictEqual(await db.value('SELECT state FROM blog_posts WHERE id = $1', [p.id]), 'deleted');
+            assert.strictEqual(await db.value("SELECT status FROM blogs WHERE handle = 'orphanlessown'"), 'suspended', 'their own blog closes as before');
+        });
+
+        await check('the other owner creates a blog of their own during the erasure: it still succeeds, with no founder', async () => {
+            const s = await shared('sharedrace', (founder, heir) => setRole(heir, 'sharedrace', founder.subject, 'editor'));
+            // Their own blog commits between the erasure's look at the owners (`free`) and the move of the founder's place.
+            const tx = db.tx;
+            let raced = false;
+            db.tx = (fn, opts) => tx.call(db, (inner) => fn(new Proxy(inner, {
+                get(target, key) {
+                    const v = target[key];
+                    if (key !== 'many') return typeof v === 'function' ? v.bind(target) : v;
+                    return async (text, values) => {
+                        const rows = await target.many(text, values);
+                        if (!raced && /AS free/.test(text)) {
+                            raced = true;
+                            await target.exec(`INSERT INTO blogs (id, kind, handle, owner_subject, title, created_at, updated_at)
+                                VALUES ('blg_sharedraceown', 'member', 'sharedraceown', $1, '@sharedraceown', 1, 1)`, [s.heir.subject]);
+                        }
+                        return rows;
+                    };
+                },
+            })), opts);
+            try {
+                await assertStays('sharedrace', s, null);
+            } finally {
+                db.tx = tx;
+            }
+            assert.ok(raced, 'the race ran');
+            assert.strictEqual(await db.value("SELECT owner_subject FROM blogs WHERE handle = 'sharedraceown'"), s.heir.subject, 'their own blog is theirs');
         });
 
         await check('a founder who is the only owner still closes the blog', async () => {
