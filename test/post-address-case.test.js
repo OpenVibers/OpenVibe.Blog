@@ -198,20 +198,22 @@ const { MIGRATIONS } = require('../server/db');
             await redirect('/@alex/Legacy-Alone', '/@alex/legacy-alone-moved');
         });
 
-        await check('the address migration applies on a database that already ran every other Blog migration', async () => {
-            // Production has main's migrations applied; the SDK refuses a new file numbered below an applied one.
+        await check('the address migration applies on a database that already ran every migration before it', async () => {
+            // The SDK refuses a new file numbered below an applied one, so this one and any later ones are still to come.
             const file = fs.readdirSync(MIGRATIONS).find((f) => /^\d+_case_insensitive_post_addresses\.sql$/.test(f));
             const id = file.split('_')[0];
             await t.asOwner(async (owner) => {
-                const row = await owner.prepare('SELECT * FROM ov_migrations WHERE id = ?').get(id);
-                assert.ok(row, file);
-                await owner.prepare('DELETE FROM ov_migrations WHERE id = ?').run(id);
+                const rows = await owner.prepare('SELECT * FROM ov_migrations WHERE id >= ? ORDER BY id').all(id);
+                assert.equal(rows[0] && rows[0].id, id, file);
+                await owner.prepare('DELETE FROM ov_migrations WHERE id >= ?').run(id);
                 try {
                     const plan = await owner.migrate({ dir: MIGRATIONS, dryRun: true, log: { log() {} } });
-                    assert.deepEqual(plan.pending.map((m) => m.id), [id]);
+                    assert.deepEqual(plan.pending.map((m) => m.id), rows.map((m) => m.id));
                 } finally {
-                    await owner.prepare('INSERT INTO ov_migrations (id, name, phase, checksum, applied_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?)')
-                        .run(row.id, row.name, row.phase, row.checksum, row.applied_at, row.duration_ms);
+                    for (const row of rows) {
+                        await owner.prepare('INSERT INTO ov_migrations (id, name, phase, checksum, applied_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?)')
+                            .run(row.id, row.name, row.phase, row.checksum, row.applied_at, row.duration_ms);
+                    }
                 }
             });
         });
