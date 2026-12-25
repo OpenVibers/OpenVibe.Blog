@@ -116,6 +116,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
             const cover = leadCover(atts);
             const rel = blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener';
             out.push({
+                post,   // for the AI training answer (http/public.js feed); the feed builders write only their own fields
                 id: publication.feedId(post),
                 url: publication.postUrl(blog, post),
                 title: rev.fields.title,

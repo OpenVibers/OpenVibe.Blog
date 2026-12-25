@@ -36,7 +36,7 @@ const { createServiceOutbox } = require('openvibe-sdk/events');
 const { createIndexNow } = require('openvibe-shared/indexnow');
 const analytics = require('openvibe-sdk/analytics');
 const cache = require('openvibe-shared/cache-policy');
-const { createPublicRoutes } = require('./http/public');
+const { createPublicRoutes, cursorOf } = require('./http/public');
 const { createEditorRoutes } = require('./http/editor');
 const { createApi } = require('./http/api');
 const { createDiscoveryRoutes } = require('./http/discovery');
@@ -124,7 +124,11 @@ async function createApp(opts = {}) {
     // The AI desks (server/desks/): digests from Sources' items and the satire desk, beside the blogs.
     const desks = opts.desks || require('./desks/desks').createDesks({ config, store, fetchImpl, log });
     const shortLinks = require('./domain/short-links').createShortLinks({ store, posts, publication, sharing });
-    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks };
+    // "Use my public posts for AI training" (Network): asked before a public page, feed or llms-full is written.
+    const aiTraining = require('./domain/ai-training').createPostTraining({ store, config, fetchImpl, log });
+    // Network's term registry, linked into public post prose by the shared linker (never blocks a page; off in a drill).
+    const terms = opts.terms || require('openvibe-shared/ov-terms-linker').createLinker({ url: config.networkInternalUrl, site: 'blog', fetch: fetchImpl, log, drill: config.analytics.drill });
+    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks, aiTraining, terms };
 
     const app = express();
     app.disable('x-powered-by');
@@ -167,11 +171,12 @@ async function createApp(opts = {}) {
     // network.account.export_requested and network.account.deleted (ADR-033), answered by openvibe-sdk/account-data's
     // consumer over domain/account-data.js. It reads the raw body itself (the v2 signature covers it) and refuses a request
     // that came through a proxy. The sender posts to Network's internal routes with Blog's own token.
+    // network.ai_training.changed reaches the same route, verified the same way, and goes to the AI training reader.
     ctx.accountData = accountDataLib.create({ db: store.db, posts, log });
     ctx.accountSend = opts.accountSend || (config.oauth.clientSecret
         ? createNetworkSender({ networkInternalUrl: config.networkInternalUrl, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret, fetch: fetchImpl })
         : async () => { throw new Error('OV_OAUTH_CLIENT_SECRET is not set: Blog cannot answer account events'); });
-    app.post('/internal/events', ctx.accountData.consumer({ secrets: config.events.secrets, send: ctx.accountSend, log }));
+    app.post('/internal/events', ctx.accountData.consumer({ secrets: config.events.secrets, send: ctx.accountSend, log, onEvent: (ev) => (ev.event_type === 'network.ai_training.changed' ? aiTraining.onEvent(ev) : 'ignored:type') }));
 
     app.use(helmet({
         contentSecurityPolicy: {
@@ -358,7 +363,8 @@ async function createApp(opts = {}) {
         try { to = await shortLinks.resolve(req.params[0]); } catch { to = null; }
         if (!to) return next();
         res.set('Cache-Control', 'private, no-store');
-        return res.redirect(302, to);
+        // The comments cursor goes along, as on a post's own address redirects.
+        return res.redirect(302, to + cursorOf(req));
     });
     app.use((req, res) => publicRoutes.notFound(req, res));
 

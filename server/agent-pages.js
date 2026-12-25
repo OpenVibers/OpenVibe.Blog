@@ -17,7 +17,7 @@
 // representation, never a page: `.json.md` and `.json?format=markdown` are 404, and a reader who prefers
 // Markdown by Accept gets the representation's own answer.
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { twinUrl } = require('openvibe-shared/agent-layer');
+const { twinUrl, saysNoAi } = require('openvibe-shared/agent-layer');
 const cache = require('openvibe-shared/cache-policy');
 
 const TWIN_PATH_RE = /^\/(?:@[^/]+(?:\/[^/]+)?)?$/;
@@ -137,7 +137,8 @@ function createAgentPages({ router, host }) {
         if (!page || page.status !== 200 || page.body == null) return null;
         const html = Buffer.isBuffer(page.body) ? page.body.toString('utf8') : String(page.body);
         if (!/^text\/html/i.test(String(headerOf(page, 'Content-Type') || ''))) return null;
-        return { html };
+        // A page whose person said no to AI training (http/public.js send) has a twin that says no: ai-train=no.
+        return saysNoAi(html, headerOf(page, 'X-Robots-Tag')) ? { html, train: false } : { html };
     }
 
     /**

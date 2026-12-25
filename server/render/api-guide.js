@@ -90,6 +90,7 @@ post is a draft until you publish it.
 | \`tags\`, \`categories\` | Lists of words; \`categories: ["Devblog"]\` lists it under Devblog. |
 | \`series\` | A series name, for posts that belong together ("Weekly update"). |
 | \`visibility\` | \`public\` (the default), \`unlisted\` (anyone with the link) or \`private\` (only you). |
+| \`autolink\` | \`false\` keeps the post's text plain: no automatic links to OpenVibe terms on its public page. |
 
 ## 4. Publish
 

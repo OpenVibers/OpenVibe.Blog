@@ -7,7 +7,7 @@
  */
 const { createApp } = require('./app');
 const { gracefulStop } = require('openvibe-sdk/service');
-const { startSubscriptions } = require('openvibe-sdk/account-data');
+const { startSubscriptions, TOPICS } = require('openvibe-sdk/account-data');
 
 /**
  * The process stop (openvibe-sdk/service, docs/service.md's Blog family): the worker and the
@@ -18,7 +18,7 @@ const { startSubscriptions } = require('openvibe-sdk/account-data');
 function createLifecycle({ server, ctx, exit, signals, extra = [] }) {
     return gracefulStop({
         name: 'Blog', server, deadlineExitCode: 0, exit, signals,
-        stop: [() => { clearInterval(ctx.telemetryTick); return ctx.telemetry.stop(); }, () => ctx.worker.stop(), () => ctx.changelog.stop(), () => ctx.desks.stop(), ...extra],
+        stop: [() => { clearInterval(ctx.telemetryTick); return ctx.telemetry.stop(); }, () => ctx.worker.stop(), () => ctx.changelog.stop(), () => ctx.desks.stop(), () => ctx.terms.close(), ...extra],
         close: [() => ctx.outbox.stop(), () => ctx.store.close(), () => ctx.traffic?.stop()],
     });
 }
@@ -46,10 +46,10 @@ async function start() {
     // The AI desks (server/desks/desks.js) write where the worker runs too.
     if (config.worker.enabled) ctx.desks.start();
 
-    // The two account subscriptions at OpenVibe.Events (ADR-033), created when missing; off without EVENTS_URL,
-    // BLOG_EVENTS_SECRET or the client secret.
+    // The two account subscriptions at OpenVibe.Events (ADR-033) and the AI training switch, created when missing;
+    // off without EVENTS_URL, BLOG_EVENTS_SECRET or the client secret.
     const subscriptions = startSubscriptions({
-        eventsUrl: config.events.url, endpoint: `http://127.0.0.1:${config.port}/internal/events`, secret: config.events.secrets[0],
+        topics: [...TOPICS, 'network.ai_training.changed'], eventsUrl: config.events.url, endpoint: `http://127.0.0.1:${config.port}/internal/events`, secret: config.events.secrets[0],
         networkInternalUrl: config.networkInternalUrl, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
     });
     createLifecycle({ server, ctx, extra: [() => { if (subscriptions) subscriptions.stop(); }] });

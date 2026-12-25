@@ -98,18 +98,25 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
     const q = {
         byId: db.prepare('SELECT * FROM blog_posts WHERE id = ?'),
         bySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state <> 'deleted'"),
-        deletedBySlug: db.prepare("SELECT * FROM blog_posts WHERE blog_id = ? AND slug = ? AND state = 'deleted' ORDER BY deleted_at DESC LIMIT 1"),
+        foldedSlug: db.prepare(`SELECT * FROM blog_posts WHERE blog_id = ? AND lower(slug) = lower(?) AND state <> 'deleted'
+                                ORDER BY (slug = lower(slug)) DESC, created_at, id LIMIT 1`),
+        deletedBySlug: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND slug = ? AND state = 'deleted' LIMIT 1"),
+        deletedByFold: db.prepare("SELECT id FROM blog_posts WHERE blog_id = ? AND lower(slug) = lower(?) AND state = 'deleted' LIMIT 1"),
+        redirectPath: db.prepare('SELECT from_path FROM blog_redirects WHERE from_path = ?'),
+        foldedRedirectPath: db.prepare(`SELECT from_path FROM blog_redirects WHERE lower(from_path) = lower(?)
+                                        ORDER BY (from_path = lower(from_path)) DESC, created_at, from_path LIMIT 1`),
         // The live post an old address of this blog still redirects to (the slug it had before a rename).
         byOldAddress: db.prepare(`SELECT p.* FROM blog_redirects r JOIN blog_posts p ON p.id = r.entity_id
                                   WHERE r.from_path = ? AND p.blog_id = ? AND p.state <> 'deleted'`),
         // Ask 48 (12-19): an address another post has, had (an old address that still redirects to it), or had when it
         // was deleted (410) stays that post's for good. Before Ask 48 a new post could take a deleted post's address, so
         // a deleted post may share it with a newer one; then the newer one (it has it now, or the address redirects to
-        // it) is the holder, and the deleted one does not keep it from that post.
-        slugHeld: db.prepare(`SELECT id FROM blog_posts WHERE blog_id = @blog AND slug = @slug AND id <> @self
-                                AND (state <> 'deleted' OR NOT (EXISTS (SELECT 1 FROM blog_posts WHERE id = @self AND slug = @slug)
-                                                                OR EXISTS (SELECT 1 FROM blog_redirects WHERE from_path = @path AND entity_id = @self)))
-                              UNION ALL SELECT entity_id AS id FROM blog_redirects WHERE from_path = @path AND entity_id <> @self LIMIT 1`),
+        // it) is the holder, and the deleted one does not keep it from that post. Addresses compare without case
+        // (@slug is lowercase): an old row or redirect that differs only in case holds the address too.
+        slugHeld: db.prepare(`SELECT id FROM blog_posts WHERE blog_id = @blog AND lower(slug) = @slug AND id <> @self
+                                AND (state <> 'deleted' OR NOT (EXISTS (SELECT 1 FROM blog_posts WHERE id = @self AND lower(slug) = @slug)
+                                                                OR EXISTS (SELECT 1 FROM blog_redirects WHERE lower(from_path) = lower(@path) AND entity_id = @self)))
+                              UNION ALL SELECT entity_id AS id FROM blog_redirects WHERE lower(from_path) = lower(@path) AND entity_id <> @self LIMIT 1`),
         insert: db.prepare(`INSERT INTO blog_posts (id, blog_id, slug, state, visibility, entitlement_key, author_subject, series_id, series_position,
                             allow_comments, noindex, created_at, updated_at)
                             VALUES (@id, @blog_id, @slug, 'draft', @visibility, @entitlement_key, @author_subject, @series_id, @series_position,
@@ -202,6 +209,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             }).filter(Boolean);
             if (list.length) out.sections = list;
         }
+        // autolink: false keeps the post's text plain on its public page (no term links); it carries over to later revisions.
+        const autolink = has('autolink') ? input.autolink : head.autolink;
+        if (autolink !== undefined) {
+            if (typeof autolink !== 'boolean') throw new ApiError(422, 'post.autolink', 'autolink is true or false');
+            out.autolink = autolink;
+        }
         return out;
     }
     function visibilityOf(blog, v, key) {
@@ -212,7 +225,16 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         if (!KEY_RE.test(k)) throw new ApiError(422, 'post.invalid_entitlement', 'entitlement key must match ^[a-z][a-z0-9_.:-]{0,127}$');
         return { visibility: vis, entitlement_key: k };
     }
-    /** Is this address another post's, now or ever? */
+    const addressTaken = () => new ApiError(409, 'post.slug_taken', 'That post address is already in use. Choose another address.');
+    async function addressWrite(fn) {
+        try { return await store.tx(fn); } catch (err) {
+            // A check in slugFor gives quick feedback; the database wins when two edits race.
+            if (err.code === '23505' && err.constraint === 'blog_posts_slug') throw addressTaken();
+            throw err;
+        }
+    }
+
+    /** Is this address another post's, now or ever, in any case? */
     async function slugHeld(blog, slug, postId) {
         const self = postId || '';
         return Boolean(await q.slugHeld.get({ blog: blog.id, slug, self, path: publication.postPath(blog, { slug }) }));
@@ -230,7 +252,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!await slugHeld(blog, s, postId)) return s;
             if (chosen) throw new ApiError(409, 'post.slug_taken', `Another post uses or once used the address "${base}", so it stays theirs. Pick a different address. Nothing was saved.`);
         }
-        throw new ApiError(409, 'post.slug_taken', 'No free slug for that title');
+        throw addressTaken();
     }
 
     /** The acting person (usr_) or refuse. */
@@ -408,6 +430,52 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         return await memberMayPublish(subject, await blogOf(post), post);
     }
 
+    /**
+     * The post's row, locked until the caller's transaction ends. Changes of its publication state take turns on it (a
+     * publish, by hand or due, holds it too), and the row read after the wait is the one the other change wrote.
+     * Order: pending jobs first (cancelPending), then this row, as publish does, so two of them never wait on each other.
+     */
+    async function lockedPost(id) {
+        return await db.prepare('SELECT * FROM blog_posts WHERE id = ? FOR UPDATE').get(id);
+    }
+
+    const JOBS = store.scheduler.table;
+
+    /**
+     * A due job's handler goes on only while its job is still claimed (running): one that an unpublish, a delete or a
+     * cancel of the schedule stopped (stopClaimed) does nothing, on the worker that claimed it and on a re-run after
+     * its lease. Read after the post's row lock, so a stop is either committed by then or still waiting for this.
+     */
+    async function stillClaimed(jobId) {
+        const row = await db.prepare(`SELECT status FROM ${JOBS} WHERE id = ?`).get(String(jobId));
+        return Boolean(row && row.status === 'running');
+    }
+
+    /** A claimed job's effect is in place: its revision is the published one, or (an unpublish) the post is not published. */
+    async function tookEffect(post, job) {
+        if (job.action === 'unpublish') return post.state !== 'published';
+        if (post.state !== 'published') return false;
+        const number = job.revision == null ? ((await store.revisions.head(post.id)) || {}).number : job.revision;
+        return post.published_revision === number;
+    }
+
+    /**
+     * cancelPending leaves the jobs a worker has already claimed: they are running, not pending, and would still publish
+     * (or unpublish) after the person took that back, or run again when the worker's lease runs out. Called under the
+     * post's row lock (lockedPost), after any running handler's change committed: an unpublish or a delete stops them
+     * all (a re-run would put the post back), a cancel of the schedule those that have not taken effect (a publish
+     * that ran stands). Returns how many it stopped.
+     */
+    async function stopClaimed(post, { evenApplied }) {
+        const jobs = await db.prepare(`SELECT id, action, revision FROM ${JOBS} WHERE entity_id = ? AND status = 'running' ORDER BY id`).all(post.id);
+        let n = 0;
+        for (const job of jobs) {
+            if (!evenApplied && await tookEffect(post, job)) continue;
+            n += (await db.prepare(`UPDATE ${JOBS} SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'running'`).run(store.now(), job.id)).changes;
+        }
+        return n;
+    }
+
     /** The receipt of the publication a published post shows now, read in the caller's transaction. */
     async function currentReceipt(post) {
         if (!post || post.state !== 'published') return null;
@@ -419,11 +487,28 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         VISIBILITIES, MEDIA_ROLES,
 
         get: async (id) => await q.byId.get(String(id || '')) || null,
-        // Stored slugs are lowercase (slugify + the editor pattern); lookups ignore case so a
-        // custom address typed/pasted in any case still resolves (the public layer 301s to the
-        // canonical spelling — see resolvePost).
-        bySlug: async (blog, slug) => await q.bySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
-        deletedBySlug: async (blog, slug) => await q.deletedBySlug.get(blog.id, String(slug || '').toLowerCase()) || null,
+        // A post's address in any case: the exact spelling first (an old row may differ only in case), then the
+        // folded match readAddress would choose. The public page answers a 301 to the stored spelling.
+        bySlug: async (blog, slug) => {
+            const s = String(slug || '');
+            return await q.bySlug.get(blog.id, s) || await q.foldedSlug.get(blog.id, s) || null;
+        },
+        // Preserve an exact old spelling before falling back to a folded one. Do not choose a
+        // different post if the selected one is unreadable. For old case-colliding rows, the
+        // lowercase spelling wins a folded match, then the oldest row with a stable ID tie-break.
+        async readAddress(blog, slug) {
+            const path = publication.postPath(blog, { slug });
+            const exact = await q.bySlug.get(blog.id, slug);
+            if (exact) return { post: exact };
+            const history = await q.redirectPath.get(path);
+            if (history) return { history: history.from_path };
+            if (await q.deletedBySlug.get(blog.id, slug)) return { gone: true };
+            const folded = await q.foldedSlug.get(blog.id, slug);
+            if (folded) return { post: folded };
+            const old = await q.foldedRedirectPath.get(path);
+            if (old) return { history: old.from_path };
+            return { gone: Boolean(await q.deletedByFold.get(blog.id, slug)) };
+        },
         /** The live post with this address now or before a rename (its old address still redirects to it), else null. */
         async byAddress(blog, slug) {
             const lower = String(slug || '').toLowerCase();
@@ -527,7 +612,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if ((wanted === undefined || wanted === null || wanted === '') && sharing) wanted = await sharing.defaultOf(subject, 'post');
             const vis = visibilityOf(blog, wanted, input.entitlementKey ?? input.entitlement_key);
             const rec = authorshipFor(viewer, input, null);
-            return await store.tx(async () => {
+            return await addressWrite(async () => {
                 const now = store.now();
                 const id = newPostId(now);
                 // Never an address another post had: its redirect stays. One from the title gets a number; one the caller
@@ -577,13 +662,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const blog = await blogOf(post);
             if (!await access.canWrite(store, viewer, blog, 'edit', post)) throw new ApiError(403, 'post.forbidden', 'You cannot edit this post');
             if (post.state === 'deleted') throw new ApiError(404, 'post.not_found', 'No such post');
-            return await store.tx(async () => {
+            return await addressWrite(async () => {
                 const before = await publication.beforeChange(blog, post);
                 const head = await store.revisions.head(post.id);
                 let revision = head;
                 let created = false;
                 const contentChange = input.title !== undefined || input.body !== undefined || input.markdown !== undefined || input.blocks !== undefined || input.summary !== undefined
-                    || ['layout', 'art', 'site', 'sections'].some((k) => input[k] !== undefined);
+                    || ['layout', 'art', 'site', 'sections', 'autolink'].some((k) => input[k] !== undefined);
                 if (contentChange) {
                     const expected = input.expectedRevision ?? input.expected_revision;
                     if (expected == null || expected === '') throw new ApiError(428, 'revision.expected_required', 'Send expectedRevision (the revision you edited) so concurrent edits are not lost');
@@ -653,6 +738,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         async applyPublish(postId, revisionNumber, actor, { traceparent, at, jobId = null } = {}) {
             return await store.tx(async () => {
                 const post = await db.prepare('SELECT * FROM blog_posts WHERE id = ? FOR UPDATE').get(postId);
+                // A due job that was stopped after its claim (the person unpublished, deleted or cancelled it) does nothing.
+                if (jobId && !await stillClaimed(jobId)) return { changed: false, post, receipt: await currentReceipt(post) };
                 if (!post || post.state === 'deleted') throw new ApiError(409, 'post.deleted', 'The post was deleted');
                 const rev = revisionNumber ? await store.revisions.get(post.id, revisionNumber) : await store.revisions.head(post.id);
                 if (!rev) throw new ApiError(404, 'revision.not_found', `No revision ${revisionNumber} of this post`);
@@ -700,9 +787,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             });
         },
 
-        async applyUnpublish(postId, actor, { traceparent } = {}) {
+        // The post's row is read FOR UPDATE: a due scheduled publish holding it commits first, and this unpublishes what
+        // that wrote (an unlocked read saw it scheduled, did nothing, and the post went live after its unpublish ran).
+        // jobId (a due scheduled unpublish): nothing when that job was stopped after its claim (a cancel of the schedule).
+        async applyUnpublish(postId, actor, { traceparent, jobId = null } = {}) {
             return await store.tx(async () => {
-                const post = await q.byId.get(postId);
+                const post = await lockedPost(postId);
+                if (jobId && !await stillClaimed(jobId)) return { changed: false, post };
                 if (!post || post.state === 'deleted') throw new ApiError(409, 'post.deleted', 'The post was deleted');
                 if (post.state !== 'published') return { changed: false, post };
                 const before = await publication.beforeChange(await blogOf(post), post);
@@ -729,7 +820,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const moderation = await byStaff(viewer, await blogOf(post), 'unpublish', post);
             return await store.tx(async () => {
                 await store.scheduler.cancelPending(post.id);
-                const cur = await q.byId.get(post.id);
+                // A claimed job is not pending and runs anyway: when its publish holds the row, wait for it, so a post it
+                // just published is unpublished (tombstoned in Search, off the feeds), not set back to a draft.
+                const cur = await lockedPost(post.id);
+                // A claimed job that has not run yet would publish the post the person takes back now; one that ran would
+                // run again after a lost lease and put it back.
+                await stopClaimed(cur, { evenApplied: true });
                 let out;
                 if (cur.state === 'scheduled') {
                     await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ?").run(store.now(), post.id);
@@ -806,9 +902,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!await access.canWrite(store, viewer, await blogOf(post), 'publish', post)) throw new ApiError(403, 'post.forbidden', 'You cannot change this post');
             return await store.tx(async () => {
                 const n = await store.scheduler.cancelPending(post.id);
-                const cur = await q.byId.get(post.id);
+                // Too late for a job already running: its publish stands, the post is not made a published draft.
+                const cur = await lockedPost(post.id);
+                // A job claimed but not run yet is still cancelled: it does nothing when its worker goes on.
+                const stopped = await stopClaimed(cur, { evenApplied: false });
                 if (cur.state === 'scheduled') await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ?").run(store.now(), post.id);
-                return { cancelled: n, post: await q.byId.get(post.id) };
+                return { cancelled: n + stopped, post: await q.byId.get(post.id) };
             });
         },
 
@@ -822,7 +921,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 worker,
                 handler: async (job) => (job.action === 'publish'
                     ? (await api.applyPublish(job.entityId, job.revision, null, { jobId: job.id })).changed
-                    : (await api.applyUnpublish(job.entityId, null)).changed),
+                    : (await api.applyUnpublish(job.entityId, null, { jobId: job.id })).changed),
             });
             for (const job of summary.failed) {
                 await store.tx(async () => {
@@ -847,7 +946,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const moderation = await byStaff(viewer, blog, 'delete', post);
             return await store.tx(async () => {
                 await store.scheduler.cancelPending(post.id);
-                const cur = await q.byId.get(post.id);
+                // Locked like an unpublish: a running due publish commits first (before is what readers had), and its job
+                // is stopped, so it neither publishes the deleted post nor retries into blog.schedule.failed.
+                const cur = await lockedPost(post.id);
+                await stopClaimed(cur, { evenApplied: true });
                 const before = await publication.beforeChange(blog, cur);
                 const now = store.now();
                 await db.prepare("UPDATE blog_posts SET state = 'deleted', deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, post.id);

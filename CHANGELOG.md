@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **An unpublish during a scheduled publish no longer leaves a published draft** (the owner, 12-24). A job the worker
+  has already claimed can't be cancelled, and it runs. An unpublish or a cancel of the schedule sent while that
+  publish was running read the post as still scheduled and set it back to a draft, while Search and the feeds had it
+  published. A scheduled unpublish running beside it did nothing, so the post went live after its unpublish had run.
+  `unpublish`, `applyUnpublish` and `cancelSchedule` now read the post `FOR UPDATE`. They wait for the publish, then
+  unpublish what it wrote, or (a cancel that came too late) leave it published. A job claimed but not yet run was
+  still published after an unpublish, a cancel or a delete, and a job whose worker died after publishing ran again
+  when its lease ran out and put an unpublished post back: these now also stop the claimed job (a cancel only one
+  that has not taken effect), and the worker does nothing for a stopped job. `server/domain/posts.js`;
+  `test/unpublish-schedule-race.test.js` (the claimed-job cases on PGlite too, the races on PostgreSQL, `npm run test:pg`).
+- **A person's "no" to AI training reaches their posts** (the owner, 12-24). When a person turns off "Use my public
+  posts for AI training" on OpenVibe.Network, their post, its Markdown twin and `.json`, their author pages, a list or
+  feed that carries their post, and the API feed say `noai, noimageai` (header and robots meta; the twin
+  `ai-train=no`), and `llms-full.txt` leaves the post out. A post is everyone who wrote it: its author, each person
+  whose revision it holds, and each section credited to an account; one "no" is enough. A member blog's own front and
+  its feeds also say no when one of its owners did, with no post on it or only another person's. Blog reads the switch with
+  `openvibe-sdk/ai-training` and hears `network.ai_training.changed` on `/internal/events`; Network not answering
+  is a no. Pages stay public, indexed and in the sitemap. `llms-full.txt` is cached five minutes (was an hour).
+  Shared 4.505.0. Needs the Network grant `[blog, network.ai_training.read, openvibe.network]`.
+  `server/domain/ai-training.js`; `test/ai-training.test.js`.
 - **Automatic post titles say what a visitor can do now** (the owner, 12-23). A title over 60 letters, with a label
   before a colon ("Dev Blog: …"), a developer's word (fallback, tagline, suite, schema, chars, "…-first"), code (a path,
   a file or a name in code at its dot: "layout.js", "posts.create", "2.4.1"), or a commit message said again is refused:
@@ -24,7 +44,7 @@
   sign-in role such as staff can't be proven then and doesn't count). Removed, made an author of someone else's post,
   or the blog suspended: the post stays non-public, and after the job's retries it is a draft again with
   `blog.schedule.failed`. The same holds for a person whose account was erased since, and for a job a service made
-  for a person (X-OV-Origin ai; `blog_schedule_requesters.acting_subject`, migration 0023). Scheduling a publish now
+  for a person (X-OV-Origin ai; `blog_schedule_requesters.acting_subject`, migration 0024). Scheduling a publish now
   needs that same membership (a sign-in role alone gets 403 `schedule.publisher_forbidden` instead of a job that
   would fail), and setting the same time again over a job that would be refused makes a new job of one's own. A job
   with no person on record runs as before. `server/domain/posts.js`; `test/schedule-authority.test.js`.
