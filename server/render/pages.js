@@ -246,6 +246,8 @@ function postPage(o) {
     const cover = attachments.filter((a) => a.role === 'cover' && !a.broken).sort(newer);
     const gallery = attachments.filter((a) => a.role === 'gallery');
     const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true });
+    // Term links, only when the public page asks (o.terms): Devblog's banner is plain text, so it links the body alone.
+    if (o.terms) linkHeroBody(o.terms, rendered, !isDevblogPost(o));
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
     const shareArt = cover[0]?.mediaId || heroArt;
     const shareImage = shareArt ? urlFor(shareArt) : null;
@@ -352,6 +354,17 @@ function placeShots(sections, attachments, urlFor) {
         placed.add(a.mediaId);
     }
     return sections;
+}
+// The hero and the body go through the linker in one pass, so a term links once on the page, not once in each.
+const TERMS_SPLIT = `<div data-ov-terms-split="${require('crypto').randomUUID()}"></div>`;
+function linkHeroBody(terms, rendered, withHero) {
+    const hero = withHero && rendered.heroHtml ? rendered.heroHtml : '';
+    const out = terms.link(hero ? `${hero}${TERMS_SPLIT}${rendered.html}` : rendered.html);
+    const at = hero ? out.html.indexOf(TERMS_SPLIT) : 0;
+    if (at < 0) return; // the split was lost: keep the page plain rather than misplace its hero
+    if (hero) rendered.heroHtml = out.html.slice(0, at);
+    rendered.html = hero ? out.html.slice(at + TERMS_SPLIT.length) : out.html;
+    terms.mentions.push(...out.mentions);
 }
 function devblogPostPage(o, parts) {
     const { blog, blogUrl, post, rev, author, tags, categories, series, citations, disclosure, decisionNote, comments, canEdit, urlFor } = o;

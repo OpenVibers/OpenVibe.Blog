@@ -35,6 +35,7 @@ async function startNetwork() {
     const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' });
     const directory = new Map();   // subject → { username, display_name }
     const grants = [];
+    let terms = { version: 'test-0', count: 0, terms: [] };   // GET /api/v1/terms, the public term registry
     const authorizationCodes = new Map();
     // "Use my public posts for AI training": subject → { use, revision }; a person never set is on at revision 0.
     const training = new Map();
@@ -104,6 +105,7 @@ async function startNetwork() {
             }
             return json(200, { subjects, checked_at: new Date().toISOString() });
         }
+        if (req.url === '/api/v1/terms' && req.method === 'GET') return json(200, terms);
         if (req.url === '/internal/notifications/push' && req.method === 'POST') return json(202, { queued: true });
         return json(404, { error: 'not found' });
     });
@@ -142,7 +144,7 @@ async function startNetwork() {
         const claims = delegatedClaims({ user: { id: 1, subject_id: u.subject, username: u.username, display_name: u.display_name }, by, services, scope, issuer });
         return jwt.sign(claims, privatePem, { algorithm: 'RS256' });
     }
-    return { ...srv, publicPem, grants, directory, aiTraining, addUser, userToken, authorizeUser, serviceToken, signService, delegatedToken };
+    return { ...srv, publicPem, grants, directory, aiTraining, addUser, userToken, authorizeUser, serviceToken, signService, delegatedToken, setTerms: (list) => { terms = { version: `test-${Date.now()}`, count: list.length, terms: list }; } };
 }
 
 async function startCommunity({ network }) {
