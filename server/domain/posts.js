@@ -404,6 +404,52 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         return { type: 'user', id: row.scheduled_by };
     }
 
+    /**
+     * The post's row, locked until the caller's transaction ends. Changes of its publication state take turns on it (a
+     * publish, by hand or due, holds it too), and the row read after the wait is the one the other change wrote.
+     * Order: pending jobs first (cancelPending), then this row, as publish does, so two of them never wait on each other.
+     */
+    async function lockedPost(id) {
+        return await db.prepare('SELECT * FROM blog_posts WHERE id = ? FOR UPDATE').get(id);
+    }
+
+    const JOBS = store.scheduler.table;
+
+    /**
+     * A due job's handler goes on only while its job is still claimed (running): one that an unpublish, a delete or a
+     * cancel of the schedule stopped (stopClaimed) does nothing, on the worker that claimed it and on a re-run after
+     * its lease. Read after the post's row lock, so a stop is either committed by then or still waiting for this.
+     */
+    async function stillClaimed(jobId) {
+        const row = await db.prepare(`SELECT status FROM ${JOBS} WHERE id = ?`).get(String(jobId));
+        return Boolean(row && row.status === 'running');
+    }
+
+    /** A claimed job's effect is in place: its revision is the published one, or (an unpublish) the post is not published. */
+    async function tookEffect(post, job) {
+        if (job.action === 'unpublish') return post.state !== 'published';
+        if (post.state !== 'published') return false;
+        const number = job.revision == null ? ((await store.revisions.head(post.id)) || {}).number : job.revision;
+        return post.published_revision === number;
+    }
+
+    /**
+     * cancelPending leaves the jobs a worker has already claimed: they are running, not pending, and would still publish
+     * (or unpublish) after the person took that back, or run again when the worker's lease runs out. Called under the
+     * post's row lock (lockedPost), after any running handler's change committed: an unpublish or a delete stops them
+     * all (a re-run would put the post back), a cancel of the schedule those that have not taken effect (a publish
+     * that ran stands). Returns how many it stopped.
+     */
+    async function stopClaimed(post, { evenApplied }) {
+        const jobs = await db.prepare(`SELECT id, action, revision FROM ${JOBS} WHERE entity_id = ? AND status = 'running' ORDER BY id`).all(post.id);
+        let n = 0;
+        for (const job of jobs) {
+            if (!evenApplied && await tookEffect(post, job)) continue;
+            n += (await db.prepare(`UPDATE ${JOBS} SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'running'`).run(store.now(), job.id)).changes;
+        }
+        return n;
+    }
+
     /** The receipt of the publication a published post shows now, read in the caller's transaction. */
     async function currentReceipt(post) {
         if (!post || post.state !== 'published') return null;
@@ -676,6 +722,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         async applyPublish(postId, revisionNumber, actor, { traceparent, at, jobId = null } = {}) {
             return await store.tx(async () => {
                 const post = await db.prepare('SELECT * FROM blog_posts WHERE id = ? FOR UPDATE').get(postId);
+                // A due job that was stopped after its claim (the person unpublished, deleted or cancelled it) does nothing.
+                if (jobId && !await stillClaimed(jobId)) return { changed: false, post, receipt: await currentReceipt(post) };
                 if (!post || post.state === 'deleted') throw new ApiError(409, 'post.deleted', 'The post was deleted');
                 const rev = revisionNumber ? await store.revisions.get(post.id, revisionNumber) : await store.revisions.head(post.id);
                 if (!rev) throw new ApiError(404, 'revision.not_found', `No revision ${revisionNumber} of this post`);
@@ -718,9 +766,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             });
         },
 
-        async applyUnpublish(postId, actor, { traceparent } = {}) {
+        // The post's row is read FOR UPDATE: a due scheduled publish holding it commits first, and this unpublishes what
+        // that wrote (an unlocked read saw it scheduled, did nothing, and the post went live after its unpublish ran).
+        // jobId (a due scheduled unpublish): nothing when that job was stopped after its claim (a cancel of the schedule).
+        async applyUnpublish(postId, actor, { traceparent, jobId = null } = {}) {
             return await store.tx(async () => {
-                const post = await q.byId.get(postId);
+                const post = await lockedPost(postId);
+                if (jobId && !await stillClaimed(jobId)) return { changed: false, post };
                 if (!post || post.state === 'deleted') throw new ApiError(409, 'post.deleted', 'The post was deleted');
                 if (post.state !== 'published') return { changed: false, post };
                 const before = await publication.beforeChange(await blogOf(post), post);
@@ -747,7 +799,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const moderation = await byStaff(viewer, await blogOf(post), 'unpublish', post);
             return await store.tx(async () => {
                 await store.scheduler.cancelPending(post.id);
-                const cur = await q.byId.get(post.id);
+                // A claimed job is not pending and runs anyway: when its publish holds the row, wait for it, so a post it
+                // just published is unpublished (tombstoned in Search, off the feeds), not set back to a draft.
+                const cur = await lockedPost(post.id);
+                // A claimed job that has not run yet would publish the post the person takes back now; one that ran would
+                // run again after a lost lease and put it back.
+                await stopClaimed(cur, { evenApplied: true });
                 let out;
                 if (cur.state === 'scheduled') {
                     await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ?").run(store.now(), post.id);
@@ -810,9 +867,12 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!await access.canWrite(store, viewer, await blogOf(post), 'publish', post)) throw new ApiError(403, 'post.forbidden', 'You cannot change this post');
             return await store.tx(async () => {
                 const n = await store.scheduler.cancelPending(post.id);
-                const cur = await q.byId.get(post.id);
+                // Too late for a job already running: its publish stands, the post is not made a published draft.
+                const cur = await lockedPost(post.id);
+                // A job claimed but not run yet is still cancelled: it does nothing when its worker goes on.
+                const stopped = await stopClaimed(cur, { evenApplied: false });
                 if (cur.state === 'scheduled') await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ?").run(store.now(), post.id);
-                return { cancelled: n, post: await q.byId.get(post.id) };
+                return { cancelled: n + stopped, post: await q.byId.get(post.id) };
             });
         },
 
@@ -825,7 +885,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 worker,
                 handler: async (job) => (job.action === 'publish'
                     ? (await api.applyPublish(job.entityId, job.revision, null, { jobId: job.id })).changed
-                    : (await api.applyUnpublish(job.entityId, null)).changed),
+                    : (await api.applyUnpublish(job.entityId, null, { jobId: job.id })).changed),
             });
             for (const job of summary.failed) {
                 await store.tx(async () => {
@@ -850,7 +910,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const moderation = await byStaff(viewer, blog, 'delete', post);
             return await store.tx(async () => {
                 await store.scheduler.cancelPending(post.id);
-                const cur = await q.byId.get(post.id);
+                // Locked like an unpublish: a running due publish commits first (before is what readers had), and its job
+                // is stopped, so it neither publishes the deleted post nor retries into blog.schedule.failed.
+                const cur = await lockedPost(post.id);
+                await stopClaimed(cur, { evenApplied: true });
                 const before = await publication.beforeChange(blog, cur);
                 const now = store.now();
                 await db.prepare("UPDATE blog_posts SET state = 'deleted', deleted_at = ?, updated_at = ? WHERE id = ?").run(now, now, post.id);
