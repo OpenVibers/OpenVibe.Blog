@@ -93,9 +93,13 @@ function create({ db, posts, log = console } = {}) {
         // their own posts there are left authorless like posts elsewhere. A blog left with no such owner closes, whether
         // or not they still own it themselves (demoted or removed after the last other owner was deleted): nobody could
         // manage it, and VIP refuses its members-only posts, so it must not stay open naming nobody.
-        const own = await t.many(`SELECT id, owner_subject FROM blogs b WHERE kind = 'member' AND (owner_subject = ANY($1::text[])
-            OR (owner_subject IS NULL AND EXISTS (SELECT 1 FROM blog_memberships m WHERE m.blog_id = b.id AND m.role = 'owner' AND m.subject = ANY($1::text[]))))
-            ORDER BY id FOR UPDATE`, [subjects]);
+        // Every member blog they own is locked, also one another person founded: an erasure of a co-owner that runs
+        // beside this one, or an owner's membership change (blogs.setMember, removeMember), waits on the blog's row and
+        // then reads what this one committed, instead of deciding on owners that are gone (a blog handed to a deleted
+        // account, or left open with no owner).
+        const own = (await t.many(`SELECT id, owner_subject FROM blogs b WHERE kind = 'member' AND (owner_subject = ANY($1::text[])
+            OR EXISTS (SELECT 1 FROM blog_memberships m WHERE m.blog_id = b.id AND m.role = 'owner' AND m.subject = ANY($1::text[])))
+            ORDER BY id FOR UPDATE`, [subjects])).filter((b) => !b.owner_subject || subjects.includes(b.owner_subject));
         const closing = [];
         const now = Date.now();
         for (const blog of own) {

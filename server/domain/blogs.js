@@ -46,6 +46,9 @@ function createBlogs({ store, config }) {
                                ON CONFLICT (blog_id, subject) DO UPDATE SET role = excluded.role, updated_at = excluded.updated_at`),
         dropMember: db.prepare('DELETE FROM blog_memberships WHERE blog_id = ? AND subject = ?'),
         ownerCount: db.prepare("SELECT COUNT(*) AS n FROM blog_memberships WHERE blog_id = ? AND role = 'owner'"),
+        // A change to the owners takes the blog's row first, as an account's erasure does (account-data.js): the owner
+        // count is then read after a running erasure commits, and a blog never ends up with no owner.
+        lockBlog: db.prepare('SELECT id FROM blogs WHERE id = ? FOR UPDATE'),
         blogsOf: db.prepare(`SELECT b.*, m.role FROM blog_memberships m JOIN blogs b ON b.id = m.blog_id WHERE m.subject = ? ORDER BY b.kind DESC, b.created_at`),
         feed: db.prepare('SELECT * FROM blog_feed_settings WHERE blog_id = ?'),
         series: db.prepare('SELECT * FROM blog_series WHERE blog_id = ? ORDER BY title'),
@@ -156,6 +159,7 @@ function createBlogs({ store, config }) {
             if (!ids.isSubjectId('user', subject)) throw new ApiError(422, 'member.invalid_subject', 'members are Network user subjects (usr_…)');
             if (!ROLES.includes(role)) throw new ApiError(422, 'member.invalid_role', `role must be one of ${ROLES.join(', ')}`);
             return await store.tx(async () => {
+                await q.lockBlog.get(blog.id);
                 const cur = await q.member.get(blog.id, subject);
                 if (cur && cur.role === 'owner' && role !== 'owner' && (await q.ownerCount.get(blog.id)).n <= 1 && blog.kind === 'member') {
                     throw new ApiError(409, 'member.last_owner', 'A blog keeps at least one owner');
@@ -168,6 +172,7 @@ function createBlogs({ store, config }) {
 
         async removeMember(blog, subject) {
             return await store.tx(async () => {
+                await q.lockBlog.get(blog.id);
                 const cur = await q.member.get(blog.id, subject);
                 if (!cur) return false;
                 if (cur.role === 'owner' && (await q.ownerCount.get(blog.id)).n <= 1 && blog.kind === 'member') throw new ApiError(409, 'member.last_owner', 'A blog keeps at least one owner');
