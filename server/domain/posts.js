@@ -640,17 +640,19 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 if (input.allowComments !== undefined || input.allow_comments !== undefined) sets.allow_comments = truthy(input.allowComments ?? input.allow_comments) ? 1 : 0;
                 if (input.noindex !== undefined) sets.noindex = truthy(input.noindex) ? 1 : 0;
                 const keys = Object.keys(sets);
+                // The post as it is now, held until this edit commits: a publish or unpublish that landed while this edit
+                // waited is the one decided on below, and the select is compared with the column it actually changes.
+                const cur = sharing && sets.visibility ? await db.prepare('SELECT state, visibility FROM blog_posts WHERE id = ? FOR UPDATE').get(post.id) : null;
                 await db.prepare(`UPDATE blog_posts SET ${keys.map((k) => `${k} = @${k}`).concat('updated_at = @now').join(', ')} WHERE id = @id`)
                     .run({ ...sets, now: store.now(), id: post.id });
                 // The editor's "Who can read it" moves the share row of a published post, so the sheet and the select
                 // never disagree. On a post that is not out it only names who may read it once published (applyPublish
                 // widens the row then): Only me and Members only narrow the row at once, nothing else opens it.
-                // The state is read after this transaction's UPDATE holds the row, so a publish or unpublish that
-                // landed while this edit waited is the one decided on.
-                if (sharing && sets.visibility) {
-                    const cur = await db.prepare('SELECT state FROM blog_posts WHERE id = ?').get(post.id);
+                // Only a choice that changes the select moves the row: the sheet's Specific people reads "Only me" in
+                // the select, and saving the text with it as it was must not take the post from the people on it.
+                if (cur && cur.visibility !== sets.visibility) {
                     const narrows = sets.visibility === 'private' || sets.visibility === 'members';
-                    if (narrows || (cur && cur.state === 'published')) await sharing.syncAudience(post.id, sets.visibility);
+                    if (narrows || cur.state === 'published') await sharing.syncAudience(post.id, sets.visibility);
                 }
                 await setTerms(blog, post, input);
                 const out = await publication.afterChange(before, post.id, { actor: viewer, traceparent });

@@ -34,6 +34,7 @@ const idFrom = (location) => (location.match(/\/write\/posts\/(pst_[0-9A-Z]+)/) 
         const r = await t.get(`/write/posts/${id}`, { as: carol, form: { _csrf: csrf, expectedRevision: String(head.number), title: head.fields.title, body: head.content, visibility: p.visibility, ...fields } });
         assert.strictEqual(r.status, 303, r.text);
     };
+    const putShare = (id, json) => t.get(`/api/v1/post/${id}/share`, { as: carol, method: 'PUT', headers: { 'x-requested-with': 'ov-share' }, json });
     const shut = async (slug, who) => {
         for (const url of [`/@carol/${slug}`, `/@carol/${slug}.json`]) {
             const r = await t.get(url, who ? { as: who } : {});
@@ -121,6 +122,23 @@ const idFrom = (location) => (location.match(/\/write\/posts\/(pst_[0-9A-Z]+)/) 
         assert.strictEqual((await row(id)).audience, 'private', 'Only me always narrows');
     });
 
+    await check('a draft or a post shared with specific people keeps them when its text is saved', async () => {
+        for (const out of [false, true]) {
+            const id = await draft(out ? 'Out for sam' : 'For sam');
+            if (out) await t.get(`/write/posts/${id}/publish`, { as: carol, form: { _csrf: csrf } });
+            const put = await putShare(id, { audience: 'people', members: [{ subject: { type: 'user', id: sam.subject }, role: 'viewer' }] });
+            assert.strictEqual(put.status, 200, put.text);
+            assert.strictEqual((await post(id)).visibility, 'private', 'the select reads Only me');
+            await save(id, { body: `SECRET-DRAFT a typo fixed. ${LONG}` });
+            assert.strictEqual((await row(id)).audience, 'people', 'saving the text keeps the people on it');
+            assert.strictEqual((await t.get(`/@carol/${(await post(id)).slug}`, { as: sam })).status, 200, 'sam still reads it');
+            await shut((await post(id)).slug);
+            await save(id, { visibility: 'public' });
+            await save(id, { visibility: 'private' });
+            assert.strictEqual((await row(id)).audience, 'private', 'choosing Only me again narrows it');
+        }
+    });
+
     await check('migration 0024 closes drafts an older editor opened and keeps what the sheet chose', async () => {
         const opened = await draft('Saved by the old editor');
         await db.prepare("UPDATE shares SET audience = 'public' WHERE service = 'blog' AND kind = 'post' AND resource_id = ?").run(opened);
@@ -138,6 +156,35 @@ const idFrom = (location) => (location.match(/\/write\/posts\/(pst_[0-9A-Z]+)/) 
         await shut((await post(opened)).slug);
         assert.strictEqual((await row(sheet)).audience, 'public', 'the sheet’s Everyone on a draft is kept');
         assert.strictEqual((await row(out)).audience, 'public', 'a published post is not touched');
+    });
+
+    await check('migration 0024 puts back the sheet’s last narrower choice, and closes a post that was out once', async () => {
+        const open = async (id) => await db.prepare("UPDATE shares SET audience = 'public' WHERE service = 'blog' AND kind = 'post' AND resource_id = ?").run(id);
+        const people = await draft('Sam before the old editor');
+        await putShare(people, { audience: 'people', members: [{ subject: { type: 'user', id: sam.subject }, role: 'viewer' }] });
+        await open(people);
+        const link = await draft('Link before the old editor');
+        await putShare(link, { audience: 'link' });
+        await open(link);
+        // Shared with Everyone from the sheet, published, taken back (Only me, unlogged), then opened by the old editor.
+        const back = await draft('Out once');
+        await putShare(back, { audience: 'link' });
+        await putShare(back, { audience: 'public' });
+        await t.get(`/write/posts/${back}/publish`, { as: carol, form: { _csrf: csrf } });
+        await t.get(`/write/posts/${back}/unpublish`, { as: carol, form: { _csrf: csrf } });
+        assert.strictEqual((await row(back)).audience, 'private');
+        await open(back);
+        assert.strictEqual((await t.get(`/@carol/${(await post(back)).slug}`)).status, 200, 'the old leak, set up');
+
+        const sql = fs.readFileSync(path.join(__dirname, '..', 'migrations', '0024_unshared_drafts_only_me.sql'), 'utf8');
+        await db.exec(sql);
+        await db.exec(sql);
+        assert.strictEqual((await row(people)).audience, 'people', 'the people the sheet named');
+        assert.strictEqual((await t.get(`/@carol/${(await post(people)).slug}`, { as: sam })).status, 200, 'sam still reads it');
+        await shut((await post(people)).slug);
+        assert.strictEqual((await row(link)).audience, 'link', 'the sheet’s link, not Everyone');
+        assert.strictEqual((await row(back)).audience, 'private', 'an unpublished post is Only me again');
+        await shut((await post(back)).slug);
     });
 
     await done();
