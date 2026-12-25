@@ -272,6 +272,8 @@ html, body { overflow-x: clip; }
 .ovdb-sec-panel blockquote table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .ovdb-sec-panel blockquote th, .ovdb-sec-panel blockquote td { padding: 5px 8px 5px 0; border-bottom: 1px solid rgb(255 255 255 / .08); text-align: left; vertical-align: top; }
 .ovdb-sec-panel blockquote + blockquote { margin-top: -6px; }
+/* 12-18 owner 2GP post: phone list bold leads (**Lead.** text) take their own line, desktop inline. */
+@media (max-width: 640px) { .post-devblog li.ov-list-lead strong:first-child { display: block; margin-bottom: 2px; } }
 /* Plan 133 (#2628): devblog.css paints a post's parts dark in every theme; a light theme's tokens win here. */
 html[data-theme-mode=light] .ovdb-sec { --ovdb-ink: var(--text-primary); --ovdb-dim: var(--text-secondary); background: var(--bg-secondary); border-top-color: var(--border); }
 html[data-theme-mode=light] .ovdb-sec > .ovdb-sec-bg { filter: none; background: radial-gradient(60% 70% at 50% 30%, hsl(var(--ovdb-h) 70% 50% / .12), transparent 70%), var(--bg-secondary); }
@@ -283,6 +285,8 @@ html[data-theme-mode=light] .ovdb-sec-panel :is(img, video, th, td) { border-col
 html[data-theme-mode=light] .ovdb-sec-panel :is(code, details, blockquote) { background: var(--bg-tertiary); }
 /* Theme ink, not the part's hue: 4.5:1 at any hue (#618); the bar keeps the hue. */
 html[data-theme-mode=light] .ovdb-sec-panel blockquote strong:only-child { color: var(--text-primary); }
+/* The words under a recording sit in the player's own card: no second box behind them. */
+.ovdb-sec-panel .ov-audio .ov-audio-words { background: none; }
 .bh-artcards.ovdb-grid { margin-top: 8px; }
 .bh-tabs { gap: 8px; }
 .bh-tabs a { border-radius: 3px; border-color: transparent; background: color-mix(in srgb, var(--bg-secondary, #121826) 80%, #000); color: var(--text-secondary, #96a7c2); font: 900 15px/1 'OV Brand', 'Nunito', system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }

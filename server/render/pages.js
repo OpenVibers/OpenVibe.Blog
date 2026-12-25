@@ -11,7 +11,7 @@ const ssr = require('openvibe-publishing/ssr');
 const { figureHtml } = require('openvibe-publishing/media');
 const { plainCaption } = require('../patch-notes/shots');
 const blockRender = require('./blocks');
-const { asset } = require('./layout');
+const { asset, audioPlayer } = require('./layout');
 const kit = require('openvibe-shared/kit');
 const ovServe = require('openvibe-shared/serve');
 
@@ -22,34 +22,24 @@ function saveButton(shareUrl, post, rev) {
     try { site = new URL(shareUrl).hostname.replace(/^www\./, ''); } catch { return ''; }
     return String(h` <button data-ov-save data-site="${site}" data-kind="post" data-id="${String(post.id)}" data-title="${rev.fields.title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`);
 }
+/**
+ * Ask your agent (openvibe-shared kit.askAgent, plan 122): one chip beside Share that opens the reader's Vibe in the Dock
+ * with a question about this post waiting in its box, its title and address included; it never sends for them. Not on a
+ * private post, the same as Save.
+ */
+function askButton(shareUrl, post, rev) {
+    if (post.visibility === 'private') return '';
+    return ' ' + kit.askAgent({ text: `About the post “${rev.fields.title}” (${shareUrl}): `, small: false });
+}
 // The devblog look (openvibe-shared/devblog, 4.348.0): a post as its title art and its parts over their pictures.
 const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw, escapeHtml: esc } = ssr;
 const { markAttr } = require('./name-mark');
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
-// A post may fold a block away: <details><summary>…</summary>…</details>. The package's renderer
-// escapes raw HTML on purpose, so Blog renders exactly this one shape itself — the summary as text,
-// the inside as Markdown — and leaves every other tag to be escaped. Patch notes keep the full commit
-// list there.
-const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi;
-function renderMarkdownWithDetails(source, given) {
-    // A post is long-form: a wrapped line is one sentence going on, not a line break (12-10: the dev blog's post broke
-    // every sentence mid-line). Two trailing spaces or a backslash still break a line.
-    const opts = { softBreaks: true, ...given };
-    const text = String(source || '');
-    let out = '';
-    let last = 0;
-    DETAILS.lastIndex = 0;
-    let m;
-    while ((m = DETAILS.exec(text))) {
-        out += ssr.renderMarkdown(text.slice(last, m.index), opts);
-        out += `<details class="ov-details"><summary>${esc(m[1].replace(/<[^>]*>/g, '').trim())}</summary>${ssr.renderMarkdown(m[2], opts)}</details>`;
-        last = m.index + m[0].length;
-    }
-    out += ssr.renderMarkdown(text.slice(last), opts);
-    return out;
-}
+// The prose of a post without rich blocks: the same renderer as the blocks' prose, so folds, tables and list leads come
+// out alike in both layouts.
+const renderMarkdownWithDetails = (source, given) => blockRender.renderProse(source, given);
 
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 
@@ -256,10 +246,12 @@ function postPage(o) {
     const cover = attachments.filter((a) => a.role === 'cover' && !a.broken).sort(newer);
     const gallery = attachments.filter((a) => a.role === 'gallery');
     const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true });
+    // Term links, only when the public page asks (o.terms): Devblog's banner is plain text, so it links the body alone.
+    if (o.terms) linkHeroBody(o.terms, rendered, !isDevblogPost(o));
     const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
     const shareArt = cover[0]?.mediaId || heroArt;
     const shareImage = shareArt ? urlFor(shareArt) : null;
-    const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
+    const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(askButton(shareUrl, post, rev))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
     const badge = { members: 'Members only', private: 'Private', unlisted: 'Unlisted' }[post.visibility];
     const updated = publicUpdate(post);
     // The contents: the sections of the body. A block's section keeps its own id and heading; a Markdown
@@ -278,7 +270,7 @@ function postPage(o) {
         return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
     }
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer(body.html))}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
 <div class="post-wrap${toc ? ' has-toc' : ''}">
 ${raw(toc ? contentsHtml(toc) : '')}
@@ -363,6 +355,17 @@ function placeShots(sections, attachments, urlFor) {
     }
     return sections;
 }
+// The hero and the body go through the linker in one pass, so a term links once on the page, not once in each.
+const TERMS_SPLIT = `<div data-ov-terms-split="${require('crypto').randomUUID()}"></div>`;
+function linkHeroBody(terms, rendered, withHero) {
+    const hero = withHero && rendered.heroHtml ? rendered.heroHtml : '';
+    const out = terms.link(hero ? `${hero}${TERMS_SPLIT}${rendered.html}` : rendered.html);
+    const at = hero ? out.html.indexOf(TERMS_SPLIT) : 0;
+    if (at < 0) return; // the split was lost: keep the page plain rather than misplace its hero
+    if (hero) rendered.heroHtml = out.html.slice(0, at);
+    rendered.html = hero ? out.html.slice(at + TERMS_SPLIT.length) : out.html;
+    terms.mentions.push(...out.mentions);
+}
 function devblogPostPage(o, parts) {
     const { blog, blogUrl, post, rev, author, tags, categories, series, citations, disclosure, decisionNote, comments, canEdit, urlFor } = o;
     const { body, heroArt, cover, gallery, share, badge, updated, teaser } = parts;
@@ -383,7 +386,7 @@ function devblogPostPage(o, parts) {
     const headerHasDate = Boolean(firstStamp) && header.includes(meta);
     const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer([intro && intro.html, ...sections.map((s) => s.html)].join('')))}
 <article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
 ${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp)) : header)}
 ${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}

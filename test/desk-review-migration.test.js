@@ -1,7 +1,7 @@
 'use strict';
 /**
  * The desk review retry columns (PR 534) upgrade a database that main already migrated: main had 0016 to 0022 applied
- * when it was written, so the review migration is 0023. A duplicate number is refused before anything runs, and a number
+ * when it was written, so the review migration is 0025. A duplicate number is refused before anything runs, and a number
  * below an applied one is refused on upgrade; either way Blog would not boot. Both ends are pinned by number, so a later
  * migration (0024 and on) leaves this test as it is.
  */
@@ -26,8 +26,8 @@ const quiet = { log() {}, warn() {}, error() {} };
         const numbers = files.map((f) => f.split('_')[0]);
         assert.deepStrictEqual(numbers.filter((n, i) => numbers.indexOf(n) !== i), [], 'no number is used twice');
         const ours = files.filter((f) => OURS.test(f));
-        assert.deepStrictEqual(ours.map(numberOf), [REVIEW_AT], 'one review migration, numbered 0023');
-        assert.strictEqual(sqlThrough(REVIEW_AT).pop(), ours[0], 'the last one through 0023');
+        assert.deepStrictEqual(ours.map(numberOf), [REVIEW_AT], 'one review migration, numbered 0025');
+        assert.strictEqual(sqlThrough(REVIEW_AT).pop(), ours[0], 'the last one through 0025');
         assert.ok(sqlThrough(MAIN_THROUGH).some((f) => numberOf(f) === MAIN_THROUGH), 'main\'s last migration is there');
     });
 

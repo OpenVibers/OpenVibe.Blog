@@ -16,23 +16,29 @@ const fs = require('fs');
 const path = require('path');
 const layout = require('openvibe-publishing/layout');
 const { escapeHtml: esc } = require('openvibe-publishing/ssr');
+const sharedSeo = require('openvibe-shared/seo');
 
 const NETWORK_URL = 'https://openvibe.network';
 const SITE_NAME = 'OpenVibe.Blog';
 // One site summary, shared by /llms.txt, /llms-full.txt and the home page's ai-summary.
 const SITE_SUMMARY = 'The OpenVibe Blog: official announcements and release notes, plus a blog for every member — posts with feeds each blog switches on, sitemaps and JSON twins.';
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
-const PUBLISHING_BLOCKS_CSS = require.resolve('openvibe-publishing/blocks.css');
+const PUBLISHING_FILES = {
+    'css/publishing-blocks.css': require.resolve('openvibe-publishing/blocks.css'),
+    'js/publishing-audio.js': require.resolve('openvibe-publishing/blocks-audio.js'),
+};
 
 const hashes = new Map();
 function assetVersion(rel) {
     if (hashes.has(rel)) return hashes.get(rel);
     let v = 'dev';
-    try { v = crypto.createHash('sha256').update(fs.readFileSync(rel === 'css/publishing-blocks.css' ? PUBLISHING_BLOCKS_CSS : path.join(PUBLIC_DIR, rel))).digest('hex').slice(0, 10); } catch { /* missing asset */ }
+    try { v = crypto.createHash('sha256').update(fs.readFileSync(PUBLISHING_FILES[rel] || path.join(PUBLIC_DIR, rel))).digest('hex').slice(0, 10); } catch { /* missing asset */ }
     hashes.set(rel, v);
     return v;
 }
 const asset = (rel) => `/${rel}?v=${assetVersion(rel)}`;
+/** The audio block's player, for a page whose text has a recording; without it the browser's own player shows. */
+const audioPlayer = (html) => (String(html || '').includes('data-ov-audio') ? `<script src="${asset('js/publishing-audio.js')}" defer></script>` : '');
 
 // The deployed release (app.js sets it from openvibe-shared/release): openvibe-shared/boost swaps a page in place only
 // between pages of the same release, and does a normal load across a deploy.
@@ -49,7 +55,8 @@ function themeStyle(vars) {
 /**
  * o: title, description, decision (required), canonical, type ('website'|'article'), image,
  *    jsonLd [], feeds [{ type, href, title }], body (HTML), viewer, config, csrf,
- *    theme { slug, vars }, published, modified, author, prev, next, bodyClass, styles [openvibe-shared stylesheet names]
+ *    theme { slug, vars }, published, modified, author, prev, next, bodyClass, styles [openvibe-shared stylesheet names],
+ *    train (given and not true: a person on this page said no to AI training, so robots gets noai, noimageai)
  */
 function renderPage(o) {
     if (!o.decision) throw new TypeError('renderPage needs the gate decision');
@@ -101,7 +108,8 @@ function renderPage(o) {
         title: o.fullTitle || (o.title ? `${o.title} · ${SITE_NAME}` : 'OpenVibe Blog: Announcements, Release Notes & Member Blogs'),
         description: o.description || SITE_SUMMARY,
         canonical: o.canonical,
-        decision: o.decision,
+        // openvibe-publishing/layout writes the decision's robots; shell.page's `train` is the same words (seo.noAi).
+        decision: sharedSeo.mayTrain(o) ? o.decision : { ...o.decision, robots: sharedSeo.noAi(o.decision.robots) },
         summary: o.summary,
         facts: o.facts,
         updated: o.updated,
@@ -137,4 +145,4 @@ function renderPage(o) {
     return style ? html.replace('<main id="main" class="page blog-surface">', () => `<main id="main" class="page blog-surface"${style}>`) : html;
 }
 
-module.exports = { renderPage, asset, assetVersion, themeStyle, setRelease, SITE_NAME, SITE_SUMMARY, NETWORK_URL };
+module.exports = { renderPage, asset, assetVersion, audioPlayer, PUBLISHING_FILES, themeStyle, setRelease, SITE_NAME, SITE_SUMMARY, NETWORK_URL };
