@@ -398,6 +398,15 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         return { type: 'user', id: row.scheduled_by };
     }
 
+    /**
+     * The post's row, locked until the caller's transaction ends. Changes of its publication state take turns on it (a
+     * publish, by hand or due, holds it too), and the row read after the wait is the one the other change wrote.
+     * Order: pending jobs first (cancelPending), then this row, as publish does, so two of them never wait on each other.
+     */
+    async function lockedPost(id) {
+        return await db.prepare('SELECT * FROM blog_posts WHERE id = ? FOR UPDATE').get(id);
+    }
+
     /** The receipt of the publication a published post shows now, read in the caller's transaction. */
     async function currentReceipt(post) {
         if (!post || post.state !== 'published') return null;
@@ -702,9 +711,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             });
         },
 
+        // The post's row is read FOR UPDATE: a due scheduled publish holding it commits first, and this unpublishes what
+        // that wrote (an unlocked read saw it scheduled, did nothing, and the post went live after its unpublish ran).
         async applyUnpublish(postId, actor, { traceparent } = {}) {
             return await store.tx(async () => {
-                const post = await q.byId.get(postId);
+                const post = await lockedPost(postId);
                 if (!post || post.state === 'deleted') throw new ApiError(409, 'post.deleted', 'The post was deleted');
                 if (post.state !== 'published') return { changed: false, post };
                 const before = await publication.beforeChange(await blogOf(post), post);
@@ -731,7 +742,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const moderation = await byStaff(viewer, await blogOf(post), 'unpublish', post);
             return await store.tx(async () => {
                 await store.scheduler.cancelPending(post.id);
-                const cur = await q.byId.get(post.id);
+                // A claimed job is not pending and runs anyway: when its publish holds the row, wait for it, so a post it
+                // just published is unpublished (tombstoned in Search, off the feeds), not set back to a draft.
+                const cur = await lockedPost(post.id);
                 let out;
                 if (cur.state === 'scheduled') {
                     await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ?").run(store.now(), post.id);
@@ -794,7 +807,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!await access.canWrite(store, viewer, await blogOf(post), 'publish', post)) throw new ApiError(403, 'post.forbidden', 'You cannot change this post');
             return await store.tx(async () => {
                 const n = await store.scheduler.cancelPending(post.id);
-                const cur = await q.byId.get(post.id);
+                // Too late for a job already running: its publish stands, the post is not made a published draft.
+                const cur = await lockedPost(post.id);
                 if (cur.state === 'scheduled') await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ?").run(store.now(), post.id);
                 return { cancelled: n, post: await q.byId.get(post.id) };
             });
