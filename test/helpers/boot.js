@@ -81,6 +81,15 @@ async function boot(opts = {}) {
         network, community, media, clock, official, get, events,
         csrf: (user) => require('../../server/auth/forms').csrfToken({ formSecret: env.BLOG_FORM_SECRET }, user),
         async restart() { await stop(); await start(); },
+        /**
+         * fn(db) on the migration owner's handle, for a fixture that needs DDL. On PGlite the one handle is the owner;
+         * on PostgreSQL (BLOG_TEST_STORE=pg) the app's runtime role is DML only, so the owner gets a connection of its own.
+         */
+        async asOwner(fn) {
+            if (!testdb.directUrl) return await fn(testdb.db);
+            const owner = require('openvibe-sdk/db').createDb({ url: testdb.directUrl, service: 'blog-test-owner', max: 1, log: quiet });
+            try { return await fn(owner); } finally { await owner.close(); }
+        },
         async close() { await stop(); await testdb.close(); await network.close(); await community.close(); await media.close(); fs.rmSync(dir, { recursive: true, force: true }); },
     };
     await start();

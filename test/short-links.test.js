@@ -45,6 +45,14 @@ const { boot, check, done } = require('./helpers/boot');
         }
     });
 
+    await check('the short link keeps the comments cursor on its redirect, in either case', async () => {
+        for (const path of ['/example123', '/Example123/']) {
+            const r = await t.get(path + '?comments_after=cur%2B%2F%3D&utm_source=x');
+            assert.strictEqual(r.status, 302, path);
+            assert.strictEqual(r.headers.get('location'), postPath + '?comments_after=cur%2B%2F%3D', path);
+        }
+    });
+
     await check('the short link\'s Markdown twin moves with it and keeps its private, no-store policy', async () => {
         const twins = [['.md', {}], ['?format=markdown', {}], ['', { accept: 'text/markdown' }]];
         for (const method of ['GET', 'HEAD']) {
