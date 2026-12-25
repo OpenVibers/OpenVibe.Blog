@@ -7,8 +7,11 @@
   publish was running read the post as still scheduled and set it back to a draft, while Search and the feeds had it
   published. A scheduled unpublish running beside it did nothing, so the post went live after its unpublish had run.
   `unpublish`, `applyUnpublish` and `cancelSchedule` now read the post `FOR UPDATE`. They wait for the publish, then
-  unpublish what it wrote, or (a cancel that came too late) leave it published. `server/domain/posts.js`;
-  `test/unpublish-schedule-race.test.js` (PostgreSQL, `npm run test:pg`).
+  unpublish what it wrote, or (a cancel that came too late) leave it published. A job claimed but not yet run was
+  still published after an unpublish, a cancel or a delete, and a job whose worker died after publishing ran again
+  when its lease ran out and put an unpublished post back: these now also stop the claimed job (a cancel only one
+  that has not taken effect), and the worker does nothing for a stopped job. `server/domain/posts.js`;
+  `test/unpublish-schedule-race.test.js` (the claimed-job cases on PGlite too, the races on PostgreSQL, `npm run test:pg`).
 - **A person's "no" to AI training reaches their posts** (the owner, 12-24). When a person turns off "Use my public
   posts for AI training" on OpenVibe.Network, their post, its Markdown twin and `.json`, their author pages, a list or
   feed that carries their post, and the API feed say `noai, noimageai` (header and robots meta; the twin
