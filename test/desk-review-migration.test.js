@@ -1,9 +1,9 @@
 'use strict';
 /**
- * The desk review retry columns (PR 534) upgrade a database that main already migrated: main had 0016 to 0022 applied
+ * The desk review retry columns (PR 534) upgrade a database that main already migrated: main had 0016 to 0024 applied
  * when it was written, so the review migration is 0025. A duplicate number is refused before anything runs, and a number
  * below an applied one is refused on upgrade; either way Blog would not boot. Both ends are pinned by number, so a later
- * migration (0024 and on) leaves this test as it is.
+ * migration (0026 and on) leaves this test as it is.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -14,8 +14,8 @@ const { MIGRATIONS } = require('../server/db');
 const { check, done } = require('./helpers/boot');
 
 const OURS = /_desk_review_retries\.sql$/;
-const MAIN_THROUGH = 22;   // the last migration on main when the review migration was numbered
-const REVIEW_AT = 23;
+const MAIN_THROUGH = 24;   // the last migration on main when the review migration was numbered
+const REVIEW_AT = 25;
 const numberOf = (f) => Number(f.split('_')[0]);
 const sqlThrough = (n) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && numberOf(f) <= n).sort();
 const quiet = { log() {}, warn() {}, error() {} };
