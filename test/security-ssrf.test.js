@@ -23,7 +23,7 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = (url, opts) => { outbound.push(String((url && url.url) || url)); return realFetch(url, opts); };
 
 const { boot, check, done } = require('./helpers/boot');
-const { nextAddress } = require('./security-crawl');
+const { nextAddress } = require('./helpers/crawl');
 
 const PROBE = '/ssrf-probe-path';
 const INTERNAL = [
