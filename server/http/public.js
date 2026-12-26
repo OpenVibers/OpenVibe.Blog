@@ -541,9 +541,15 @@ function createPublicRoutes(ctx) {
             mentions: [],
             link: (html) => terms.link(html, { self: [publication.postUrl(blog, post), path], optOut: rev.fields.autolink === false, public: cacheable, noindex: /noindex/i.test(decision.robots || '') }),
         } : null;
+        const writer = { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null };
+        // A reader's view of a post (render/views.js counts published public posts only): never a preview, and never a
+        // suspended blog's page, which only staff can open (access.canReadPost) and which is no reader's view either.
+        const countViews = !preview && blog.status === 'active';
         send(req, res, status, {
             title: rev.fields.title,
             bodyClass: 'post-page',
+            // The open is said on <main> (render/layout.js): Shared counts it, also after a Boost swap, and stops it on leaving.
+            viewOpen: countViews ? { post, author: writer } : null,
             train,
             description: rev.fields.summary || ssr.markdownToText(rev.content, 160),
             decision,
@@ -558,15 +564,13 @@ function createPublicRoutes(ctx) {
             lang: blog.language,
             body: pages.postPage({
                 blog, blogUrl: publication.blogPath(blog), post, rev,
-                author: { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null },
+                author: writer,
                 tags, categories, series: await seriesView(blog, post), attachments, citations,
                 disclosure: rec ? publication.disclosure(rec, kinds) : null,
                 decisionNote: preview ? `preview · ${decision.robots}` : null,
                 comments, canEdit: await access.canWrite(store, req.viewer, blog, 'edit', post),
                 urlFor: media.urlFor, shareUrl: publication.postUrl(blog, post), breadcrumbs: crumbs, jsonUrl: `${path}.json`,
-                // A reader's view of a post (render/views.js counts published public posts only): never a preview, and never a
-                // suspended blog's page, which only staff can open (access.canReadPost) and which is no reader's view either.
-                countViews: !preview && blog.status === 'active',
+                countViews,
                 postPath: path, csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
                 viewerSubject: req.viewer.kind === 'user' ? req.viewer.subject || null : null,
                 loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,

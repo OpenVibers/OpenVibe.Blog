@@ -124,11 +124,11 @@ function publicUpdate(post) {
 
 // Boost does a full load when the script set changes, and a post-to-post swap reuses this script.
 const postTimeAssets = () => h`<link rel="stylesheet" href="${asset('css/post-time.css')}"><script src="${asset('js/post-time.js')}" defer></script>`;
-// A counted post's page: the shared views client, then post-views.js, which hands the article's data-ov-open to it. Only
-// when the route says so (countViews: true, a reader's page of an active blog): a preview, a suspended blog's page that
-// only staff can open, or a caller that does not say, counts nothing.
-const postViewAssets = (post, o) => (o.countViews === true ? views.pageScripts(post, { sharedUrl: ovServe.url('ov-views.js'), ownUrl: asset('js/post-views.js') }) : '');
-const postOpen = (post, author, o) => (o.countViews === true ? views.openAttrs(post, author) : '');
+// A counted post's page: its count place and the shared views client; the open itself is data-ov-view-open on <main>
+// (http/public.js passes views.openAttrs to the layout). Only when the route says so (countViews: true, a reader's page
+// of an active blog): a preview, a suspended blog's page that only staff can open, or a caller that does not say,
+// counts nothing.
+const postViewAssets = (post, o) => (o.countViews === true ? views.pageScripts(post, { sharedUrl: ovServe.url('ov-views.js') }) : '');
 const postCount = (post, o) => (o.countViews === true ? views.pageCount(post) : '');
 
 /**
@@ -282,7 +282,7 @@ ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
 <div class="post-wrap${toc ? ' has-toc' : ''}">
 ${raw(toc ? contentsHtml(toc) : '')}
 <div class="post-main">
-<article class="post" data-post-id="${post.id}" data-revision="${rev.number}"${raw(postOpen(post, author, o))}>
+<article class="post" data-post-id="${post.id}" data-revision="${rev.number}">
 <header class="post-header">
 ${raw(heroHtml || '')}
 ${heroHtml && heroTitle ? '' : h`<h1 class="post-title">${rev.fields.title}</h1>`}
@@ -394,7 +394,7 @@ function devblogPostPage(o, parts) {
     const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer([intro && intro.html, ...sections.map((s) => s.html)].join('')))}
-<article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}"${raw(postOpen(post, author, o))}>
+<article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
 ${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp) + postCount(post, o)) : header)}
 ${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}
 ${intro && intro.html ? raw(`<section class="ovdb ovdb-sec ovdb-intro" style="--ovdb-h:${card.art && card.art.hue != null ? Number(card.art.hue) : devblog.hueFor(card.site || card.title)}"><div class="ovdb-sec-in"><div class="ovdb-sec-panel">${intro.html}</div></div></section>`) : ''}

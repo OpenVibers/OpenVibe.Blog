@@ -1,12 +1,14 @@
 'use strict';
 /**
  * Views on every post (12-25, the owner: "add the views feature to everything else, like pastes and posts … so we can
- * [see] how many engagement"). One system, OpenVibe.Media's view store through openvibe-shared/ov-views.js (4.531.0):
+ * [see] how many engagement"). One system, OpenVibe.Media's view store through openvibe-shared/ov-views.js (4.532.0):
  *
  *   a card        data-ov-view="blog:post:<id>" (an impression once it is a second on screen) and, in its meta line,
  *                 <span data-ov-view-count></span>, which ov-views.js fills with the eye and the public number;
  *   a post page   <span data-ov-view-count="blog:post:<id>"> beside the date (a count of its own, no impression) and
- *                 data-ov-open on the article, which /js/post-views.js hands to OpenVibeViews.open.
+ *                 data-ov-view-open on the page's <main> (render/layout.js). Shared opens it once, also after a Boost
+ *                 swap without a load, and stops it when the page is left: no script of Blog's own calls open
+ *                 (the owner's rule, 12-25).
  *
  * The ref is the one Network's feed and Community already name a post by (service blog, type post, the post id), so
  * one post has one number on every site. Only a published public post is counted: an unlisted, members-only or private
@@ -53,10 +55,10 @@ function pageCount(post) {
     return key ? `<span class="bl-views" data-ov-view-count="${esc(key)}"></span>` : '';
 }
 
-/** ` data-ov-open="blog:post:<id>"[ data-ov-view-creator]` for the post's article, or ''. */
+/** ` data-ov-view-open="blog:post:<id>"[ data-ov-view-creator]` for the post page's <main>, or ''. */
 function openAttrs(post, author) {
     const key = viewKey(post);
-    return key ? ` data-ov-open="${esc(key)}"${creatorAttr(author)}` : '';
+    return key ? ` data-ov-view-open="${esc(key)}"${creatorAttr(author)}` : '';
 }
 
 /**
@@ -81,9 +83,9 @@ function decorate(markup, post, author, { open, meta, after }) {
 const devblogCard = (markup, post, author) => decorate(markup, post, author, { open: '<li class="ovdb-card"', meta: '<p class="ovdb-card-meta">', after: '</time>' });
 const devblogHero = (markup, post, author) => decorate(markup, post, author, { open: '<section class="ovdb ovdb-hero', meta: '<p class="ovdb-hero-go">', after: '</a>' });
 
-/** The scripts a counted post page loads: the shared views client, then the page's own open call (both deferred, in order). */
-function pageScripts(post, { sharedUrl, ownUrl }) {
-    return viewKey(post) ? `<script src="${esc(sharedUrl)}" defer></script><script src="${esc(ownUrl)}" defer></script>` : '';
+/** The shared views client on a counted post page (the navbar loads it too; it runs once), or ''. */
+function pageScripts(post, { sharedUrl }) {
+    return viewKey(post) ? `<script src="${esc(sharedUrl)}" defer></script>` : '';
 }
 
 module.exports = { viewKey, cardAttrs, cardCount, pageCount, openAttrs, devblogCard, devblogHero, pageScripts };

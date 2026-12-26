@@ -3,10 +3,11 @@
  * Views on every post (12-25, the owner: "add the views feature to everything else, like pastes and posts"). Every
  * card of a published public post (the home's banner, art cards and members' cards, a blog's index, the devblog, a
  * tag page, a writer's page) carries data-ov-view="blog:post:<id>" with a <span data-ov-view-count> inside it; the
- * post's own page (both layouts) names the post in data-ov-open and a count place of its own, and loads the shared
- * views client and post-views.js. An unlisted, members-only or private post, and a preview, carry neither, on any page.
- * A suspended blog's post, which staff can still open, carries neither. post-views.js opens each article once, and once
- * it has opened one every move from the page is a full load, so the post left behind stops counting reading time.
+ * post's own page (both layouts) says data-ov-view-open="blog:post:<id>" on its <main>, has a count place of its own and
+ * loads the shared views client; Blog has no script of its own that calls OpenVibeViews.open (the owner's rule, 12-25).
+ * An unlisted, members-only or private post, and a preview, carry neither, on any page. A suspended blog's post, which
+ * staff can still open, carries neither. The pinned client opens the post once and stops it when Boost swaps the next
+ * post in without a load, so the post left behind stops counting reading time.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -112,24 +113,31 @@ const keys = (html) => cards(html).map((c) => c.key);
     });
 
     const postPath = (p, handle) => `/@${handle}/${p.slug}`;
-    await check('a public post\'s own page, both layouts: data-ov-open, its own count place, the views scripts; no impression', async () => {
+    await check('a public post\'s own page, both layouts: data-ov-view-open on <main>, its own count place, the shared client; no impression', async () => {
         for (const [p, handle, layout] of [[P.o1, 'openvibe', 'post post-devblog'], [P.pub, 'alice', 'post']]) {
             const r = await t.get(postPath(p, handle));
             assert.strictEqual(r.status, 200, r.text.slice(0, 200));
             const key = `blog:post:${p.id}`;
-            assert.match(r.text, new RegExp(`<article class="${layout}" data-post-id="${p.id}" data-revision="\\d+" data-ov-open="${key}"( data-ov-view-creator="usr_[0-9A-Z]{26}")?>`));
+            const main = /<main\b[^>]*>/.exec(r.text)[0];
+            assert.match(main, new RegExp(`^<main id="main" class="page blog-surface"[^>]* data-ov-view-open="${key}"( data-ov-view-creator="usr_[0-9A-Z]{26}")?>$`), `${layout}: the page's <main> says the open`);
+            if (handle === 'alice') assert.match(main, / data-ov-view-creator="usr_[0-9A-Z]{26}"/, 'a member\'s post names its writer for the real numbers');
+            assert.strictEqual((r.text.match(/data-ov-view-open=/g) || []).length, 1, 'one open on the page');
+            assert.match(r.text, new RegExp(`<article class="${layout}" data-post-id="${p.id}" data-revision="\\d+">`), 'the article carries no open of its own');
             assert.strictEqual((r.text.match(new RegExp(`<span class="bl-views" data-ov-view-count="${key}"></span>`, 'g')) || []).length, 1, 'one count place');
             const line = layout === 'post'
                 ? /<p class="byline">By <a [^>]*>Alice<\/a> · [\s\S]*?min read<\/span><span class="bl-views" data-ov-view-count="[^"]+"><\/span><\/p>/
                 : /<p class="ovdb-hero-meta"><time class="ov-ts"[\s\S]*?<\/time><span class="bl-views" data-ov-view-count="[^"]+"><\/span>/;
             assert.match(r.text, line, `${layout}: the count stands with the date and the author`);
-            assert.match(r.text, /<script src="\/shared\/ov-views\.js\?v=[^"]+" defer><\/script><script src="\/js\/post-views\.js\?v=[0-9a-f]{10}" defer><\/script>/, 'the shared client before post-views.js');
+            assert.strictEqual((r.text.match(/<script src="\/shared\/ov-views\.js\?v=[^"]+" defer><\/script>/g) || []).length, 1, 'the shared client, once');
+            assert.ok(!/data-ov-open=|post-views\.js|OpenVibeViews\.open/.test(r.text), 'no open script of Blog\'s own');
             assert.ok(!cards(r.text).some((c) => c.key === key), 'the page itself is an open, not an impression');
         }
-        const js = await t.get('/js/post-views.js');
-        assert.strictEqual(js.status, 200);
+        assert.strictEqual((await t.get('/js/post-views.js')).status, 404, 'Blog\'s own open script is gone');
+        const own = fs.readdirSync(path.join(__dirname, '..', 'public', 'js')).filter((f) => /OpenVibeViews\s*\.\s*open|DOMContentLoaded[\s\S]*OpenVibeViews/.test(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f), 'utf8')));
+        assert.deepStrictEqual(own, [], 'no script of Blog\'s own calls OpenVibeViews.open');
         const shared = await t.get('/shared/ov-views.js');
         assert.strictEqual(shared.status, 200, 'the pinned openvibe-shared serves ov-views.js');
+        assert.match(shared.text, /data-ov-view-open/, 'the pinned client (4.532.0 or newer) opens what <main> says');
     });
 
     await check('unlisted, members-only and private pages, and a preview of a public post: no ref, no count, no scripts', async () => {
@@ -154,7 +162,7 @@ const keys = (html) => cards(html).map((c) => c.key);
         assert.strictEqual((await t.get('/api/v1/blogs', { as: bob, json: {} })).status, 201);
         const post = await publish(bob, 'bob', { title: 'Before the suspension', tags: 'live' });
         const url = postPath(post, 'bob');
-        assert.match((await t.get(url, { as: staff })).text, new RegExp(`data-ov-open="blog:post:${post.id}"`), 'an active blog\'s post counts');
+        assert.match((await t.get(url, { as: staff })).text, new RegExp(`data-ov-view-open="blog:post:${post.id}"`), 'an active blog\'s post counts');
         const blog = await t.ctx.blogs.byHandle('bob');
         await t.ctx.store.db.prepare("UPDATE blogs SET status = 'suspended' WHERE id = ?").run(blog.id);
         assert.strictEqual((await t.get(url)).status, 404, 'a reader is told nothing is there');
@@ -164,10 +172,11 @@ const keys = (html) => cards(html).map((c) => c.key);
         assert.ok(!/data-ov-open|data-ov-view|post-views\.js|ov-views\.js/.test(r.text), 'staff\'s visit to a suspended blog says and sends nothing');
     });
 
-    // The browser side runs the pinned openvibe-shared/ov-views.js (as /shared serves it) and post-views.js together on a
-    // simulated clock and page: what reaches Media is what the review measured, not what a stub records.
+    // The browser side runs the pinned openvibe-shared/ov-views.js (as /shared serves it) on a simulated clock and page
+    // whose <main> Boost swaps the way openvibe-shared/boost.js does (the next page's attributes copied onto it): what
+    // reaches Media is what the client sends, not what a stub records.
     const sharedSrc = (await t.get('/shared/ov-views.js')).text;
-    const ownSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'post-views.js'), 'utf8');
+    const ENDPOINT = 'https://openvibe.media/api/v1/views';
     const browser = () => {
         let now = Date.parse('2026-12-26T12:00:00Z');
         let seq = 0;
@@ -187,103 +196,82 @@ const keys = (html) => cards(html).map((c) => c.key);
                 now = end;
             },
         };
-        /** One loaded page: its document, its window, its boost controller (openvibe-shared/boost.js's swap and stop). */
-        const page = (articles, { boost = 'before' } = {}) => {
-            const pg = { dead: false, stopped: false, navigations: [], shown: articles };
+        /** One loaded page whose <main> has the given attributes; swap() is Boost's in-place move to the next page. */
+        const page = (attrs) => {
+            const pg = { dead: false, observers: [] };
             const on = (bag) => ({
                 addEventListener(type, fn, o) { (bag[type] = bag[type] || []).push({ fn, once: Boolean(o && o.once) }); },
                 removeEventListener(type, fn) { bag[type] = (bag[type] || []).filter((l) => l.fn !== fn); },
                 fire(type, ev = { type }) { for (const l of [...(bag[type] || [])]) { if (l.once) this.removeEventListener(type, l.fn); l.fn(ev); } },
             });
-            const document = Object.assign(on({}), {
-                hidden: false, readyState: 'interactive', currentScript: null, body: null,
-                querySelectorAll: (sel) => (sel === 'article[data-ov-open]' ? pg.shown : []),
-            });
-            const leave = (how, href) => {
-                if (pg.dead) return;
-                pg.navigations.push(how === 'assign' ? href : how);
-                win.fire('pagehide', { type: 'pagehide', persisted: false });
-                pg.dead = true;
-                for (const [id, tm] of timers) if (tm.page === pg) timers.delete(id);   // the document is gone, its timers with it
+            const main = {
+                nodeType: 1, attrs: new Map(Object.entries(attrs)),
+                getAttribute(n) { return this.attrs.has(n) ? this.attrs.get(n) : null; },
+                matches(sel) { return sel === '[data-ov-view-open]' && this.attrs.has('data-ov-view-open'); },
+                querySelector: () => null, querySelectorAll: () => [],
             };
+            const body = { nodeType: 1 };
+            const document = Object.assign(on({}), {
+                hidden: false, readyState: 'loading', currentScript: null, body,
+                querySelectorAll: (sel) => (sel === '[data-ov-view-open]' && main.matches(sel) ? [main] : []),
+            });
             const win = Object.assign(on({}), {
                 document, navigator: {}, console,
-                location: { hostname: 'openvibe.blog', href: 'https://openvibe.blog/', assign: (href) => leave('assign', href), reload: () => leave('reload') },
+                location: { hostname: 'openvibe.blog', href: 'https://openvibe.blog/' },
                 sessionStorage: { getItem: () => null, setItem() {} },
-                fetch: (url, init) => { if (!pg.dead) for (const e of JSON.parse(init.body).events) sent.push({ id: e.ref.id, how: e.how, seconds: e.seconds, at: now }); },
+                fetch: (url, init) => { if (!pg.dead && url === ENDPOINT) for (const e of JSON.parse(init.body).events) sent.push({ id: e.ref.id, how: e.how, seconds: e.seconds, creator: e.ref.creator || null }); },
                 setTimeout: (fn, ms) => { const id = ++seq; timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn, page: pg }); return id; },
                 clearTimeout: (id) => { timers.delete(id); },
+                MutationObserver: class { constructor(fn) { this.fn = fn; } observe(target, o) { pg.observers.push({ fn: this.fn, filter: o.attributeFilter || [] }); } disconnect() {} },
                 Date: class extends Date { static now() { return now; } },
             });
             win.window = win;
-            const controller = {
-                stop() { pg.stopped = true; },
-                go(href, next) {   // a click on a same-site link: a stopped controller loads the page, else it swaps <main>
-                    if (pg.stopped) return win.location.assign(href);
-                    pg.shown = next;
-                    document.fire('ov:boost:load', { type: 'ov:boost:load', detail: { url: href } });
-                },
+            /** openvibe-shared/boost.js: the next page's <main> attributes replace this one's, and the observers hear each change. */
+            pg.swap = (next) => {
+                const records = [];
+                for (const n of [...main.attrs.keys()]) if (!(n in next)) { main.attrs.delete(n); records.push({ type: 'attributes', attributeName: n, target: main }); }
+                for (const [n, v] of Object.entries(next)) if (main.attrs.get(n) !== v) { main.attrs.set(n, v); records.push({ type: 'attributes', attributeName: n, target: main }); }
+                for (const o of pg.observers) o.fn(records.filter((r) => o.filter.includes(r.attributeName)));
+                document.fire('ov:boost:load');
             };
+            pg.leave = () => { win.fire('pagehide', { type: 'pagehide', persisted: false }); pg.dead = true; for (const [id, tm] of timers) if (tm.page === pg) timers.delete(id); };
             const ctx = vm.createContext(win);
-            const setBoost = () => { win.OVBoost = { controller }; };
-            if (boost === 'before') setBoost();
             vm.runInContext(sharedSrc, ctx);
-            vm.runInContext(ownSrc, ctx);
-            if (boost === 'after') { setBoost(); document.fire('DOMContentLoaded'); }
-            Object.assign(pg, { win, document, controller, ctx });
+            vm.runInContext(sharedSrc, ctx);   // the page's own tag and the navbar's loader: the client runs once
+            document.readyState = 'interactive';
+            document.fire('DOMContentLoaded');
+            Object.assign(pg, { win, document, main, ctx });
             return pg;
         };
         const of = (id) => sent.filter((e) => e.id === id).map((e) => `${e.how}:${e.seconds}`);
         return { clock, page, sent, of };
     };
-    const art = (open, creator = null) => ({ getAttribute: (n) => (n === 'data-ov-open' ? open : n === 'data-ov-view-creator' ? creator : null) });
+    const at = (key, creator) => ({ class: 'page blog-surface', 'data-blog-theme': 'default', 'data-ov-view-open': key, ...(creator ? { 'data-ov-view-creator': creator } : {}) });
 
-    await check('post-views.js: from post A to post B after a second, A sends 0 s and its 1 s at the move, never 5 s or 60 s; B its own', async () => {
-        for (const boost of ['before', 'after']) {
-            const b = browser();
-            const A = b.page([art('blog:post:pst_A', 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W')], { boost });
-            assert.strictEqual(A.stopped, true, `${boost}: a counted post stops boost, so every move from it is a page load`);
-            b.clock.advance(1000);
-            A.controller.go('/@alice/b', [art('blog:post:pst_B')]);   // the reader follows a link to post B
-            assert.deepStrictEqual(A.navigations, ['/@alice/b'], `${boost}: a full page load, not a swap`);
-            const B = b.page([art('blog:post:pst_B')], { boost });
-            b.clock.advance(63_000);   // a minute read, and the 2 s batch after it
-            assert.deepStrictEqual(b.of('pst_A'), ['open:0', 'open:1'], `${boost}: A ends at the move`);
-            assert.deepStrictEqual(b.of('pst_B'), ['open:0', 'open:5', 'open:60'], `${boost}: B is read for a minute`);
-            assert.strictEqual(B.stopped, true);
-        }
-    });
-
-    await check('post-views.js: a swap that happens all the same reloads the page it brought, so A ends there and opens nothing more', async () => {
+    await check('Boost from post A to post B after a second: A sends 0 s and its 1 s at the move, never 5 s or 60 s; B its own', async () => {
         const b = browser();
-        const A = b.page([art('blog:post:pst_A')], { boost: 'none' });
+        const A = b.page(at('blog:post:pst_A', 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W'));
         b.clock.advance(1000);
-        A.shown = [art('blog:post:pst_B')];   // boost started where post-views.js could not stop it, and swapped in B
-        A.document.fire('ov:boost:load');
-        assert.deepStrictEqual(A.navigations, ['reload']);
-        b.page([art('blog:post:pst_B')], { boost: 'none' });
+        A.swap(at('blog:post:pst_B'));   // the reader follows a link to post B, swapped in without a load
         b.clock.advance(63_000);   // a minute read, and the 2 s batch after it
-        assert.deepStrictEqual(b.of('pst_A'), ['open:0', 'open:1']);
-        assert.deepStrictEqual(b.of('pst_B'), ['open:0', 'open:5', 'open:60'], 'B is opened once, by its own page');
+        assert.deepStrictEqual(b.of('pst_A'), ['open:0', 'open:1'], 'A ends at the move');
+        assert.deepStrictEqual(b.of('pst_B'), ['open:0', 'open:5', 'open:60'], 'B is read for a minute, opened once');
+        assert.ok(b.sent.filter((e) => e.id === 'pst_A').every((e) => e.creator === 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W'), 'A names its writer');
+        A.leave();
+        assert.deepStrictEqual(b.of('pst_B'), ['open:0', 'open:5', 'open:60', 'open:63'], 'leaving B ends its time: 63 s read');
     });
 
-    await check('post-views.js: one open per article and page, its ref and writer; a bad ref, a missing or failing client send nothing', async () => {
+    await check('Boost from a post to a page of cards: the post stops there; one open per post, and a page without one opens nothing', async () => {
         const b = browser();
-        const A = b.page([art('blog:post:pst_A', 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W')]);
-        vm.runInContext(ownSrc, A.ctx);   // the same script twice on one page: still one open
-        b.clock.advance(3000);
-        assert.deepStrictEqual(b.of('pst_A'), ['open:0']);
-        const once = [];
-        const window = { OpenVibeViews: { open: (ref) => once.push(JSON.parse(JSON.stringify(ref))) } };
-        const document = { readyState: 'complete', querySelectorAll: () => [art('blog:post:pst_A', 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W'), art('not a ref')], addEventListener() {} };
-        vm.runInNewContext(ownSrc, { window, document });
-        assert.deepStrictEqual(once, [{ service: 'blog', kind: 'post', id: 'pst_A', creator: 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W' }], 'the ref and its writer; a malformed ref is never sent');
-        const none = { readyState: 'complete', querySelectorAll: () => { throw new Error('looked without a client'); }, addEventListener() {} };
-        vm.runInNewContext(ownSrc, { window: {}, document: none });   // the client did not load: nothing happens
-        let stopped = false;
-        const failing = { OpenVibeViews: { open: () => { throw new Error('Media is down'); } }, OVBoost: { controller: { stop: () => { stopped = true; } } } };
-        vm.runInNewContext(ownSrc, { window: failing, document: { readyState: 'complete', querySelectorAll: () => [art('blog:post:pst_A')], addEventListener() {} } });
-        assert.strictEqual(stopped, false, 'a failed client leaves the page as it was, boost included');
+        const A = b.page(at('blog:post:pst_A'));
+        b.clock.advance(2000);
+        A.swap({ class: 'page blog-surface' });   // the blog's index: no open on its <main>
+        b.clock.advance(70_000);
+        assert.deepStrictEqual(b.of('pst_A'), ['open:0', 'open:2'], 'A ends at the move to the index');
+        const none = b.page({ class: 'page blog-surface' });
+        b.clock.advance(70_000);
+        none.leave();
+        assert.deepStrictEqual(b.sent.map((e) => e.id), ['pst_A', 'pst_A'], 'a page that shows no post opens nothing');
     });
 
     await t.close();
