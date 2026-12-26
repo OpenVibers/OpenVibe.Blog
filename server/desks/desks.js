@@ -348,6 +348,9 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
         // The key stays the same across worker restarts (a restarted worker gets the run it already asked for) and moves
         // on with each failed try and each staff hide (review_round): OpenVibe.AI answers a key it has seen with that
         // same run, so a run asked before a hide would otherwise come back, and be saved, once the digest is shown again.
+        // The target moves on with the round too: OpenVibe.AI's answer cache is scoped by target and input, not by key,
+        // so under the same target a new key with the same text would get the pre-hide verdict back as a new run.
+        // Round 0 keeps the bare post id, as the runs asked before review_round existed did.
         const tries = post.review_failures || 0;
         const round = post.review_round || 0;
         let r;
@@ -358,7 +361,7 @@ function createDesks({ config, store, fetchImpl = globalThis.fetch, log = consol
                     const it = byId.get(x.item_id);
                     return { source_type: 'sources.item', source_id: it.item_id, ...(it.url ? { url: it.url } : {}), ...(it.title ? { title: clean(it.title, 500) } : {}), content: snippetOf(it) };
                 }),
-            }, { target: { service: 'blog', type: 'desk_review', id: post.id }, idempotencyKey: `blog.desk-review:${post.id}${round ? `:h${round}` : ''}${tries ? `:r${tries}` : ''}` });
+            }, { target: { service: 'blog', type: 'desk_review', id: round ? `${post.id}:h${round}` : post.id }, idempotencyKey: `blog.desk-review:${post.id}${round ? `:h${round}` : ''}${tries ? `:r${tries}` : ''}` });
         } catch (err) {
             // A policy refusal is final: recorded as the editor's rejection, never asked again.
             if (!/^policy\./.test(String(err && err.code || ''))) throw err;

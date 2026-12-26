@@ -78,6 +78,13 @@ function stub(handler) {
     // Like OpenVibe.AI, a key it has seen is answered with that same run (AI down makes no run, so nothing to replay).
     const reviewRuns = new Map();
     const replayed = [];
+    // And like its answer cache (cache_mode private, the default for publishing.review_cited: server/cache.js there), a
+    // new key is answered from a succeeded run with the same workflow, target and input, as a new run: the key is not
+    // part of the cache's scope.
+    const reviewCache = new Map();
+    const cacheHits = [];
+    const cacheKey = (b) => JSON.stringify([b.workflow, b.target ? `${b.target.service}:${b.target.type}:${b.target.id}` : '-', b.input]);
+    const freshAi = () => { reviewRuns.clear(); reviewCache.clear(); };
     const ai = await stub((req, body) => {
         if (req.method === 'POST' && req.url.startsWith('/api/v1/runs') && body.workflow === 'publishing.review_cited') {
             reviews.push(body);
@@ -87,7 +94,10 @@ function stub(handler) {
             }
             const id = `rev_${reviews.length}`;
             if (review === 'down') return { status: 201, body: { run: { id, status: 'failed', error: { code: 'ai.unavailable', detail: 'down' } } } };
-            const out = reviewAnswer(id);
+            const hit = reviewCache.get(cacheKey(body));
+            const out = hit ? { status: 201, body: { run: { ...hit.body.run, id } } } : reviewAnswer(id);
+            if (hit) cacheHits.push(body.idempotency_key);
+            else if (out.body.run.status === 'succeeded') reviewCache.set(cacheKey(body), out);
             reviewRuns.set(body.idempotency_key, out);
             return out;
         }
@@ -267,7 +277,7 @@ function stub(handler) {
         const restart = () => require('../server/desks/desks').createDesks({ config: t.ctx.config, store: t.ctx.store });
         const ids = (await db.many("SELECT id FROM blog_desk_posts WHERE review_decision = 'approved'")).map((r) => r.id);
         // Asking again from scratch: a fresh OpenVibe.AI too, or the keys already answered would only replay those runs.
-        const again = () => { reviewRuns.clear(); return db.query('UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL WHERE id = ANY($1::text[])', [ids]); };
+        const again = () => { freshAi(); return db.query('UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL WHERE id = ANY($1::text[])', [ids]); };
         await again();
         assert.ok(ids.length >= 1, 'an approved digest to ask again');
         const askedFor = (from) => reviews.slice(from).map((r) => [r.target && r.target.id, r.idempotency_key]);
@@ -358,27 +368,32 @@ function stub(handler) {
         from = reviews.length;
         assert.strictEqual(await inFlight(async () => { await staff('hide'); await staff('show'); }).editorSweep({ limit: 10 }), 0);
         assert.strictEqual(reviews.length - from, 1);
-        const beforeHide = reviews[reviews.length - 1].idempotency_key;
+        const beforeHide = reviews[reviews.length - 1];
         assert.deepStrictEqual(await state(), { status: 'published', review_decision: null, review_claim_id: null });
         assert.match((await t.get(page)).headers.get('x-robots-tag') || '', /noindex/);
 
-        // The next review is a new run under a new key, not the pre-hide approval replayed: this time the editor rejects it.
+        // The next review is a new run under a new key, not the pre-hide approval replayed or served again from OpenVibe.AI's
+        // answer cache (same text, same target, a new key): this time the editor rejects it.
         review = 'reject';
         assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0, 'not while the old lease runs');
         t.clock.advance(6 * 60_000);
         from = reviews.length;
         const replays = replayed.length;
+        const hits = cacheHits.length;
         assert.strictEqual(await desks.editorSweep({ limit: 10 }), 1);
-        const afterHide = reviews.slice(from).map((r) => r.idempotency_key);
+        const afterHide = reviews.slice(from);
         assert.strictEqual(afterHide.length, 1);
-        assert.notStrictEqual(afterHide[0], beforeHide, 'the hide moved the key on');
+        assert.notStrictEqual(afterHide[0].idempotency_key, beforeHide.idempotency_key, 'the hide moved the key on');
+        assert.deepStrictEqual(afterHide[0].input, beforeHide.input, 'the same text is asked about');
+        assert.notStrictEqual(afterHide[0].target.id, beforeHide.target.id, 'under a target of its own round, so the answer cache cannot match it');
         assert.strictEqual(replayed.length, replays, 'OpenVibe.AI ran it afresh');
+        assert.strictEqual(cacheHits.length, hits, 'not from the cached pre-hide approval');
         assert.strictEqual((await state()).review_decision, 'rejected', 'the fresh verdict, not the one asked before the hide');
         assert.match((await t.get(page)).headers.get('x-robots-tag') || '', /noindex/, 'not indexed on the pre-hide approval');
 
         // An ordinary worker restart keeps the key: a crashed worker's run is the one the next worker gets back.
         await unreviewed();
-        reviewRuns.clear();
+        freshAi();
         review = 'approve';
         let crashed = null;
         from = reviews.length;

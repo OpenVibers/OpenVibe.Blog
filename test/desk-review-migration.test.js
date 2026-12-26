@@ -1,9 +1,9 @@
 'use strict';
 /**
- * The desk review retry columns (PR 534) upgrade a database that main already migrated: main had 0016 to 0024 applied
- * when it was written, so the review migration is 0025. A duplicate number is refused before anything runs, and a number
+ * The desk review retry columns (PR 534) upgrade a database that main already migrated: main had 0016 to 0025 applied
+ * when it was written (0025 is main's schedule_acting_subject), so the review migration is 0026. A duplicate number is refused before anything runs, and a number
  * below an applied one is refused on upgrade; either way Blog would not boot. Both ends are pinned by number, so a later
- * migration (0026 and on) leaves this test as it is.
+ * migration (0027 and on) leaves this test as it is.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -14,8 +14,8 @@ const { MIGRATIONS } = require('../server/db');
 const { check, done } = require('./helpers/boot');
 
 const OURS = /_desk_review_retries\.sql$/;
-const MAIN_THROUGH = 24;   // the last migration on main when the review migration was numbered
-const REVIEW_AT = 25;
+const MAIN_THROUGH = 25;   // the last migration on main when the review migration was numbered
+const REVIEW_AT = 26;
 const numberOf = (f) => Number(f.split('_')[0]);
 const sqlThrough = (n) => fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && numberOf(f) <= n).sort();
 const quiet = { log() {}, warn() {}, error() {} };
@@ -26,8 +26,8 @@ const quiet = { log() {}, warn() {}, error() {} };
         const numbers = files.map((f) => f.split('_')[0]);
         assert.deepStrictEqual(numbers.filter((n, i) => numbers.indexOf(n) !== i), [], 'no number is used twice');
         const ours = files.filter((f) => OURS.test(f));
-        assert.deepStrictEqual(ours.map(numberOf), [REVIEW_AT], 'one review migration, numbered 0025');
-        assert.strictEqual(sqlThrough(REVIEW_AT).pop(), ours[0], 'the last one through 0025');
+        assert.deepStrictEqual(ours.map(numberOf), [REVIEW_AT], 'one review migration, numbered 0026');
+        assert.strictEqual(sqlThrough(REVIEW_AT).pop(), ours[0], 'the last one through 0026');
         assert.ok(sqlThrough(MAIN_THROUGH).some((f) => numberOf(f) === MAIN_THROUGH), 'main\'s last migration is there');
     });
 
