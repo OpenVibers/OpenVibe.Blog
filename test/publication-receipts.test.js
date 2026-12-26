@@ -119,13 +119,16 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         assert.deepStrictEqual(rc.published_by, { kind: 'person', id: ann.subject }, 'the person who made the job that ran');
     });
 
-    await check('a job with no person on record (scheduled before, or the name erased) is receipted as the service', async () => {
+    await check('a job with no person on record (scheduled before people were recorded) is receipted as the service', async () => {
         const { TABLES } = require('../server/domain/account-data');
-        assert.ok(TABLES.some((x) => x.table === 'blog_schedule_requesters' && x.subject === 'scheduled_by' && x.erase), 'account deletion clears the name');
+        for (const col of ['scheduled_by', 'acting_subject']) {
+            assert.ok(TABLES.some((x) => x.table === 'blog_schedule_requesters' && x.subject === col && x.erase), `account deletion clears ${col}`);
+        }
         const p = await mk('Receipt scheduled then erased');
         const s = await scheduleAt(p.id, ann, t.clock.now() + 10 * MIN);
         assert.strictEqual(s.status, 201, s.text);
-        await t.ctx.store.db.prepare('UPDATE blog_schedule_requesters SET scheduled_by = NULL WHERE job_id = ?').run(s.json().job.id);
+        // (A name erased since is refused when due: schedule-authority.test.js.)
+        await t.ctx.store.db.prepare('DELETE FROM blog_schedule_requesters WHERE job_id = ?').run(s.json().job.id);
         t.clock.advance(11 * MIN);
         assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 1);
         const [rc] = (await receipts(p.id)).json().receipts;
@@ -255,18 +258,27 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         const again = await scheduleAt(p.id, ann, at);
         assert.ok(again.status < 300, again.text);
         assert.deepStrictEqual([again.json().job.id, again.json().created], [job.id, false], 'the same job, repeated');
-        // A job a person made, whose name was then erased: another person's repeat does not take it over.
+        // A job a service made for a person (receipted as the service): another person's repeat does not take it over.
         const q = await mk('Receipt first origin erased');
         const s = await scheduleAt(q.id, cat, at);
         assert.strictEqual(s.status, 201, s.text);
         await t.ctx.store.db.prepare('UPDATE blog_schedule_requesters SET scheduled_by = NULL WHERE job_id = ?').run(s.json().job.id);
         assert.strictEqual((await scheduleAt(q.id, ann, at)).json().job.id, s.json().job.id);
+        // A job whose maker's account was erased since (no name left) would be refused when due: ann's repeat makes
+        // her own job in its place, and her receipt names her.
+        const r = await mk('Receipt first origin gone');
+        const g = await scheduleAt(r.id, cat, at);
+        await t.ctx.store.db.prepare('UPDATE blog_schedule_requesters SET scheduled_by = NULL, acting_subject = NULL WHERE job_id = ?').run(g.json().job.id);
+        const replaced = await scheduleAt(r.id, ann, at);
+        assert.ok(replaced.status < 300, replaced.text);
+        assert.notStrictEqual(replaced.json().job.id, g.json().job.id);
         t.clock.advance(11 * MIN);
-        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 2);
+        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 3);
         for (const id of [p.id, q.id]) {
             const [rc] = (await receipts(id)).json().receipts;
             assert.deepStrictEqual(rc.published_by, { kind: 'service', id: 'blog' }, 'the job\'s origin, not the person who repeated it');
         }
+        assert.deepStrictEqual((await receipts(r.id)).json().receipts.map((x) => x.published_by), [{ kind: 'person', id: ann.subject }]);
     });
 
     await check('schedule-and-due-settlement: an erasure landing while a schedule or its due publish is in flight leaves no name', async () => {
@@ -288,9 +300,13 @@ const COVER = 'med_01J8ZQ4X3M00000000000000RC';
         let s;
         try { s = await scheduleAt(sch.id, eve, t.clock.now() + 10 * MIN); } finally { t.ctx.store.scheduler.schedule = real; }
         assert.strictEqual(s.status, 201, s.text);
+        // Her job keeps a row with no name: a person since erased can no longer publish, so it is refused when due
+        // (schedule-authority.test.js) and no receipt names anyone.
+        assert.deepStrictEqual(await db.many('SELECT scheduled_by, acting_subject FROM blog_schedule_requesters WHERE job_id = $1', [s.json().job.id]), [{ scheduled_by: null, acting_subject: null }]);
         t.clock.advance(11 * MIN);
-        assert.strictEqual((await t.ctx.worker.scheduleTick()).done.length, 1);
-        assert.deepStrictEqual((await receipts(sch.id)).json().receipts.map((r) => r.published_by), [{ kind: 'service', id: 'blog' }]);
+        for (let i = 0; i < 4; i++) { await t.ctx.worker.scheduleTick(); t.clock.advance(5 * MIN); }
+        assert.strictEqual((await t.ctx.posts.get(sch.id)).state, 'draft');
+        assert.deepStrictEqual((await receipts(sch.id)).json().receipts, []);
         // Nothing names them afterwards, and the erasure record holds a hash, not their ids.
         const people = [dan.subject, eve.subject];
         assert.strictEqual(Number(await db.value('SELECT COUNT(*) FROM blog_schedule_requesters WHERE scheduled_by = ANY($1::text[])', [people])), 0);

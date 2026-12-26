@@ -405,6 +405,32 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
     }
 
     /**
+     * May this person publish this post on this blog by their membership alone (owner or editor, or the author of their
+     * own post, on an active blog)? A Network role from their sign-in (staff, editorial) cannot be proven while they are
+     * away, so a schedule never counts it: scheduling a publish asks this when the job is made and again when it is due.
+     */
+    async function memberMayPublish(subject, blog, post) {
+        if (!subject || !blog) return false;
+        return await access.canWrite(store, { kind: 'user', subject, staff: false, editorial: false }, blog, 'publish', post);
+    }
+
+    /**
+     * A due scheduled publish: may the person who made the job still publish this post on this blog? Their membership
+     * now, never the role they had when they scheduled it. The person is the one the request acted for: a person, or a
+     * service acting for them (acting_subject; scheduled_by on rows made before it existed). A row with neither left is
+     * a person whose account was erased since: they can no longer publish anything. A job with no row (made by the
+     * service, or before people were recorded) runs as before. Read in the publish's own transaction, after the post's
+     * row lock.
+     */
+    async function scheduleStillAllowed(jobId, post) {
+        const row = await db.prepare('SELECT scheduled_by, acting_subject FROM blog_schedule_requesters WHERE job_id = ?').get(jobId);
+        if (!row) return true;
+        const subject = row.acting_subject || row.scheduled_by;
+        if (!subject || await erasureGuard.isErased(db, subject)) return false;
+        return await memberMayPublish(subject, await blogOf(post), post);
+    }
+
+    /**
      * The post's row, locked until the caller's transaction ends. Changes of its publication state take turns on it (a
      * publish, by hand or due, holds it too), and the row read after the wait is the one the other change wrote.
      * Order: pending jobs first (cancelPending), then this row, as publish does, so two of them never wait on each other.
@@ -732,6 +758,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     return { changed: false, post: cur, receipt: await currentReceipt(cur) };
                 };
                 if (post.state === 'published' && post.published_revision === rev.number) return await unchanged();
+                // Lost the right since scheduling (removed, made a lesser role, the blog suspended): the post stays
+                // non-public, and after the job's retries it goes back to draft with blog.schedule.failed (runScheduled).
+                if (jobId && !await scheduleStillAllowed(jobId, post)) {
+                    throw new ApiError(403, 'schedule.publisher_forbidden', 'The person who scheduled this publish can no longer publish on this blog');
+                }
                 await validatePublication(post, rev);
                 const before = await publication.beforeChange(await blogOf(post), post);
                 const now = store.now();
@@ -833,6 +864,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (action === 'publish') {
                 if (!rev) throw new ApiError(404, 'revision.not_found', 'No such revision');
                 await validatePublication(post, rev);
+                // The job is checked against this person's membership when it is due (scheduleStillAllowed): a sign-in
+                // role alone would be accepted now and refused then, so it is refused now.
+                if (!await memberMayPublish(viewer.subject, blog, post)) {
+                    throw new ApiError(403, 'schedule.publisher_forbidden', 'Scheduling a publish needs a role on this blog (owner, editor, or the author of this post): publish it now instead');
+                }
             }
             return await store.tx(async () => {
                 const spec = { entityId: post.id, action, runAt: t, revision: rev ? rev.number : null };
@@ -841,8 +877,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 // the same time again after a cancel would get the cancelled job back: the post says scheduled and
                 // nothing runs (nor would it name who scheduled it again). A new key after each cancelled job, so a
                 // repeat or a double click still finds that one new job.
-                for (let n = 0; job.status === 'cancelled'; n++) {
+                // The same goes for a pending publish whose maker can no longer publish (removed, made a lesser role, their
+                // account erased): it would be refused when due, so a repeat by a person who may publish replaces it with
+                // their own job rather than answering with one that cannot run. A job that can still run is kept as it is.
+                const refusedWhenDue = async (j) => !created && action === 'publish' && j.status === 'pending' && !await scheduleStillAllowed(j.id, post);
+                for (let n = 0; job.status === 'cancelled' || await refusedWhenDue(job); n++) {
                     if (n >= 100) throw new ApiError(409, 'schedule.too_many_cancels', 'This time was scheduled and cancelled too often: pick another time');
+                    if (job.status !== 'cancelled') await store.scheduler.cancel(job.id);
                     ({ job, created } = await store.scheduler.schedule({ ...spec, key: `${post.id}:${action}:${t}:${spec.revision ?? '-'}:after:${job.id}` }));
                 }
                 const cur = await q.byId.get(post.id);
@@ -853,10 +894,14 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 // a repeat of an existing job (whoever sends it) never adds or changes a name, so a job made by the
                 // service, or before this record existed, stays the service's. Not a person erased meanwhile
                 // (erasure-guard, after the post's row lock).
+                // Every publish job a request makes records the person it acted for (acting_subject), the one checked when
+                // it is due, also when a service made it for them (X-OV-Origin ai: receipted as the service). A person
+                // erased meanwhile leaves a row with no name, which is refused when due.
                 const by = actorRef(viewer);
-                if (created && action === 'publish' && by.type === 'user' && !await erasureGuard.isErased(db, by.id)) {
-                    await db.prepare('INSERT INTO blog_schedule_requesters (job_id, scheduled_by, created_at) VALUES (?, ?, ?) ON CONFLICT (job_id) DO NOTHING')
-                        .run(job.id, by.id, store.now());
+                if (created && action === 'publish') {
+                    const erased = await erasureGuard.isErased(db, viewer.subject);
+                    await db.prepare('INSERT INTO blog_schedule_requesters (job_id, scheduled_by, acting_subject, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (job_id) DO NOTHING')
+                        .run(job.id, by.type === 'user' && !erased ? by.id : null, erased ? null : viewer.subject, store.now());
                 }
                 return { job, created, post: await q.byId.get(post.id) };
             });
@@ -878,7 +923,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
 
         /**
          * Worker step: claim and run due jobs. A failed job (after its retries) emits
-         * blog.schedule.failed and returns a scheduled post to draft.
+         * blog.schedule.failed and returns a scheduled post to draft. That includes a publish whose scheduler can no
+         * longer publish on the blog (applyPublish, scheduleStillAllowed).
          */
         async runScheduled(worker) {
             const summary = await store.scheduler.runDue({

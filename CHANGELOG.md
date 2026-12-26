@@ -39,6 +39,15 @@
   after an owner renamed it, so a rerun makes no numbered copy. A post the previous release put on a deleted post's
   address keeps it (a retitle stays there) and may go back to it. `server/domain/posts.js`, `server/seed.js`;
   `test/slug-history.test.js`, `test/slug-media.test.js`, `test/seed-ops.test.js`.
+- **A due scheduled publish checks who scheduled it** (plan card 34, SRC-04). Before the job publishes, the person
+  who scheduled it must still be able to publish that post on that blog, by their membership at that moment (a
+  sign-in role such as staff can't be proven then and doesn't count). Removed, made an author of someone else's post,
+  or the blog suspended: the post stays non-public, and after the job's retries it is a draft again with
+  `blog.schedule.failed`. The same holds for a person whose account was erased since, and for a job a service made
+  for a person (X-OV-Origin ai; `blog_schedule_requesters.acting_subject`, migration 0025). Scheduling a publish now
+  needs that same membership (a sign-in role alone gets 403 `schedule.publisher_forbidden` instead of a job that
+  would fail), and setting the same time again over a job that would be refused makes a new job of one's own. A job
+  with no person on record runs as before. `server/domain/posts.js`; `test/schedule-authority.test.js`.
 - **A post's parts follow a light theme** (plan 133, UI note #2628). Under Bright, Daylight or any light theme the
   devblog parts' floor, prose panel, links, headings and quotes take the theme's colours instead of the dark slab;
   dark themes look as before. `public/css/blog.css`; `test/devblog-light-panels-chrome.test.js`.
