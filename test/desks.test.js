@@ -75,11 +75,23 @@ function stub(handler) {
     // publishing.review_cited (the AI editor, 12-15) answers on its own list: down until a check turns it on.
     const reviews = [];
     let review = 'down';
+    // Like OpenVibe.AI, a key it has seen is answered with that same run (AI down makes no run, so nothing to replay).
+    const reviewRuns = new Map();
+    const replayed = [];
     const ai = await stub((req, body) => {
         if (req.method === 'POST' && req.url.startsWith('/api/v1/runs') && body.workflow === 'publishing.review_cited') {
             reviews.push(body);
+            if (reviewRuns.has(body.idempotency_key)) {
+                replayed.push(body.idempotency_key);
+                return reviewRuns.get(body.idempotency_key);
+            }
             const id = `rev_${reviews.length}`;
             if (review === 'down') return { status: 201, body: { run: { id, status: 'failed', error: { code: 'ai.unavailable', detail: 'down' } } } };
+            const out = reviewAnswer(id);
+            reviewRuns.set(body.idempotency_key, out);
+            return out;
+        }
+        function reviewAnswer(id) {
             // An answer that does not fit the editor's form (12-15: '/problems/1/text' over 600 characters): 'invalid' always,
             // 'invalid-first' only on a post's first key.
             if (review === 'invalid' || (review === 'invalid-first' && !/:r\d+$/.test(body.idempotency_key || ''))) {
@@ -251,33 +263,41 @@ function stub(handler) {
 
     await check('one post\'s failed review never holds the others: asked again an hour later with a new key, rejected after three tries', async () => {
         const db = t.ctx.store.db;
+        // Each sweep gets a new worker backed by the same database.
+        const restart = () => require('../server/desks/desks').createDesks({ config: t.ctx.config, store: t.ctx.store });
         const ids = (await db.many("SELECT id FROM blog_desk_posts WHERE review_decision = 'approved'")).map((r) => r.id);
-        const again = () => db.query('UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL WHERE id = ANY($1::text[])', [ids]);
+        // Asking again from scratch: a fresh OpenVibe.AI too, or the keys already answered would only replay those runs.
+        const again = () => { reviewRuns.clear(); return db.query('UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL WHERE id = ANY($1::text[])', [ids]); };
         await again();
         assert.ok(ids.length >= 1, 'an approved digest to ask again');
         const askedFor = (from) => reviews.slice(from).map((r) => [r.target && r.target.id, r.idempotency_key]);
         // Every first try fails for the post: the sweep goes on past each one (it used to stop at the first).
         review = 'invalid-first';
         let from = reviews.length;
-        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0);
+        const parallel = await Promise.all([restart().editorSweep({ limit: 10 }), restart().editorSweep({ limit: 10 })]);
+        assert.deepStrictEqual(parallel, [0, 0]);
         assert.deepStrictEqual(askedFor(from).map((x) => x[0]).sort(), [...ids].sort(), 'each asked once in one sweep');
         assert.ok(askedFor(from).every(([id, key]) => key === `blog.desk-review:${id}`));
         from = reviews.length;
-        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0);
+        assert.strictEqual(await restart().editorSweep({ limit: 10 }), 0);
         assert.strictEqual(reviews.length, from, 'not again within the hour');
         t.clock.advance(61 * 60_000);
-        assert.strictEqual(await desks.editorSweep({ limit: 10 }), ids.length, 'an hour later, all approved');
+        await db.query("UPDATE blog_desk_posts SET review_claim_id = 'crashed', review_not_before = $2 WHERE id = $1", [ids[0], t.ctx.store.now() + 5 * 60_000]);
+        assert.strictEqual(await restart().editorSweep({ limit: 10 }), ids.length - 1, 'others proceed while a claim is live');
+        t.clock.advance(6 * 60_000);
+        assert.strictEqual(await restart().editorSweep({ limit: 10 }), 1, 'a crashed worker’s lease expires without consuming a try');
+        assert.strictEqual(askedFor(from).length, ids.length);
         assert.ok((await db.many('SELECT review_decision FROM blog_desk_posts WHERE id = ANY($1::text[])', [ids])).every((r) => r.review_decision === 'approved'));
         assert.ok(askedFor(from).every(([id, key]) => key === `blog.desk-review:${id}:r1`), 'with a new key: the old one only ever returns the failed run');
         // A post whose review keeps failing is recorded as the editor's rejection after three tries, and stays noindex.
         await again();
         review = 'invalid';
-        await desks.editorSweep({ limit: 10 });
+        await restart().editorSweep({ limit: 10 });
         t.clock.advance(61 * 60_000);
-        await desks.editorSweep({ limit: 10 });
+        await restart().editorSweep({ limit: 10 });
         t.clock.advance(61 * 60_000);
         from = reviews.length;
-        await desks.editorSweep({ limit: 10 });
+        await restart().editorSweep({ limit: 10 });
         assert.ok(askedFor(from).every(([, key]) => /:r2$/.test(key)), 'the third try');
         const rows = await db.many('SELECT review_decision, review_note FROM blog_desk_posts WHERE id = ANY($1::text[])', [ids]);
         assert.ok(rows.every((r) => r.review_decision === 'rejected' && /could not finish a review of this post \(3 tries\)/.test(r.review_note)), JSON.stringify(rows));
@@ -303,6 +323,76 @@ function stub(handler) {
         assert.ok(!(await t.get('/desks/news/feed.xml')).text.includes('Recalls and releases'));
         await t.get('/desks/news/2026-10-14/show', { as: boss, form: { _csrf: t.csrf(boss) } });
         assert.strictEqual((await t.get('/desks/news/2026-10-14')).status, 200);
+    });
+
+    await check('a review answer that comes back after a staff hide is not kept, even once the digest is shown again', async () => {
+        const db = t.ctx.store.db;
+        const page = '/desks/hosting/2026-10-12';
+        const { id } = await db.maybe("SELECT id FROM blog_desk_posts WHERE desk = 'hosting' AND slug = '2026-10-12'");
+        const unreviewed = () => db.query(`UPDATE blog_desk_posts SET review_decision = NULL, review_note = NULL, reviewed_at = NULL,
+            review_failures = 0, review_not_before = 0, review_claim_id = NULL WHERE id = $1`, [id]);
+        const staff = (action) => t.get(`${page}/${action}`, { as: boss, form: { _csrf: t.csrf(boss), reason: 'Checking it' } });
+        // A worker whose review run answers only after staff act on the post (the answer is an approval).
+        const inFlight = (during) => require('../server/desks/desks').createDesks({ config: t.ctx.config, store: t.ctx.store, log: { log() {}, info() {}, warn() {}, error() {} },
+            fetchImpl: async (url, init) => {
+                const res = await fetch(url, init);
+                if (init && init.method === 'POST' && String(url).startsWith(`${ai.url}/api/v1/runs`) && /publishing\.review_cited/.test(String(init.body || ''))) await during();
+                return res;
+            } });
+        const state = () => db.maybe('SELECT status, review_decision, review_claim_id FROM blog_desk_posts WHERE id = $1', [id]);
+        review = 'approve';
+
+        // Hidden while the run is out: nothing is saved and the claim is let go.
+        await unreviewed();
+        let from = reviews.length;
+        assert.strictEqual(await inFlight(() => staff('hide')).editorSweep({ limit: 10 }), 0);
+        assert.strictEqual(reviews.length - from, 1, 'the run was asked');
+        assert.deepStrictEqual(await state(), { status: 'hidden', review_decision: null, review_claim_id: null });
+        await staff('show');
+        assert.strictEqual((await state()).review_decision, null, 'shown again: no verdict carried over');
+        assert.match((await t.get(page)).headers.get('x-robots-tag') || '', /noindex/, 'shown again: not indexed on the old answer');
+
+        // Hidden and shown again before the run answers: the answer is still not kept.
+        await unreviewed();
+        t.clock.advance(6 * 60_000);
+        from = reviews.length;
+        assert.strictEqual(await inFlight(async () => { await staff('hide'); await staff('show'); }).editorSweep({ limit: 10 }), 0);
+        assert.strictEqual(reviews.length - from, 1);
+        const beforeHide = reviews[reviews.length - 1].idempotency_key;
+        assert.deepStrictEqual(await state(), { status: 'published', review_decision: null, review_claim_id: null });
+        assert.match((await t.get(page)).headers.get('x-robots-tag') || '', /noindex/);
+
+        // The next review is a new run under a new key, not the pre-hide approval replayed: this time the editor rejects it.
+        review = 'reject';
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0, 'not while the old lease runs');
+        t.clock.advance(6 * 60_000);
+        from = reviews.length;
+        const replays = replayed.length;
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 1);
+        const afterHide = reviews.slice(from).map((r) => r.idempotency_key);
+        assert.strictEqual(afterHide.length, 1);
+        assert.notStrictEqual(afterHide[0], beforeHide, 'the hide moved the key on');
+        assert.strictEqual(replayed.length, replays, 'OpenVibe.AI ran it afresh');
+        assert.strictEqual((await state()).review_decision, 'rejected', 'the fresh verdict, not the one asked before the hide');
+        assert.match((await t.get(page)).headers.get('x-robots-tag') || '', /noindex/, 'not indexed on the pre-hide approval');
+
+        // An ordinary worker restart keeps the key: a crashed worker's run is the one the next worker gets back.
+        await unreviewed();
+        reviewRuns.clear();
+        review = 'approve';
+        let crashed = null;
+        from = reviews.length;
+        await inFlight(async () => { crashed = await db.maybe('SELECT review_claim_id FROM blog_desk_posts WHERE id = $1', [id]); throw new Error('worker stopped'); })
+            .editorSweep({ limit: 10 }).catch(() => {});
+        // The worker died mid-run: put back the claim it held, which a real crash leaves behind until its lease ends.
+        await db.query('UPDATE blog_desk_posts SET review_claim_id = $2, review_not_before = $3 WHERE id = $1', [id, crashed.review_claim_id, t.ctx.store.now() + 5 * 60_000]);
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 0, 'not while the dead worker\'s lease runs');
+        t.clock.advance(6 * 60_000);
+        assert.strictEqual(await desks.editorSweep({ limit: 10 }), 1);
+        const keys = reviews.slice(from).map((r) => r.idempotency_key);
+        assert.deepStrictEqual([keys.length, keys[0] === keys[1], replayed[replayed.length - 1] === keys[1]], [2, true, true], 'the same key, replayed');
+        assert.strictEqual((await state()).review_decision, 'approved');
+        assert.strictEqual((await t.get(page)).headers.get('x-robots-tag'), null, 'recorded as before');
     });
 
     await t.close();
