@@ -78,11 +78,11 @@ async function createApp(opts = {}) {
     // Sharing (openvibe-sdk/share): the shares row next to each post, members, transfers and the one
     // access check every read path asks (domain/access.js canReadPost).
     const sharing = opts.sharing || createSharing({ db: store.db, config, outbox, publication, now: store.now, fetchImpl: opts.fetchImpl, log });
-    const posts = createPosts({ store, blogs, publication, access, outbox, log, sharing });
+    const media = createMedia({ config, fetchImpl, now: store.now });
+    const posts = createPosts({ store, blogs, publication, access, outbox, log, sharing, media });
     if (typeof sharing.setAfterAudienceChange === 'function') sharing.setAfterAudienceChange(posts.afterAudienceChange);
     const people = createPeople({ store, config, fetchImpl });
     const community = createCommunity({ store, config, fetchImpl });
-    const media = createMedia({ config, fetchImpl });
     const vip = createVip({ config, fetchImpl, now: store.now, log });
     const reading = createReading({ store, blogs, posts, publication, people, media, vip });
     const effects = createEffects({ outbox, community });
@@ -109,7 +109,7 @@ async function createApp(opts = {}) {
     let sharp = null;
     try { sharp = require('sharp'); } catch { sharp = null; }
     const covers = opts.covers || require('./covers').createCovers({ config, posts, media, fetchImpl, log, sharp,
-        upload: config.covers === false ? null : require('./covers').mediaUploader(config, fetchImpl) });
+        upload: config.covers === false ? null : require('./covers').mediaUploader(config, fetchImpl, media) });
     const patchNotes = opts.patchNotes || require('./patch-notes').createPatchNotes({ config, store, blogs, posts, publication, aiDrafts, media, covers, fetchImpl, log });
     // The changelog's tags: housekeeping is internal without a model; the rest ask OpenVibe.AI's
     // blog.changelog.tag task (server/changelog/tagger.js), whose owner-chosen model answers.
@@ -224,16 +224,9 @@ async function createApp(opts = {}) {
             const rows = await posts.listPublicFeed(limit);
             // Never re-read the live taxonomy after selecting public rows; that could mix two saves.
             const items = await reading.listItems(rows, { includeTerms: false });
-            const ids = items.map((i) => i.post.id);
-            const covers = new Map();
-            if (ids.length) {
-                const found = await store.db.prepare(`SELECT entity_id, media_id FROM blog_post_attachments WHERE role = 'cover' AND state <> 'broken'
-                    AND entity_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, id DESC`).all(...ids);
-                for (const r of found) if (!covers.has(r.entity_id)) covers.set(r.entity_id, media.urlFor(r.media_id));
-            }
             return items.map((i) => ({
                 id: i.post.id, type: 'post', kind: 'update', title: i.rev.fields.title, text: i.rev.fields.summary || '',
-                url: publication.abs(i.url), picture: covers.get(i.post.id) || (i.art && i.art.url) || null,
+                url: publication.abs(i.url), picture: (i.art && i.art.url) || null,
                 actor: i.author ? { subject: i.post.author_subject, name: i.author.name } : null,
                 ...(i.post.feed_topics.length ? { topics: i.post.feed_topics } : {}),
                 at: new Date(Number(i.post.first_published_at || i.post.published_at)).toISOString(),

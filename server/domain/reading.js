@@ -64,8 +64,8 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
             const blog = blogById.get(post.blog_id);
             const person = who.get(post.author_subject);
             const { tags, categories } = includeTerms ? await termsView(post, blog, { networkTags: !perBlogLinks }) : { tags: [], categories: [] };
-            // The hero art of a devblog is its card in a list: the block names a Media id, and the card
-            // shows the picture when Media can deliver it.
+            // The body names candidate art. The one attachment query below confirms it belongs
+            // to this post and is not broken, before its URL is shown.
             const tree = blocks.parse(rev.content);
             const hero = (tree.children || []).find((c) => c.type === 'hero');
             let figure = null;
@@ -86,13 +86,20 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
         // query for the page, the first unbroken cover of each, as the feed Network reads (app.js).
         if (items.length && media) {
             const ids = items.map((i) => i.post.id);
-            const found = await db.prepare(`SELECT entity_id, media_id FROM blog_post_attachments WHERE role = 'cover' AND state <> 'broken'
-                AND entity_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, id DESC`).all(...ids);
-            const covers = new Map();
-            for (const r of found) if (!covers.has(r.entity_id)) covers.set(r.entity_id, r.media_id);
+            const artIds = [...new Set(items.map(i => i.art?.mediaId).filter(Boolean))];
+            const pictures = artIds.length ? `(role = 'cover' OR media_id IN (${artIds.map(() => '?').join(',')}))` : "role = 'cover'";
+            const found = await db.prepare(`SELECT entity_id, media_id, role FROM blog_post_attachments WHERE state <> 'broken'
+                AND entity_id IN (${ids.map(() => '?').join(',')}) AND ${pictures} ORDER BY position, id DESC`).all(...ids, ...artIds);
+            const covers = new Map(), attached = new Map();
+            for (const r of found) {
+                if (r.role === 'cover' && !covers.has(r.entity_id)) covers.set(r.entity_id, r.media_id);
+                if (!attached.has(r.entity_id)) attached.set(r.entity_id, new Set());
+                attached.get(r.entity_id).add(r.media_id);
+            }
             for (const i of items) {
                 const id = covers.get(i.post.id);
                 if (id) i.art = { mediaId: id, url: media.urlFor(id) };
+                else if (i.art && !attached.get(i.post.id)?.has(i.art.mediaId)) i.art = null;
             }
         }
         return items;

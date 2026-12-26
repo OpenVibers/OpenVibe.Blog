@@ -247,21 +247,27 @@ async function startCommunity({ network }) {
 }
 
 async function startMedia({ network }) {
-    const objects = new Map();   // id → 'ready' | 'deleted' | 'gone' (404)
+    const objects = new Map();   // id → 'ready' | 'deleted' | 'gone' (404), or explicit fixture projection
+    const asked = [];
     let down = false;
-    const srv = await listen((req, raw, json) => {
+    const srv = await listen((req, raw, json, res) => {
         if (down) return json(503, { code: 'down' });
         const m = req.url.match(/^\/api\/v2\/([a-z0-9-]+)\/objects\/(med_[0-9A-Z]+)$/);
         if (!m) return json(404, { code: 'route.not_found' });
         const token = String(req.headers.authorization || '').slice(7);
         const v = serviceAuth.verifyServiceToken(token, { publicKey: network.publicPem, issuer: network.url, audience: 'openvibe.media' });
         if (!v.ok || !(v.claims.cap || []).includes('media.object.read')) return json(403, { code: 'capability.denied' });
+        asked.push({ app: m[1], id: m[2] });
         const st = objects.get(m[2]);
+        if (st && typeof st === 'object') {
+            if (st.status === 429) { res.setHeader('Retry-After', String(st.retryAfter || 60)); return json(429, { code: 'media.rate_limited' }); }
+            return json(200, { id: m[2], ...st });
+        }
         if (!st || st === 'gone') return json(404, { code: 'media.object.not_found' });
         if (st === 'deleted') return json(410, { code: 'media.object.deleted' });
         return json(200, { id: m[2], lifecycle_status: 'ready' });
     });
-    return { ...srv, objects, setDown: (v) => { down = v; } };
+    return { ...srv, objects, asked, setDown: (v) => { down = v; } };
 }
 
 module.exports = { startNetwork, startCommunity, startMedia, listen };

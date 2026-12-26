@@ -67,12 +67,20 @@ function createWorker({ config, store, posts, media, outbox, log = console }) {
             failed.sort((a, b) => failedChecks.get(a.media_id) - failedChecks.get(b.media_id));
             const chosen = new Set([...failed.slice(0, retries), ...other.slice(0, count - retries)]);
             const rows = candidates.filter((r) => chosen.has(r));
+            // A page-shaped set of distinct ids, in the client's shared four-read pool. Keep the
+            // same conservative budget and result order; each settled result affects only its own id.
+            const results = typeof media.resolveMany === 'function' ? await media.resolveMany(rows.map(row => row.media_id)) : null;
             const byPost = new Map();
-            for (const row of rows) {
+            for (const [index, row] of rows.entries()) {
                 let verdict;
                 try {
-                    const result = await media.resolve(row.media_id);
-                    if (result && result.exists === true) verdict = { mediaId: row.media_id, outcome: 'available' };
+                    const settled = results && results[index];
+                    if (settled && settled.status === 'rejected') throw settled.reason;
+                    const result = settled ? settled.value : await media.resolve(row.media_id);
+                    // A held public answer during 429 must not renew checked_at or resurrect an
+                    // attachment that is already broken; its persisted last verdict still stands.
+                    if (result?.stale) verdict = { mediaId: row.media_id, outcome: 'check_failed', error: 'Media rate limited; kept last verdict' };
+                    else if (result && result.exists === true) verdict = { mediaId: row.media_id, outcome: 'available' };
                     else if (result && result.exists === false && ['not_found', 'deleted', 'forbidden'].includes(result.reason || 'not_found')) {
                         verdict = { mediaId: row.media_id, outcome: 'broken', reason: result.reason || 'not_found' };
                     } else verdict = { mediaId: row.media_id, outcome: 'check_failed', error: 'resolver returned no verdict' };

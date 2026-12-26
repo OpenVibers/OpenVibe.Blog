@@ -522,7 +522,7 @@ function createPublicRoutes(ctx) {
         const bodyHero = blockRender.heroOf(bodyTree);
         const bodyHeroArt = bodyHero && bodyHero.attrs && typeof bodyHero.attrs.art === 'string' ? bodyHero.attrs.art : null;
         const cover = reading.leadCover(attachments);
-        const postArt = cover?.mediaId || bodyHeroArt;
+        const postArt = cover?.mediaId || (attachments.some(a => a.mediaId === bodyHeroArt && !a.broken) ? bodyHeroArt : null);
         // Section bylines and folded patch notes resolve before the renderer runs (it renders
         // synchronously): one person lookup per subject, one change lookup per window, never a
         // promise left to be printed as "The OpenVibe team".

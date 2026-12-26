@@ -93,7 +93,7 @@ function receiptDto(r) {
     };
 }
 
-function createPosts({ store, blogs, publication, access, outbox, log = console, sharing = null }) {
+function createPosts({ store, blogs, publication, access, outbox, log = console, sharing = null, media = null }) {
     const { db } = store;
     const q = {
         byId: db.prepare('SELECT * FROM blog_posts WHERE id = ?'),
@@ -330,7 +330,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         if (!named.length) return;
         const have = new Set((await store.attachments.list(postId)).map((a) => a.mediaId));
         for (const mediaId of named) {
-            if (!have.has(mediaId)) await store.attachments.attach({ entityId: postId, mediaId, role: 'inline', alt: null, caption: null, position: 0 });
+            if (!have.has(mediaId)) {
+                await store.attachments.attach({ entityId: postId, mediaId, role: 'inline', alt: null, caption: null, position: 0 });
+                media?.forget?.(mediaId);
+            }
         }
     }
 
@@ -1077,8 +1080,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const attach = () => store.attachments.attach({
                 entityId: post.id, mediaId: id, role, alt: alt || null, caption: caption || null, position: Number.isInteger(pos) ? pos : 0,
             });
-            if (role !== 'cover') return await attach();
-            return await store.tx(async () => {
+            if (role !== 'cover') {
+                const attached = await attach();
+                media?.forget?.(id);
+                return attached;
+            }
+            let replaced = [];
+            const attached = await store.tx(async () => {
                 // Serialize generated replacements with other cover writes to this post.
                 const current = await db.prepare('SELECT state FROM blog_posts WHERE id = ? FOR UPDATE').get(post.id);
                 if (!current || current.state === 'deleted') throw new ApiError(404, 'post.not_found', 'There is no such post');
@@ -1088,9 +1096,14 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                         WHERE entity_id = ? AND role = 'cover' AND state <> 'broken' LIMIT 1`).get(post.id);
                     if (existing) return null;
                 }
-                await db.prepare("DELETE FROM blog_post_attachments WHERE entity_id = ? AND role = 'cover'").run(post.id);
+                replaced = await db.prepare("DELETE FROM blog_post_attachments WHERE entity_id = ? AND role = 'cover' RETURNING media_id").all(post.id);
                 return await attach();
             });
+            if (attached) {
+                media?.forget?.(id);
+                for (const row of replaced) media?.forget?.(row.media_id);
+            }
+            return attached;
         },
 
         setPublishGate,
@@ -1109,7 +1122,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         async detach(viewer, post, attachmentId) {
             actingSubject(viewer);
             if (!await access.canWrite(store, viewer, await blogOf(post), 'edit', post)) throw new ApiError(403, 'post.forbidden', 'You cannot edit this post');
-            return await store.attachments.detach(post.id, attachmentId);
+            const attachment = await store.attachments.get(attachmentId);
+            const removed = await store.attachments.detach(post.id, attachmentId);
+            if (removed && attachment?.entityId === post.id) media?.forget?.(attachment.mediaId);
+            return removed;
         },
     };
     return api;
