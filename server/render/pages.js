@@ -124,10 +124,12 @@ function publicUpdate(post) {
 
 // Boost does a full load when the script set changes, and a post-to-post swap reuses this script.
 const postTimeAssets = () => h`<link rel="stylesheet" href="${asset('css/post-time.css')}"><script src="${asset('js/post-time.js')}" defer></script>`;
-// A counted post's page: the shared views client, then post-views.js, which hands the article's data-ov-open to it.
-const postViewAssets = (post, o) => (o.countViews === false ? '' : views.pageScripts(post, { sharedUrl: ovServe.url('ov-views.js'), ownUrl: asset('js/post-views.js') }));
-const postOpen = (post, author, o) => (o.countViews === false ? '' : views.openAttrs(post, author));
-const postCount = (post, o) => (o.countViews === false ? '' : views.pageCount(post));
+// A counted post's page: the shared views client, then post-views.js, which hands the article's data-ov-open to it. Only
+// when the route says so (countViews: true, a reader's page of an active blog): a preview, a suspended blog's page that
+// only staff can open, or a caller that does not say, counts nothing.
+const postViewAssets = (post, o) => (o.countViews === true ? views.pageScripts(post, { sharedUrl: ovServe.url('ov-views.js'), ownUrl: asset('js/post-views.js') }) : '');
+const postOpen = (post, author, o) => (o.countViews === true ? views.openAttrs(post, author) : '');
+const postCount = (post, o) => (o.countViews === true ? views.pageCount(post) : '');
 
 /**
  * Markdown body with media: a line `[[media:med_…]]` places that attachment's <figure> there.

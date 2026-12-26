@@ -5,7 +5,8 @@
  * tag page, a writer's page) carries data-ov-view="blog:post:<id>" with a <span data-ov-view-count> inside it; the
  * post's own page (both layouts) names the post in data-ov-open and a count place of its own, and loads the shared
  * views client and post-views.js. An unlisted, members-only or private post, and a preview, carry neither, on any page.
- * post-views.js opens each article once, also across a boosted swap.
+ * A suspended blog's post, which staff can still open, carries neither. post-views.js opens each article once, and once
+ * it has opened one every move from the page is a full load, so the post left behind stops counting reading time.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -147,28 +148,142 @@ const keys = (html) => cards(html).map((c) => c.key);
         assert.match(pv.text, /My first stream/, 'the preview did render the post');
     });
 
-    await check('post-views.js: each article opened once with its ref and writer, a boosted swap opens the new one', async () => {
-        const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'post-views.js'), 'utf8');
-        const article = (open, creator) => ({ getAttribute: (n) => (n === 'data-ov-open' ? open : n === 'data-ov-view-creator' ? creator : null) });
-        let shown = [article('blog:post:pst_A', 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W')];
-        const listeners = {};
-        const seen = [];
-        const opened = { push: (ref) => seen.push(JSON.parse(JSON.stringify(ref))), get length() { return seen.length; } };
-        const document = { querySelectorAll: (sel) => { assert.strictEqual(sel, 'article[data-ov-open]'); return shown; }, addEventListener: (e, f) => { listeners[e] = f; } };
-        const window = { OpenVibeViews: { open: (ref) => opened.push(ref) } };
-        vm.runInNewContext(src, { window, document });
-        vm.runInNewContext(src, { window, document });   // the same script twice on one page: still one listener
-        assert.deepStrictEqual(seen, [{ service: 'blog', kind: 'post', id: 'pst_A', creator: 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W' }]);
-        listeners['ov:boost:load']();
-        assert.strictEqual(opened.length, 1, 'the same article is not opened again');
-        shown = [article('blog:post:pst_B', null)];
-        listeners['ov:boost:load']();
-        assert.deepStrictEqual(seen[1], { service: 'blog', kind: 'post', id: 'pst_B' });
-        shown = [article('not a ref', null)];
-        listeners['ov:boost:load']();
-        assert.strictEqual(opened.length, 2, 'a malformed ref is never sent');
-        const none = { querySelectorAll: () => { throw new Error('looked without a client'); }, addEventListener() {} };
-        vm.runInNewContext(src, { window: {}, document: none });   // the client did not load: nothing happens
+    await check('a suspended blog\'s post that staff can still open: no ref, no count, no scripts, so their visit is never sent', async () => {
+        const bob = t.network.addUser('bob', { display_name: 'Bob' });
+        const staff = t.network.addUser('boss', { role: 'admin' });
+        assert.strictEqual((await t.get('/api/v1/blogs', { as: bob, json: {} })).status, 201);
+        const post = await publish(bob, 'bob', { title: 'Before the suspension', tags: 'live' });
+        const url = postPath(post, 'bob');
+        assert.match((await t.get(url, { as: staff })).text, new RegExp(`data-ov-open="blog:post:${post.id}"`), 'an active blog\'s post counts');
+        const blog = await t.ctx.blogs.byHandle('bob');
+        await t.ctx.store.db.prepare("UPDATE blogs SET status = 'suspended' WHERE id = ?").run(blog.id);
+        assert.strictEqual((await t.get(url)).status, 404, 'a reader is told nothing is there');
+        const r = await t.get(url, { as: staff });
+        assert.strictEqual(r.status, 200, 'staff still open it (access.canReadPost)');
+        assert.match(r.text, /Before the suspension/);
+        assert.ok(!/data-ov-open|data-ov-view|post-views\.js|ov-views\.js/.test(r.text), 'staff\'s visit to a suspended blog says and sends nothing');
+    });
+
+    // The browser side runs the pinned openvibe-shared/ov-views.js (as /shared serves it) and post-views.js together on a
+    // simulated clock and page: what reaches Media is what the review measured, not what a stub records.
+    const sharedSrc = (await t.get('/shared/ov-views.js')).text;
+    const ownSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'post-views.js'), 'utf8');
+    const browser = () => {
+        let now = Date.parse('2026-12-26T12:00:00Z');
+        let seq = 0;
+        const timers = new Map();
+        const sent = [];
+        const clock = {
+            advance(ms) {
+                const end = now + ms;
+                for (;;) {
+                    let due = null;
+                    for (const [id, tm] of timers) if (tm.at <= end && (!due || tm.at < due[1].at)) due = [id, tm];
+                    if (!due) break;
+                    timers.delete(due[0]);
+                    now = due[1].at;
+                    due[1].fn();
+                }
+                now = end;
+            },
+        };
+        /** One loaded page: its document, its window, its boost controller (openvibe-shared/boost.js's swap and stop). */
+        const page = (articles, { boost = 'before' } = {}) => {
+            const pg = { dead: false, stopped: false, navigations: [], shown: articles };
+            const on = (bag) => ({
+                addEventListener(type, fn, o) { (bag[type] = bag[type] || []).push({ fn, once: Boolean(o && o.once) }); },
+                removeEventListener(type, fn) { bag[type] = (bag[type] || []).filter((l) => l.fn !== fn); },
+                fire(type, ev = { type }) { for (const l of [...(bag[type] || [])]) { if (l.once) this.removeEventListener(type, l.fn); l.fn(ev); } },
+            });
+            const document = Object.assign(on({}), {
+                hidden: false, readyState: 'interactive', currentScript: null, body: null,
+                querySelectorAll: (sel) => (sel === 'article[data-ov-open]' ? pg.shown : []),
+            });
+            const leave = (how, href) => {
+                if (pg.dead) return;
+                pg.navigations.push(how === 'assign' ? href : how);
+                win.fire('pagehide', { type: 'pagehide', persisted: false });
+                pg.dead = true;
+                for (const [id, tm] of timers) if (tm.page === pg) timers.delete(id);   // the document is gone, its timers with it
+            };
+            const win = Object.assign(on({}), {
+                document, navigator: {}, console,
+                location: { hostname: 'openvibe.blog', href: 'https://openvibe.blog/', assign: (href) => leave('assign', href), reload: () => leave('reload') },
+                sessionStorage: { getItem: () => null, setItem() {} },
+                fetch: (url, init) => { if (!pg.dead) for (const e of JSON.parse(init.body).events) sent.push({ id: e.ref.id, how: e.how, seconds: e.seconds, at: now }); },
+                setTimeout: (fn, ms) => { const id = ++seq; timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn, page: pg }); return id; },
+                clearTimeout: (id) => { timers.delete(id); },
+                Date: class extends Date { static now() { return now; } },
+            });
+            win.window = win;
+            const controller = {
+                stop() { pg.stopped = true; },
+                go(href, next) {   // a click on a same-site link: a stopped controller loads the page, else it swaps <main>
+                    if (pg.stopped) return win.location.assign(href);
+                    pg.shown = next;
+                    document.fire('ov:boost:load', { type: 'ov:boost:load', detail: { url: href } });
+                },
+            };
+            const ctx = vm.createContext(win);
+            const setBoost = () => { win.OVBoost = { controller }; };
+            if (boost === 'before') setBoost();
+            vm.runInContext(sharedSrc, ctx);
+            vm.runInContext(ownSrc, ctx);
+            if (boost === 'after') { setBoost(); document.fire('DOMContentLoaded'); }
+            Object.assign(pg, { win, document, controller, ctx });
+            return pg;
+        };
+        const of = (id) => sent.filter((e) => e.id === id).map((e) => `${e.how}:${e.seconds}`);
+        return { clock, page, sent, of };
+    };
+    const art = (open, creator = null) => ({ getAttribute: (n) => (n === 'data-ov-open' ? open : n === 'data-ov-view-creator' ? creator : null) });
+
+    await check('post-views.js: from post A to post B after a second, A sends 0 s and its 1 s at the move, never 5 s or 60 s; B its own', async () => {
+        for (const boost of ['before', 'after']) {
+            const b = browser();
+            const A = b.page([art('blog:post:pst_A', 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W')], { boost });
+            assert.strictEqual(A.stopped, true, `${boost}: a counted post stops boost, so every move from it is a page load`);
+            b.clock.advance(1000);
+            A.controller.go('/@alice/b', [art('blog:post:pst_B')]);   // the reader follows a link to post B
+            assert.deepStrictEqual(A.navigations, ['/@alice/b'], `${boost}: a full page load, not a swap`);
+            const B = b.page([art('blog:post:pst_B')], { boost });
+            b.clock.advance(63_000);   // a minute read, and the 2 s batch after it
+            assert.deepStrictEqual(b.of('pst_A'), ['open:0', 'open:1'], `${boost}: A ends at the move`);
+            assert.deepStrictEqual(b.of('pst_B'), ['open:0', 'open:5', 'open:60'], `${boost}: B is read for a minute`);
+            assert.strictEqual(B.stopped, true);
+        }
+    });
+
+    await check('post-views.js: a swap that happens all the same reloads the page it brought, so A ends there and opens nothing more', async () => {
+        const b = browser();
+        const A = b.page([art('blog:post:pst_A')], { boost: 'none' });
+        b.clock.advance(1000);
+        A.shown = [art('blog:post:pst_B')];   // boost started where post-views.js could not stop it, and swapped in B
+        A.document.fire('ov:boost:load');
+        assert.deepStrictEqual(A.navigations, ['reload']);
+        b.page([art('blog:post:pst_B')], { boost: 'none' });
+        b.clock.advance(63_000);   // a minute read, and the 2 s batch after it
+        assert.deepStrictEqual(b.of('pst_A'), ['open:0', 'open:1']);
+        assert.deepStrictEqual(b.of('pst_B'), ['open:0', 'open:5', 'open:60'], 'B is opened once, by its own page');
+    });
+
+    await check('post-views.js: one open per article and page, its ref and writer; a bad ref, a missing or failing client send nothing', async () => {
+        const b = browser();
+        const A = b.page([art('blog:post:pst_A', 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W')]);
+        vm.runInContext(ownSrc, A.ctx);   // the same script twice on one page: still one open
+        b.clock.advance(3000);
+        assert.deepStrictEqual(b.of('pst_A'), ['open:0']);
+        const once = [];
+        const window = { OpenVibeViews: { open: (ref) => once.push(JSON.parse(JSON.stringify(ref))) } };
+        const document = { readyState: 'complete', querySelectorAll: () => [art('blog:post:pst_A', 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W'), art('not a ref')], addEventListener() {} };
+        vm.runInNewContext(ownSrc, { window, document });
+        assert.deepStrictEqual(once, [{ service: 'blog', kind: 'post', id: 'pst_A', creator: 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W' }], 'the ref and its writer; a malformed ref is never sent');
+        const none = { readyState: 'complete', querySelectorAll: () => { throw new Error('looked without a client'); }, addEventListener() {} };
+        vm.runInNewContext(ownSrc, { window: {}, document: none });   // the client did not load: nothing happens
+        let stopped = false;
+        const failing = { OpenVibeViews: { open: () => { throw new Error('Media is down'); } }, OVBoost: { controller: { stop: () => { stopped = true; } } } };
+        vm.runInNewContext(ownSrc, { window: failing, document: { readyState: 'complete', querySelectorAll: () => [art('blog:post:pst_A')], addEventListener() {} } });
+        assert.strictEqual(stopped, false, 'a failed client leaves the page as it was, boost included');
     });
 
     await t.close();

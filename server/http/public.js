@@ -187,9 +187,29 @@ function createPublicRoutes(ctx) {
         }, { cacheable: !scope.restricted && !scope.restrictedAuthor });
     }
 
+    // The home's later pages (/?page=N, the first page's Next page link): the same index, tabs and filter as the first,
+    // art cards alone, so the next page added in place is cards like the ones above it.
+    async function homeMore(req, res, blog) {
+        const { tab, q, items, pager, feeds, scope } = await indexData(req, blog, '/');
+        if (pager.outOfRange && pager.total) return notFound(req, res);
+        const path = publication.blogPath(blog);
+        const canonical = seo.canonicalUrl(config.baseUrl, `/?page=${pager.page}`, { query: ['page'] });
+        const blogLd = { '@context': 'https://schema.org', '@type': 'Blog', '@id': `${publication.abs(path)}#blog`, name: blog.title, url: publication.abs(path), description: blog.description || undefined, publisher: { '@type': 'Organization', name: 'OpenVibe', url: 'https://openvibe.network' } };
+        return send(req, res, 200, {
+            title: blog.title, description: blog.description, summary: SITE_SUMMARY,
+            decision: pageDecision(canonical, { empty: pager.total === 0, query: ['page'] }),
+            canonical, feeds, theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language,
+            train: await aiTraining.pageTrain(items.map((i) => i.post), { blog }),
+            prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
+            jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items })],
+            styles: [showcase.STYLESHEET], bodyClass: 'blog-home',
+            body: homePage.homeMoreBody({ blog, items, pager, index: { tab: tab.id, q, base: '/' } }),
+        }, { cacheable: !scope.restricted && !scope.restrictedAuthor });
+    }
+
     async function blogFront(req, res, blog, { home = false } = {}) {
         const page = pageNumber(req);
-        if (home && page === 1) return await homeIndex(req, res, blog);
+        if (home) return page === 1 ? await homeIndex(req, res, blog) : await homeMore(req, res, blog);
         const scope = await access.listingScope(store, req.viewer, blog);
         const path = publication.blogPath(blog);
         const { total, posts: rows } = await posts.listPublished({ blogId: blog.id, ...scope, limit: PER_PAGE, offset: (page - 1) * PER_PAGE });
@@ -544,7 +564,9 @@ function createPublicRoutes(ctx) {
                 decisionNote: preview ? `preview · ${decision.robots}` : null,
                 comments, canEdit: await access.canWrite(store, req.viewer, blog, 'edit', post),
                 urlFor: media.urlFor, shareUrl: publication.postUrl(blog, post), breadcrumbs: crumbs, jsonUrl: `${path}.json`,
-                countViews: !preview,   // a preview is not a reader's view (render/views.js counts published public posts only)
+                // A reader's view of a post (render/views.js counts published public posts only): never a preview, and never a
+                // suspended blog's page, which only staff can open (access.canReadPost) and which is no reader's view either.
+                countViews: !preview && blog.status === 'active',
                 postPath: path, csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
                 viewerSubject: req.viewer.kind === 'user' ? req.viewer.subject || null : null,
                 loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,

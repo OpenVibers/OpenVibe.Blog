@@ -201,5 +201,16 @@ function homeJsonLd({ base, items }) {
     return out;
 }
 
+/**
+ * A later page of the home's index (/?page=N): the first page's tabs, filter and art cards, cards alone. The first page's
+ * script adds the next page in place from its .bh-artcards cards (public/js/blog-index.js); a blog's plain post list here
+ * left it nothing to add, and it removed the Next page link.
+ */
+function homeMoreBody({ blog, items, pager, index = {} }) {
+    return String(h`<section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
+${raw(indexList({ base: index.base || '/', tab: index.tab || 'latest', q: index.q || '', items, pager }))}
+<p class="bh-more bh-all"><a href="/@${blog.handle}">Every post, newest first</a></p></section>`);
+}
+
 module.exports = {
-    asPost, homeBody, homeJsonLd, indexList, indexTabs, nameFilter, INDEX_TABS, siteName, FAQ };
+    asPost, homeBody, homeMoreBody, homeJsonLd, indexList, indexTabs, nameFilter, INDEX_TABS, siteName, FAQ };

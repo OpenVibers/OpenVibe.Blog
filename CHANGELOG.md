@@ -8,8 +8,14 @@
   post under, and its meta line shows the eye and the public number (openvibe-shared 4.531.0 `ov-views.js`, pinned).
   A post's own page shows its number with the date and calls `OpenVibeViews.open`. Unlisted, members-only and private
   posts, drafts and previews carry no ref and show nothing. On a phone the banner's long date and its tag already fill
-  the line, so the banner's number stands beside Read more. `server/render/views.js`, `public/js/post-views.js`;
+  the line, so the banner's number stands beside Read more. A suspended blog's post, which only staff can open, counts
+  nothing either. `OpenVibeViews.open` counts reading time until the page goes, so once a post's page has opened its
+  post every move from it is a full page load (boost stopped; a swap all the same reloads): the post left behind no
+  longer sends 5 s and 60 s while the next one is read. `server/render/views.js`, `public/js/post-views.js`;
   `test/views-everywhere.test.js`.
+- **The home's next page is art cards** like its first. `/?page=2` was a blog's plain post list, so the script that adds
+  the next page in place found no card, added nothing and removed the Next page link; a tab's next page also lost its
+  tab. It is now the index's cards alone, with its tabs and filter. `test/devblog-index.test.js`.
 - **An unpublish during a scheduled publish no longer leaves a published draft** (the owner, 12-24). A job the worker
   has already claimed can't be cancelled, and it runs. An unpublish or a cancel of the schedule sent while that
   publish was running read the post as still scheduled and set it back to a draft, while Search and the feeds had it
