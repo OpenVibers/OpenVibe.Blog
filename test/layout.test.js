@@ -53,7 +53,8 @@ const split = (html) => ({ head: html.slice(0, html.indexOf('</head>')), body: h
         assert.ok(body.includes('data-ov-nav-link="true" href="/auth/login?next=%2Fwrite">Sign in to write</a>'), 'the signed-out writer gate is in server HTML');
         assert.ok(body.includes('id="ov-footer"'), 'the server-rendered footer');
         assert.ok(body.includes('OpenVibeFooter.init(window.__OV_PAGE.footer)'), 'the footer is initialised');
-        assert.ok(/<main id="main" class="page blog-surface" style="--[^"]+" data-blog-theme="paper">/.test(body), 'the theme preset stays on the content surface');
+        // ...and the public post's open (render/views.js) beside it, for the shared views client.
+        assert.ok(new RegExp(`<main id="main" class="page blog-surface" style="--[^"]+" data-blog-theme="paper" data-ov-view-open="blog:post:${id}"( data-ov-view-creator="usr_[0-9A-Z]{26}")?>`).test(body), 'the theme preset stays on the content surface, the post\'s open with it');
         assert.strictEqual(count(r.text, /<main\b/g), 1, 'one <main>');
         // vibe is the network's default: a blog on it follows the reader's OpenVibe theme, so no colours are pinned.
         const { renderPage } = require('../server/render/layout');
