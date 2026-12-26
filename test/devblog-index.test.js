@@ -105,6 +105,33 @@ const MED = 'med_01J8ZQ4X3M000000000000000A';
         assert.strictEqual((second.text.match(/<li class="ovdb-card"/g) || []).length, 2);
     });
 
+    await check('the home\'s next page is art cards as well, which the page adding it in place reads (it was a plain post list)', async () => {
+        // public/js/blog-index.js appends the next page's `.bh-artcards > li`; with none, it added nothing and removed Next page.
+        const cardsOf = (html) => {
+            const at = html.indexOf('<ol class="ovdb ovdb-grid bh-artcards">');
+            return at < 0 ? [] : html.slice(at, html.indexOf('</ol>', at)).match(/<li class="ovdb-card"/g) || [];
+        };
+        const nextOf = (html) => { const m = /<a class="bh-next" href="([^"]+)">Next page<\/a>/.exec(html); return m ? m[1].replace(/&amp;/g, '&') : null; };
+        const first = await t.get('/');
+        assert.strictEqual(nextOf(first.text), '/?page=2');
+        const second = await t.get('/?page=2');
+        assert.strictEqual(second.status, 200);
+        assert.doesNotMatch(second.text, /class="post-list"/, 'not a blog\'s plain list');
+        assert.match(second.text, /aria-current="page">2<\/span>/);
+        assert.doesNotMatch(second.text, /class="bh-banner/, 'cards alone: no post is featured away');
+        assert.strictEqual(cardsOf(second.text).length, 5, 'the 20 posts past the first 15');
+        assert.match(second.text, /Meet the builders/, 'the oldest post is on page two');
+        assert.strictEqual(nextOf(second.text), null, 'the last page has no next');
+        // A tab's next page keeps the tab: the Devblog tab's 17 posts, two of them on page two.
+        const tabbed = nextOf((await t.get('/?tab=devblog')).text);
+        assert.strictEqual(tabbed, '/?page=2&tab=devblog');
+        const devPage = await t.get(tabbed);
+        assert.strictEqual(devPage.status, 200);
+        assert.match(devPage.text, /<a href="\/\?tab=devblog" aria-current="page">Devblog<\/a>/);
+        assert.strictEqual(cardsOf(devPage.text).length, 2);
+        assert.doesNotMatch(devPage.text, /Meet the builders/, 'a Community post is not under Devblog');
+    });
+
     await check('the index keeps WebSite and ItemList structured data', async () => {
         const page = await t.get('/devblog');
         const lds = [...page.text.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));

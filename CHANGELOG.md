@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Views on every post** (the owner, 12-25: "add the views feature to everything else, like pastes and posts"). Every
+  card of a published public post (the home's banner, art cards and members' cards, a blog's index, the devblog, tag,
+  category, series and writer pages) carries `data-ov-view="blog:post:<id>"`, the ref Network's feed already counts a
+  post under, and its meta line shows the eye and the public number (openvibe-shared 4.532.0 `ov-views.js`, pinned).
+  A post's own page shows its number with the date and says `data-ov-view-open="blog:post:<id>"` on its `<main>`:
+  Shared opens it once, also when Boost swaps the next post in without a load, and stops it when the page is left, so
+  the post left behind no longer sends 5 s and 60 s while the next one is read. Blog has no script of its own that
+  calls `OpenVibeViews.open` (the owner's rule, 12-25). Unlisted, members-only and private posts, drafts and previews
+  carry no ref and show nothing. On a phone the banner's long date and its tag already fill the line, so the banner's
+  number stands beside Read more. A suspended blog's post, which only staff can open, counts nothing either.
+  `server/render/views.js`, `server/render/layout.js`; `test/views-everywhere.test.js`.
+- **The home's next page is art cards** like its first. `/?page=2` was a blog's plain post list, so the script that adds
+  the next page in place found no card, added nothing and removed the Next page link; a tab's next page also lost its
+  tab. It is now the index's cards alone, with its tabs and filter. `test/devblog-index.test.js`.
 - **An unpublish during a scheduled publish no longer leaves a published draft** (the owner, 12-24). A job the worker
   has already claimed can't be cancelled, and it runs. An unpublish or a cancel of the schedule sent while that
   publish was running read the post as still scheduled and set it back to a draft, while Search and the feeds had it

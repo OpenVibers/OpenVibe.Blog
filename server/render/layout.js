@@ -17,6 +17,7 @@ const path = require('path');
 const layout = require('openvibe-publishing/layout');
 const { escapeHtml: esc } = require('openvibe-publishing/ssr');
 const sharedSeo = require('openvibe-shared/seo');
+const views = require('./views');
 
 const NETWORK_URL = 'https://openvibe.network';
 const SITE_NAME = 'OpenVibe.Blog';
@@ -56,7 +57,9 @@ function themeStyle(vars) {
  * o: title, description, decision (required), canonical, type ('website'|'article'), image,
  *    jsonLd [], feeds [{ type, href, title }], body (HTML), viewer, config, csrf,
  *    theme { slug, vars }, published, modified, author, prev, next, bodyClass, styles [openvibe-shared stylesheet names],
- *    train (given and not true: a person on this page said no to AI training, so robots gets noai, noimageai)
+ *    train (given and not true: a person on this page said no to AI training, so robots gets noai, noimageai),
+ *    viewOpen { post, author } (a reader's page of one post: <main data-ov-view-open>, render/views.js; only a
+ *    published public post gets it)
  */
 function renderPage(o) {
     if (!o.decision) throw new TypeError('renderPage needs the gate decision');
@@ -96,7 +99,12 @@ function renderPage(o) {
         ] }],
     };   // full on the front page only (Shared 4.19)
     const vars = o.theme ? themeStyle(o.theme.vars) : '';
-    const style = o.theme ? `${vars ? ` style="${esc(vars)}"` : ''} data-blog-theme="${esc(o.theme.slug)}"` : '';
+    const theme = o.theme ? `${vars ? ` style="${esc(vars)}"` : ''} data-blog-theme="${esc(o.theme.slug)}"` : '';
+    // A page that shows one public post says so on its <main> (the owner's rule, 12-25; openvibe-shared 4.532.0): Shared
+    // opens it once, also when Boost swaps the next post in without a load (it copies <main>'s attributes), and stops it
+    // when the page is left. Blog has no script of its own that calls OpenVibeViews.open.
+    const open = o.viewOpen ? views.openAttrs(o.viewOpen.post, o.viewOpen.author) : '';
+    const style = theme + open;
     const account = signedIn
         ? `<a href="/write">Write</a> · <a href="/auth/logout?next=${loginNext}">Sign out</a>`
         : `<a href="/auth/login?next=${loginNext}">Sign in with OpenVibe</a>`;
@@ -141,7 +149,7 @@ function renderPage(o) {
         head: [o.head, ...(o.inlineStyles || []).map((css) => `<style>${css}</style>`)].filter(Boolean).join('\n'),
     });
     // A blog's theme preset applies to its content surface only: the custom properties and the preset's
-    // slug stay on <main> (the layout writes that tag before any page body, so the first match is it).
+    // slug stay on <main>, with the post's open (the layout writes that tag before any page body, so the first match is it).
     return style ? html.replace('<main id="main" class="page blog-surface">', () => `<main id="main" class="page blog-surface"${style}>`) : html;
 }
 
