@@ -36,6 +36,7 @@ const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw, escapeHtml: esc } = ssr;
 const { markAttr } = require('./name-mark');
+const views = require('./views');
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
 // The prose of a post without rich blocks: the same renderer as the blocks' prose, so folds, tables and list leads come
 // out alike in both layouts.
@@ -123,6 +124,10 @@ function publicUpdate(post) {
 
 // Boost does a full load when the script set changes, and a post-to-post swap reuses this script.
 const postTimeAssets = () => h`<link rel="stylesheet" href="${asset('css/post-time.css')}"><script src="${asset('js/post-time.js')}" defer></script>`;
+// A counted post's page: the shared views client, then post-views.js, which hands the article's data-ov-open to it.
+const postViewAssets = (post, o) => (o.countViews === false ? '' : views.pageScripts(post, { sharedUrl: ovServe.url('ov-views.js'), ownUrl: asset('js/post-views.js') }));
+const postOpen = (post, author, o) => (o.countViews === false ? '' : views.openAttrs(post, author));
+const postCount = (post, o) => (o.countViews === false ? '' : views.pageCount(post));
 
 /**
  * Markdown body with media: a line `[[media:med_…]]` places that attachment's <figure> there.
@@ -135,9 +140,9 @@ function renderBody(content, attachments, options = {}) {
 
 function postListItem(item) {
     const { post, rev, url, author, tags, badge } = item;
-    return h`<li class="post-item">
+    return h`<li class="post-item"${raw(views.cardAttrs(post, author))}>
 <h2 class="post-item-title"><a href="${url}">${archiveLabel(rev.fields.title)}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h2>
-<p class="meta">${time(post.published_at)}${author ? h` · <a href="${author.url}"${markAttr(author)}>${author.name}</a>` : ''}</p>
+<p class="meta">${time(post.published_at)}${author ? h` · <a href="${author.url}"${markAttr(author)}>${author.name}</a>` : ''}${raw(views.cardCount(post))}</p>
 <p class="summary">${rev.fields.summary || ssr.markdownToText(rev.content, 220)}</p>
 ${tags && tags.length ? h`<p class="tags">${tags.map((t) => h`<a href="${t.url}">#${t.name}</a> `)}</p>` : ''}
 </li>`;
@@ -275,13 +280,13 @@ ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
 <div class="post-wrap${toc ? ' has-toc' : ''}">
 ${raw(toc ? contentsHtml(toc) : '')}
 <div class="post-main">
-<article class="post" data-post-id="${post.id}" data-revision="${rev.number}">
+<article class="post" data-post-id="${post.id}" data-revision="${rev.number}"${raw(postOpen(post, author, o))}>
 <header class="post-header">
 ${raw(heroHtml || '')}
 ${heroHtml && heroTitle ? '' : h`<h1 class="post-title">${rev.fields.title}</h1>`}
 ${teaser && !(heroHtml && rendered.heroProse) ? h`<p class="post-teaser">${teaser}</p>` : ''}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? h`${stamp(post.first_published_at || post.published_at)} · ` : ''}${updated ? h`Updated ${updated} · ` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p>
-${postTimeAssets()}
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? h`${stamp(post.first_published_at || post.published_at)} · ` : ''}${updated ? h`Updated ${updated} · ` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${raw(postCount(post, o))}${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p>
+${postTimeAssets()}${raw(postViewAssets(post, o))}
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
@@ -387,16 +392,16 @@ function devblogPostPage(o, parts) {
     const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer([intro && intro.html, ...sections.map((s) => s.html)].join('')))}
-<article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
-${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp)) : header)}
+<article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}"${raw(postOpen(post, author, o))}>
+${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp) + postCount(post, o)) : header)}
 ${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}
 ${intro && intro.html ? raw(`<section class="ovdb ovdb-sec ovdb-intro" style="--ovdb-h:${card.art && card.art.hue != null ? Number(card.art.hue) : devblog.hueFor(card.site || card.title)}"><div class="ovdb-sec-in"><div class="ovdb-sec-panel">${intro.html}</div></div></section>`) : ''}
 ${raw(sections.map((s) => devblog.section({ heading: s.heading, id: s.id, html: s.html, image: s.image || image, author: sectionAuthor(s) }, card)).join(''))}
 <div class="post-devblog-foot">
 ${badge ? h`<p class="chips"><span class="badge">${badge}</span></p>` : ''}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a>` : ''}${firstStamp && !headerHasDate ? h`${author ? ' · ' : ''}${firstStamp}` : ''}${updated ? h`${author || (firstStamp && !headerHasDate) ? ' · ' : ''}Updated ${updated}` : ''}</p>
-${postTimeAssets()}
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a>` : ''}${firstStamp && !headerHasDate ? h`${author ? ' · ' : ''}${firstStamp}` : ''}${updated ? h`${author || (firstStamp && !headerHasDate) ? ' · ' : ''}Updated ${updated}` : ''}${headerHasDate ? '' : raw(postCount(post, o))}</p>
+${postTimeAssets()}${raw(postViewAssets(post, o))}
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Views on every post** (the owner, 12-25: "add the views feature to everything else, like pastes and posts"). Every
+  card of a published public post (the home's banner, art cards and members' cards, a blog's index, the devblog, tag,
+  category, series and writer pages) carries `data-ov-view="blog:post:<id>"`, the ref Network's feed already counts a
+  post under, and its meta line shows the eye and the public number (openvibe-shared 4.531.0 `ov-views.js`, pinned).
+  A post's own page shows its number with the date and calls `OpenVibeViews.open`. Unlisted, members-only and private
+  posts, drafts and previews carry no ref and show nothing. On a phone the banner's long date and its tag already fill
+  the line, so the banner's number stands beside Read more. `server/render/views.js`, `public/js/post-views.js`;
+  `test/views-everywhere.test.js`.
 - **An unpublish during a scheduled publish no longer leaves a published draft** (the owner, 12-24). A job the worker
   has already claimed can't be cancelled, and it runs. An unpublish or a cancel of the schedule sent while that
   publish was running read the post as still scheduled and set it back to a draft, while Search and the feeds had it

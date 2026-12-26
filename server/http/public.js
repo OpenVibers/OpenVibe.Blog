@@ -544,6 +544,7 @@ function createPublicRoutes(ctx) {
                 decisionNote: preview ? `preview · ${decision.robots}` : null,
                 comments, canEdit: await access.canWrite(store, req.viewer, blog, 'edit', post),
                 urlFor: media.urlFor, shareUrl: publication.postUrl(blog, post), breadcrumbs: crumbs, jsonUrl: `${path}.json`,
+                countViews: !preview,   // a preview is not a reader's view (render/views.js counts published public posts only)
                 postPath: path, csrf, signedIn: req.viewer.kind === 'user' && Boolean(req.viewer.subject),
                 viewerSubject: req.viewer.kind === 'user' ? req.viewer.subject || null : null,
                 loginUrl: `/auth/login?next=${encodeURIComponent(path)}`,
