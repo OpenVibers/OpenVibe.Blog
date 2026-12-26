@@ -127,7 +127,7 @@ function load(env = process.env) {
             internalUrl: trim(env.OV_MEDIA_INTERNAL_URL || 'http://127.0.0.1:4100'),
             // The Media tenant (namespace) Blog's objects live in; media.object.read is granted for it.
             app: env.BLOG_MEDIA_APP || 'blog',
-            verifyIntervalMs: int(env.BLOG_MEDIA_VERIFY_INTERVAL_MS, 10 * 60 * 1000),
+            verifyIntervalMs: int(env.BLOG_MEDIA_VERIFY_INTERVAL_MS, 60 * 1000),
         },
 
         // OpenVibe.Community: comment threads (referenced by id, never copied).

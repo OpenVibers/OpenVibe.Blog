@@ -5,7 +5,7 @@
  *   scheduled publication   every BLOG_SCHEDULE_INTERVAL_MS: claim due jobs (leased, so two
  *                           processes never run the same job at once) and apply them; the effect
  *                           is idempotent, so a job re-run after a crash changes nothing
- *   media verification      every BLOG_MEDIA_VERIFY_INTERVAL_MS: ask OpenVibe.Media whether the
+ *   media verification      at most once a minute between batches: ask OpenVibe.Media whether the
  *                           objects attached to published posts still exist; gone → the explicit
  *                           broken-asset state; an outage changes nothing (check_failed)
  *   telemetry retention     openvibe-sdk/telemetry startTelemetryRetention(): a minute after start, then once a day,
@@ -13,11 +13,20 @@
  */
 const { pruneTelemetry, startTelemetryRetention } = require('openvibe-sdk/telemetry');
 
+const MEDIA_WINDOW_MS = 60_000;
+// Blog's resolver can make two object reads (the second tenant on a missing object).
+// Reserve both, even when only one is used, to keep the verification worker under 60 reads/min.
+const MEDIA_OBJECTS_PER_WINDOW = 30;
+
 function createWorker({ config, store, posts, media, outbox, log = console }) {
     let scheduleTimer = null;
     let mediaTimer = null;
     let retention = null;
     let running = false;
+    let verifying = false;
+    const completedChecks = [];
+    const failedChecks = new Map();
+    const clock = store.now || Date.now;
 
     async function scheduleTick() {
         if (running) return null;
@@ -32,17 +41,58 @@ function createWorker({ config, store, posts, media, outbox, log = console }) {
         } finally { running = false; }
     }
 
-    /** Verify the attachments of published posts (at most `limit` posts per run). */
-    async function verifyMedia({ limit = 200 } = {}) {
-        if (!media.enabled) return [];
-        const ids = (await store.db.prepare(`SELECT a.entity_id AS id FROM blog_post_attachments a JOIN blog_posts p ON p.id = a.entity_id
-                                      WHERE p.state = 'published' GROUP BY a.entity_id ORDER BY MIN(COALESCE(a.checked_at, 0)), a.entity_id LIMIT ?`).all(limit)).map((r) => r.id);
-        const out = [];
-        for (const id of ids) {
-            const results = await store.attachments.verify(id, { resolve: media.resolve });
-            out.push({ post: id, results });
-        }
-        return out;
+    /** Read distinct published objects, oldest successful check first. A failed check retains its state and checked_at. */
+    async function verifyMedia({ limit = MEDIA_OBJECTS_PER_WINDOW } = {}) {
+        if (!media.enabled || verifying) return [];
+        verifying = true;
+        try {
+            // Count from completion, conservatively including slow checks straddling a minute boundary.
+            const cutoff = clock() - MEDIA_WINDOW_MS;
+            while (completedChecks.length && completedChecks[0] <= cutoff) completedChecks.shift();
+            const count = Math.min(Math.max(0, Math.floor(Number(limit) || 0)), MEDIA_OBJECTS_PER_WINDOW - completedChecks.length);
+            if (!count) return [];
+            // A failing object remains oldest by checked_at, but a wide outage must not starve other
+            // objects. Reserve at least half a full batch for other items when failures fill its head.
+            // Retry failed items oldest-attempt first; never change the persisted last-known verdict.
+            for (const [id, at] of failedChecks) if (at <= clock() - 60 * MEDIA_WINDOW_MS) failedChecks.delete(id);
+            const candidates = await store.db.prepare(`SELECT a.media_id, array_agg(DISTINCT a.entity_id ORDER BY a.entity_id) AS posts
+                FROM blog_post_attachments a JOIN blog_posts p ON p.id = a.entity_id
+                WHERE p.state = 'published' GROUP BY a.media_id
+                ORDER BY MIN(COALESCE(a.checked_at, -1)), a.media_id LIMIT ?`).all(count + failedChecks.size);
+            const oldest = candidates.slice(0, count);
+            const failed = candidates.filter((r) => failedChecks.has(r.media_id));
+            const other = candidates.filter((r) => !failedChecks.has(r.media_id));
+            const retries = Math.min(failed.length, Math.max(count - other.length,
+                Math.min(Math.max(1, Math.floor(count / 2)), oldest.filter((r) => failedChecks.has(r.media_id)).length)));
+            failed.sort((a, b) => failedChecks.get(a.media_id) - failedChecks.get(b.media_id));
+            const chosen = new Set([...failed.slice(0, retries), ...other.slice(0, count - retries)]);
+            const rows = candidates.filter((r) => chosen.has(r));
+            const byPost = new Map();
+            for (const row of rows) {
+                let verdict;
+                try {
+                    const result = await media.resolve(row.media_id);
+                    if (result && result.exists === true) verdict = { mediaId: row.media_id, outcome: 'available' };
+                    else if (result && result.exists === false && ['not_found', 'deleted', 'forbidden'].includes(result.reason || 'not_found')) {
+                        verdict = { mediaId: row.media_id, outcome: 'broken', reason: result.reason || 'not_found' };
+                    } else verdict = { mediaId: row.media_id, outcome: 'check_failed', error: 'resolver returned no verdict' };
+                } catch (err) {
+                    verdict = { mediaId: row.media_id, outcome: 'check_failed', error: String(err && err.message || err) };
+                } finally {
+                    completedChecks.push(clock());
+                }
+                // The pinned Publishing store updates all attachments of the same object, as verify did.
+                if (verdict.outcome === 'available') await store.attachments.markAvailable(row.media_id);
+                else if (verdict.outcome === 'broken') await store.attachments.markBroken(row.media_id, verdict.reason);
+                if (verdict.outcome === 'check_failed') failedChecks.set(row.media_id, clock());
+                else failedChecks.delete(row.media_id);
+                for (const post of row.posts) {
+                    if (!byPost.has(post)) byPost.set(post, []);
+                    byPost.get(post).push(verdict);
+                }
+            }
+            return [...byPost].map(([post, results]) => ({ post, results }));
+        } finally { verifying = false; }
     }
 
     async function pruneSamples() {
@@ -58,7 +108,7 @@ function createWorker({ config, store, posts, media, outbox, log = console }) {
             scheduleTimer = setInterval(scheduleTick, config.worker.intervalMs);
             scheduleTimer.unref();
             if (media.enabled) {
-                mediaTimer = setInterval(() => verifyMedia().catch((err) => log.warn('[Blog] media verification failed:', err.message)), config.media.verifyIntervalMs);
+                mediaTimer = setInterval(() => verifyMedia().catch((err) => log.warn('[Blog] media verification failed:', err.message)), Math.min(config.media.verifyIntervalMs, MEDIA_WINDOW_MS));
                 mediaTimer.unref();
             }
             retention = startTelemetryRetention({ db: store.db, log, olderThanDays: 14 });
