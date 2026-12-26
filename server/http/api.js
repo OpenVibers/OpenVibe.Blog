@@ -97,9 +97,9 @@ function createApi(ctx) {
         return out;
     }
 
-    async function postDto(post, { full = false } = {}) {
+    async function postDto(post, { full = false, revision = null } = {}) {
         const blog = await posts.blogOf(post);
-        const rev = full ? await posts.head(post) : await posts.revision(post, post.published_revision);
+        const rev = revision || (full ? await posts.head(post) : await posts.revision(post, post.published_revision));
         const shown = post.published_revision ? await posts.revision(post, post.published_revision) : rev;
         const decision = shown ? await publication.decide(blog, post, shown) : null;
         const { tags, categories } = await publication.termsOf(post);
@@ -108,6 +108,7 @@ function createApi(ctx) {
             id: post.id, blog: { id: blog.id, handle: blog.handle }, slug: post.slug, url: publication.postUrl(blog, post),
             state: post.state, visibility: post.visibility, author_subject: post.author_subject,
             title: rev ? rev.fields.title : null, summary: rev ? rev.fields.summary || null : null,
+            art: rev?.fields.art ?? null, layout: rev?.fields.layout ?? null, site: rev?.fields.site ?? null,
             revision: rev ? rev.number : null, published_revision: post.published_revision,
             first_published_at: post.first_published_at ? new Date(post.first_published_at).toISOString() : null,
             published_at: post.published_at ? new Date(post.published_at).toISOString() : null,
@@ -275,7 +276,7 @@ function createApi(ctx) {
         if (!ctx.aiDrafts || !ctx.aiDrafts.enabled) throw new ApiError(503, 'ai.not_configured', 'Drafting with AI is not available on this blog right now');
         const { post, revision } = await ctx.aiDrafts.draft(req.viewer, blog, req.body || {}, tp(req));
         await after(null, post.id, req);
-        return { post: await postDto(post, { full: true }), revision: revision.number };
+        return { post: await postDto(post, { full: true, revision }), revision: revision.number };
     }, 201));
 
     // Feed your blog (12-13, plan §11b B3; server/domain/notes.js): notes, links and data from a person, their key or
@@ -294,7 +295,7 @@ function createApi(ctx) {
         if (input.draft !== true) return { notes: kept };
         const { post, revision, used } = await ctx.notes.draft(req.viewer, blog, { topic: input.topic, ids: kept.map((n) => n.id), recent: await recentTitles(blog) });
         await after(null, post.id, req);
-        return { notes: kept, used, post: await postDto(post, { full: true }), revision: revision.number };
+        return { notes: kept, used, post: await postDto(post, { full: true, revision }), revision: revision.number };
     }, 201));
     router.delete('/blogs/:handle/notes/:id', guard('blog.post.create'), B('blog.notes.add'), run(async (req) => {
         const blog = await mustBlog(req);
@@ -306,14 +307,14 @@ function createApi(ctx) {
         const input = req.body || {};
         const { post, revision, used } = await ctx.notes.draft(req.viewer, blog, { topic: input.topic, ids: input.ids, recent: await recentTitles(blog) });
         await after(null, post.id, req);
-        return { used, post: await postDto(post, { full: true }), revision: revision.number };
+        return { used, post: await postDto(post, { full: true, revision }), revision: revision.number };
     }, 201));
 
     router.post('/blogs/:handle/posts', guard('blog.post.create'), B('blog.post.create'), jsonBody, run(async (req) => {
         const blog = await mustBlog(req);
         const { post, revision } = await posts.create(req.viewer, blog, req.body || {}, tp(req));
         await after(null, post.id, req);
-        return { post: await postDto(post, { full: true }), revision: revision.number };
+        return { post: await postDto(post, { full: true, revision }), revision: revision.number };
     }, 201));
 
     router.get('/blogs/:handle/feed', guard('blog.feed.read'), run(async (req, res) => {
@@ -360,7 +361,7 @@ function createApi(ctx) {
     write('patch', '/posts/:id', guard('blog.post.update'), B('blog.post.update'), async (req, post, b) => {
         const input = { ...b, expectedRevision: b.expected_revision ?? b.expectedRevision };
         const out = await posts.update(req.viewer, post, input, tp(req));
-        return { post: await postDto(out.post, { full: true }), revision: out.revision.number, created: out.created };
+        return { post: await postDto(out.post, { full: true, revision: out.revision }), revision: out.revision.number, created: out.created };
     });
     write('post', '/posts/:id/publish', guard('blog.post.publish'), B('blog.post.publish'), async (req, post, b) => {
         const out = await posts.publish(req.viewer, post, { revision: b.revision }, tp(req));
@@ -386,7 +387,7 @@ function createApi(ctx) {
     });
     write('post', '/posts/:id/revert', guard('blog.post.update'), B('blog.post.update'), async (req, post, b) => {
         const out = await posts.revert(req.viewer, post, { toRevision: b.to_revision ?? b.toRevision, expectedRevision: b.expected_revision ?? b.expectedRevision });
-        return { revision: out.revision.number, post: await postDto(out.post, { full: true }) };
+        return { revision: out.revision.number, post: await postDto(out.post, { full: true, revision: out.revision }) };
     }, 201);
     // A review by the AI editor (a svc:… principal acting as itself) needs blog.review.ai_editor.
     // People, and services acting for a person, are judged by posts.review as before.

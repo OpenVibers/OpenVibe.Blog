@@ -110,8 +110,21 @@ curl -s -X PATCH ${b}/api/v1/posts/pst_… -H "Authorization: Bearer $KEY" -H "C
   -d '{"expectedRevision": 1, "title": "The arm learns to wave back"}'
 \`\`\`
 
-\`expectedRevision\` is required for any change to the text, so two writers never overwrite each other (a conflict is
-409: read it again and re-apply). A published post keeps showing its published revision until you publish the new one.
+\`expectedRevision\` is required for any change to the revision, so two writers never overwrite each other (a conflict is
+412: read it again and re-apply). The writer's post from GET, create, edit, publish and revert carries \`art\`, \`layout\` and
+\`site\` of its \`revision\` (null for an unset field). Publish's writer view still shows the head; \`published_revision\`
+and the publication receipt name what is live. The public page's .json and reader API show the published revision's look,
+not the draft's, until you publish the new one.
+
+Send only the part of the look to change, for example:
+
+\`\`\`json
+{ "expected_revision": 1, "art": { "hue": 40 } }
+\`\`\`
+
+It keeps the existing scene and words. An \`art.words\` object keeps omitted lines in the same scene; a new scene needs
+its own words. A complete lettering object (style, hue, kicker, no scene or words), or an object with all five art fields,
+replaces the old art. Send \`"art": null\` to clear the art, or null for an individual field to clear it.
 Also: \`POST /api/v1/posts/{id}/unpublish\`, \`DELETE /api/v1/posts/{id}\`, \`GET /api/v1/posts/{id}/revisions\`.
 
 ## 6. Let OpenVibe's AI write the draft
