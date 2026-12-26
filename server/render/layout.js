@@ -124,6 +124,7 @@ function renderPage(o) {
         url: o.url,
         type: o.type || 'website',
         image: o.image,
+        imageAlt: o.imageAlt,
         author: o.author,
         jsonLd: o.jsonLd,
         feeds: o.feeds,
@@ -146,7 +147,7 @@ function renderPage(o) {
         // The discovery tags of the page's Markdown twin (public.js's send adds them; renderDocument has no
         // agentLayer switch).
         // The rules that show the picked item of a pick list are written for the page, because there is one per item.
-        head: [o.head, ...(o.inlineStyles || []).map((css) => `<style>${css}</style>`)].filter(Boolean).join('\n'),
+        head: [o.head, ...(o.imageWidth && o.imageHeight ? [`<meta property="og:image:width" content="${esc(o.imageWidth)}">`, `<meta property="og:image:height" content="${esc(o.imageHeight)}">`] : []), ...(o.inlineStyles || []).map((css) => `<style>${css}</style>`)].filter(Boolean).join('\n'),
     });
     // A blog's theme preset applies to its content surface only: the custom properties and the preset's
     // slug stay on <main>, with the post's open (the layout writes that tag before any page body, so the first match is it).
