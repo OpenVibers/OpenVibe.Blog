@@ -26,7 +26,8 @@
     "blog.post.unpublish",
     "blog.post.delete",
     "blog.feed.read",
-    "blog.review.ai_editor"
+    "blog.review.ai_editor",
+    "blog.ai_activity.verify"
   ],
   "eventsProduced": [
     "blog.post.created",

@@ -43,6 +43,8 @@ const { createDiscoveryRoutes } = require('./http/discovery');
 const { createActorLimits } = require('./http/actor-limits');
 const { createBlogReadiness } = require('./observability');
 const { createWorker } = require('./worker');
+const { receiptCountable } = require('./domain/ai-activity');
+const { checkCapability, CAPABILITIES } = require('./auth/capabilities');
 const { createSharing, describeRef } = require('./sharing');
 const { assetVersion, PUBLISHING_FILES } = require('./render/layout');
 
@@ -177,6 +179,22 @@ async function createApp(opts = {}) {
         ? createNetworkSender({ networkInternalUrl: config.networkInternalUrl, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret, fetch: fetchImpl })
         : async () => { throw new Error('OV_OAUTH_CLIENT_SECRET is not set: Blog cannot answer account events'); });
     app.post('/internal/events', ctx.accountData.consumer({ secrets: config.events.secrets, send: ctx.accountSend, log, onEvent: (ev) => (ev.event_type === 'network.ai_training.changed' ? aiTraining.onEvent(ev) : 'ignored:type') }));
+    // ── Network → Blog: the scoped ai.activity receipt recheck (item 172; loopback only, like /internal/events) ──
+    // Before it counts an ai.activity event, Network asks whether the post behind that event id is still countable
+    // public AI work. Only Network's own service token holding blog.ai_activity.verify may ask, and the answer is
+    // { countable } alone: no post id, title or blog, and an unknown event id looks the same as a withdrawn post.
+    app.get('/internal/ai-activity/receipts/:eventId', viewers.middleware(), async (req, res, next) => {
+        try {
+            const v = req.viewer;
+            if (!v || v.kind !== 'service') return contracts.http.sendProblem(res, 401, 'auth.required', { detail: 'a Network service token is required', ctx: req.ov });
+            const cap = checkCapability(v.claims, CAPABILITIES.AI_ACTIVITY_VERIFY);
+            if (v.service !== 'svc:network' || !cap.allowed) {
+                return contracts.http.sendProblem(res, 403, 'capability.denied', { detail: `${CAPABILITIES.AI_ACTIVITY_VERIFY} is Network's alone`, ctx: req.ov });
+            }
+            const countable = await receiptCountable({ store, publication }, req.params.eventId);
+            res.set('Cache-Control', 'no-store').json({ countable });
+        } catch (err) { next(err); }
+    });
 
     app.use(helmet({
         contentSecurityPolicy: {

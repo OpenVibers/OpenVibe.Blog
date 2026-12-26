@@ -17,7 +17,7 @@ const ssr = require('openvibe-publishing/ssr');
 const hooks = require('openvibe-publishing/index-hooks');
 const authorship = require('openvibe-publishing/authorship');
 const reviewKind = require('./review-kind');
-const aiActivity = require('./ai-activity');
+const { emitActivity } = require('./ai-activity');
 
 // Blog's editorial policy for the gate: sources are optional on a blog; a very short post is
 // served and listed in feeds but not offered to search engines (reason "thin"). Blog keeps
@@ -203,12 +203,44 @@ function createPublication({ store, config, outbox, indexnow }) {
     }
 
     /**
+     * AI at work (item 172): the first time an AI-authored post is both published and public on an active blog it
+     * counts once, receipted durably per post (server/domain/ai-activity.js). Every path calls this INSIDE the
+     * transaction that makes the change: manual, scheduled, pipeline and editor through afterChange, the Share sheet
+     * from its audience hook (server/sharing.js), so the receipt and the event commit with the change or not at all.
+     * The transition is read from the snapshots, not the action label, so making an unlisted published post public
+     * counts too; quiet backdated publishes stay out (their hour is not this hour), as do suspended blogs (the due
+     * path rechecks status here, at emission). This is Blog's one ai.activity producer: it replaces #585's
+     * publish-only emission and keeps its rules (mode 'ai' only, the post's publication minute, nothing quiet).
+     * Off unless BLOG_AI_ACTIVITY=on (config.aiActivity): while Events refuses Blog's ai.activity (403, permanent),
+     * nothing is queued and no receipt is written, on every path, Share included.
+     */
+    async function recordActivity(before, postOrId, blogOrNull = null, { quiet = false } = {}) {
+        if (!(config && config.aiActivity && config.aiActivity.enabled)) return null;   // BLOG_AI_ACTIVITY, off by default
+        const post = typeof postOrId === 'string' ? await db.prepare('SELECT * FROM blog_posts WHERE id = ?').get(postOrId) : postOrId;
+        if (!post) return null;
+        const blog = blogOrNull || await blogById.get(post.blog_id);
+        if (!blog) return null;
+        const after = snapshot(blog, post);
+        if (quiet || blog.status !== 'active' || after.state !== 'published' || after.visibility !== 'public'
+            || (before && before.state === 'published' && before.visibility === 'public')) return null;
+        const rev = post.published_revision ? await store.revisions.get(post.id, post.published_revision) : null;
+        const rec = rev ? authorshipOf(rev) : null;
+        const rawAt = post.published_at;
+        let atMs = Number(rawAt);
+        if (!Number.isFinite(atMs)) atMs = typeof rawAt === 'string' ? Date.parse(rawAt) : NaN;
+        return await emitActivity(outbox, store, { before, after, blogStatus: blog.status, authorshipMode: rec && rec.mode, quiet,
+            nowMs: store.now(), atMs: Number.isFinite(atMs) ? atMs : null, postId: post.id });
+    }
+
+    /**
      * Emit the product event for a transition (blog.post.published|updated|unpublished|deleted),
      * and re-sync Search. Inside the caller's transaction, after the row changed.
      */
     // quiet (11-29): a post published long after its day (the backlog of daily updates) changes its page, the sitemap
     // ping and Search, but sends no product event: feeds and followers do not get twenty old posts as new at once.
-    async function afterChange(before, postId, { actor, traceparent, quiet = false } = {}) {
+    // activity: false — the caller already recorded the AI activity inside the change's own transaction (the Share
+    // sheet's audience change, server/sharing.js), and this runs after that commit.
+    async function afterChange(before, postId, { actor, traceparent, quiet = false, activity = true } = {}) {
         const post = await db.prepare('SELECT * FROM blog_posts WHERE id = ?').get(postId);
         const blog = await blogById.get(post.blog_id);
         const after = snapshot(blog, post);
@@ -226,16 +258,8 @@ function createPublication({ store, config, outbox, indexnow }) {
                 extra: { blog: { id: blog.id, handle: blog.handle }, visibility: post.visibility },
             }), { traceparent });
         }
-        // ai.activity@1 (plan-ai-activity-1217: "Blog: AI drafts/devblog posts published"): the first public
-        // publication of an AI-generated revision, emitted with the product event in the same transaction.
-        if (action === 'published') {
-            const rawAt = post.published_at;
-            let when = Number(rawAt);
-            if (!Number.isFinite(when)) when = typeof rawAt === 'string' ? Date.parse(rawAt) : NaN;
-            const revision = post.published_revision ? await store.revisions.get(post.id, post.published_revision) : null;
-            const activity = aiActivity.publishedDraft({ post, revision, action, quiet, at: Number.isFinite(when) ? when : store.now() });
-            if (activity) await outbox.emit(activity, { traceparent });
-        }
+        // AI at work (item 172): inside the caller's transaction, so the receipt commits with the change.
+        if (activity) await recordActivity(before, post, blog, { quiet });
         const indexChanged = await syncIndex(blog, post, { traceparent });
         // A review can make a published page indexable without changing its publication state.
         // A withdrawal may nominate only the URL that was formerly eligible, not a new private path.
@@ -255,7 +279,7 @@ function createPublication({ store, config, outbox, indexnow }) {
         POLICY, OWNER, GATE_VISIBILITY,
         blogPath, postPath, postUrl, abs, feedId,
         gateFacts, needsReview, canPublish, approvedReview, disclosure,
-        decide, visibleRevision, documentFor, syncIndex, beforeChange, afterChange, authorshipOf, reviewOf, reviewsOf, termsOf,
+        decide, visibleRevision, documentFor, syncIndex, beforeChange, afterChange, recordActivity, authorshipOf, reviewOf, reviewsOf, termsOf,
     };
 }
 

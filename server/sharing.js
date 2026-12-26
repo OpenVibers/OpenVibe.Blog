@@ -11,7 +11,8 @@
  *   - events.publish     Blog's own Events outbox, so share.* envelopes go out with every other blog.* event
  *   - notify             Network's notification push; a refusal is logged, never allowed to stall the queue
  *   - onAudienceChange   keeps blog_posts.visibility in step (public→public, link→unlisted, people→private,
- *                        private→private), so an old reader that only knows the column fails closed, and
+ *                        private→private), so an old reader that only knows the column fails closed, records
+ *                        the AI activity of a post that becomes public in the same transaction, and
  *                        re-syncs Search so a post that leaves Everyone is tombstoned at once
  *   - onOwnerChange      moves blog_posts.author_subject to the new owner
  *
@@ -112,6 +113,10 @@ function createSharing({ db, config, outbox, publication, now = Date.now, fetchI
         }
         const blog = await tx.maybe('SELECT id, handle, kind FROM blogs WHERE id = $1', [row.blog_id]);
         if (blog) before.url = blog.kind === 'official' ? `/${row.slug}` : `/@${blog.handle}/${row.slug}`;
+        // AI at work (item 172): a post the sheet makes public counts in THIS transaction (the share row's own, which
+        // the store's db joins), so the receipt and the event commit with the audience change or roll back with it;
+        // the best-effort sync below runs after the commit and must not be where the first public count lives.
+        await publication.recordActivity(before, ref.id);
         // The SDK logs who changed the audience right after this hook, in this transaction, while it holds the share
         // row: the first audience.changed entry after the log as it stands now is this change's.
         const seen = Number(await tx.value('SELECT COALESCE(MAX(sequence), 0) FROM share_log WHERE service = $1 AND kind = $2 AND resource_id = $3', [SERVICE, KIND, ref.id]));
@@ -120,7 +125,8 @@ function createSharing({ db, config, outbox, publication, now = Date.now, fetchI
                 const by = await db.value(`SELECT actor FROM share_log WHERE service = $1 AND kind = $2 AND resource_id = $3 AND action = 'audience.changed'
                     AND sequence > $4 ORDER BY sequence LIMIT 1`, [SERVICE, KIND, ref.id, seen]);
                 const actor = by && by.type === 'user' && by.id ? { type: 'user', id: by.id } : null;   // a person, or the service
-                await (afterAudience ? afterAudience(before, ref.id, actor) : publication.afterChange(before, ref.id, { actor: null }));
+                // activity: false — the AI activity was recorded above, inside the audience change's own transaction.
+                await (afterAudience ? afterAudience(before, ref.id, actor) : publication.afterChange(before, ref.id, { actor: null, activity: false }));
             } catch (err) { log.warn('[Sharing] search sync:', err.message); }
         });
     }

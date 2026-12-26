@@ -758,7 +758,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         async afterAudienceChange(before, postId, actor = null) {
             return await store.tx(async () => {
                 if (!await db.prepare('SELECT id FROM blog_posts WHERE id = ? FOR UPDATE').get(postId)) return null;
-                const out = await publication.afterChange(before, postId, { actor: null });
+                // activity: false — sharing's onAudienceChange already recorded the AI activity in the audience
+                // change's own transaction (item 172); this runs after that commit.
+                const out = await publication.afterChange(before, postId, { actor: null, activity: false });
                 if (out.action === 'updated' && out.post.state === 'published' && before && before.visibility !== out.post.visibility) {
                     await recordReceipt(out, actor, { at: store.now() });
                 }
