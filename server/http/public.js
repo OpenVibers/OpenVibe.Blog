@@ -49,6 +49,10 @@ function createPublicRoutes(ctx) {
     const changelog = ctx.changelog || null;
     const homeData = ctx.home || createHome({ store });
     const router = express.Router();
+    const titlePictures = require('../render/title-picture').createTitlePictures();
+    const titlePicturePath = (blog, post, rev) => `${publication.postPath(blog, post)}/title-picture/${rev.number}.png`;
+    // Retain existing Media art (and the existing broken-cover fallback). Only title-only posts get new share art.
+    const titleOnly = (attachments, bodyHeroArt) => !bodyHeroArt && !attachments.some((a) => a.role === 'cover');
     router.use(viewers.middleware({ services: false }));
 
     // ── Helpers ─────────────────────────────────────────────
@@ -523,6 +527,7 @@ function createPublicRoutes(ctx) {
         const bodyHeroArt = bodyHero && bodyHero.attrs && typeof bodyHero.attrs.art === 'string' ? bodyHero.attrs.art : null;
         const cover = reading.leadCover(attachments);
         const postArt = cover?.mediaId || (attachments.some(a => a.mediaId === bodyHeroArt && !a.broken) ? bodyHeroArt : null);
+        const titlePicture = !preview && titleOnly(attachments, bodyHeroArt);
         // Section bylines and folded patch notes resolve before the renderer runs (it renders
         // synchronously): one person lookup per subject, one change lookup per window, never a
         // promise left to be printed as "The OpenVibe team".
@@ -556,7 +561,8 @@ function createPublicRoutes(ctx) {
             canonical: publication.postUrl(blog, post),
             type: 'article',
             author: person.known ? person.name : undefined,
-            image: postArt ? media.urlFor(postArt) : null,
+            image: postArt ? media.urlFor(postArt) : titlePicture ? publication.abs(titlePicturePath(blog, post, rev)) : null,
+            ...(titlePicture ? { imageAlt: rev.fields.title, imageWidth: 1200, imageHeight: 630 } : {}),
             published: post.first_published_at ? new Date(post.first_published_at).toISOString() : null,
             modified: post.published_revision ? rev.createdAt : null,
             feeds: await reading.feedsOf(blog),
@@ -665,6 +671,43 @@ function createPublicRoutes(ctx) {
         return post;
     }
 
+    // Read exactly the same post/visible revision as the page, before touching the shared image bytes.
+    router.get('/@:handle/:slug/title-picture/:revision.png', wrap(async (req, res) => {
+        const number = Number(req.params.revision);
+        if (!/^[1-9][0-9]*$/.test(req.params.revision) || !Number.isSafeInteger(number)) return notFound(req, res);
+        const blog = await activeBlog(req);
+        if (!blog) return notFound(req, res);
+        const suffix = `/title-picture/${number}.png`;
+        const post = await resolvePost(req, res, blog, req.params.slug, suffix);
+        if (!post) return;
+        const canonical = publication.postPath(blog, post) + suffix;
+        if (req.path !== canonical) { cacheHeaders(res, { cacheable: false }); return res.redirect(301, canonical); }
+        const visibleRevision = async (p) => p.state === 'published' ? store.revisions.get(p.id, p.published_revision) : store.revisions.head(p.id);
+        const rev = await visibleRevision(post);
+        if (!rev || rev.number !== number) return notFound(req, res);
+        const attachments = await store.attachments.list(post.id);
+        const hero = blockRender.heroOf(blockRender.bodyBlocks(rev.content));
+        if (!titleOnly(attachments, hero?.attrs?.art)) return notFound(req, res);
+        let image;
+        try { image = await titlePictures.get(post.id, rev); } catch { image = null; }
+        if (!image) return messagePage(req, res, 503, 'Picture unavailable', 'The title picture could not be drawn just now.');
+        // A draw can outlive a visibility/revision change. Re-read the same page gate before sending any bytes.
+        const currentBlog = await activeBlog(req);
+        if (!currentBlog || currentBlog.id !== blog.id) return notFound(req, res);
+        const current = await resolvePost(req, res, currentBlog, req.params.slug, suffix);
+        if (!current) return;
+        const currentRev = await visibleRevision(current);
+        if (current.id !== post.id || !currentRev || currentRev.number !== number) return notFound(req, res);
+        const currentAttachments = await store.attachments.list(current.id);
+        if (!titleOnly(currentAttachments, hero?.attrs?.art)) return notFound(req, res);
+        const publicRead = currentBlog.status === 'active' && current.state === 'published' && current.visibility === 'public' && req.viewer.kind === 'anonymous';
+        const decision = await publication.decide(currentBlog, current, currentRev);
+        cacheHeaders(res, { cacheable: publicRead, robots: decision.robots });
+        if (publicRead) res.set('Cache-Control', 'public, max-age=31536000, immutable');
+        if ((await aiTraining.allowedPosts([current], { shown: new Map([[current.id, currentRev]]) })).get(current.id) !== true) noTraining(res);
+        return res.status(200).type('image/png').send(image);
+    }));
+
     router.get('/@:handle/:slug', wrap(async (req, res) => {
         const blog = await activeBlog(req);
         if (!blog) return notFound(req, res);
@@ -756,7 +799,7 @@ function createPublicRoutes(ctx) {
         return res.redirect(303, back);
     }));
 
-    return { router, renderPost, notFound, messagePage, pageDecision, send };
+    return { router, renderPost, notFound, messagePage, pageDecision, send, titlePictures };
 }
 
 module.exports = { createPublicRoutes, PER_PAGE, cursorOf };
