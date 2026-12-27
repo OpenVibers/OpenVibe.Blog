@@ -73,7 +73,8 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         }
     }
 
-    async function draft(viewer, blog, input = {}, { traceparent } = {}) {
+    /** created(post): runs in the transaction that writes the post, so what it marks commits with the post or not at all. */
+    async function draft(viewer, blog, input = {}, { traceparent, created } = {}) {
         if (!viewer || !viewer.subject) throw new ApiError(401, 'subject.required', 'Sign in to ask for an AI draft');
         if (!await access.canWrite(store, viewer, blog, 'create')) throw new ApiError(403, 'blog.forbidden', 'You cannot write on this blog');
         const topic = clean(input.topic, 300);
@@ -101,18 +102,22 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         }));
         // The member acts (their blog, their draft); the text is the AI's (authorship mode 'ai').
         const aiViewer = { kind: 'service', service: 'svc:ai', origin: 'ai', subject: viewer.subject };
-        return await posts.create(aiViewer, blog, {
-            title: clean(out.title, 200) || topic,
-            summary: clean(out.dek, 400) || null,
-            body,
-            tags: Array.isArray(out.tags) ? out.tags.map((t) => clean(t, 50)).filter(Boolean).slice(0, 5) : undefined,
-            citations,
-            authorship: { workflow: r.workflow, stubProvider: r.synthetic },
-            message: `AI draft (blog.draft_post, run ${r.runId}) requested by ${viewer.subject}`,
-            // The devblog look, as the asker chose it (a bot's journal: layout 'devblog', its art and hue, its name on
-            // each part); posts.create checks them.
-            ...Object.fromEntries(['layout', 'art', 'site', 'sections'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
-        }, { traceparent });
+        return await store.tx(async () => {
+            const made = await posts.create(aiViewer, blog, {
+                title: clean(out.title, 200) || topic,
+                summary: clean(out.dek, 400) || null,
+                body,
+                tags: Array.isArray(out.tags) ? out.tags.map((t) => clean(t, 50)).filter(Boolean).slice(0, 5) : undefined,
+                citations,
+                authorship: { workflow: r.workflow, stubProvider: r.synthetic },
+                message: `AI draft (blog.draft_post, run ${r.runId}) requested by ${viewer.subject}`,
+                // The devblog look, as the asker chose it (a bot's journal: layout 'devblog', its art and hue, its name on
+                // each part); posts.create checks them.
+                ...Object.fromEntries(['layout', 'art', 'site', 'sections'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
+            }, { traceparent });
+            if (created) await created(made.post);
+            return made;
+        });
     }
 
     /**

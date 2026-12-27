@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Drafts are written once, also after a restart.** A week's devblog that a restart or deploy interrupted is written by
+  the next tick or the owner's retry once its 30-minute reservation is over, instead of answering "already being
+  written" for good; a run that comes back late makes no second post. "Write a draft from the notes" claims the notes
+  before asking the AI, so a double click, a retry or MCP beside the web form pays for one run and makes one draft; a
+  failed run gives the notes back, and a claim a stopped process left frees them after three hours. A post's Share sheet
+  answers only people who may still edit the post on its blog, so an author the owner removed no longer changes who
+  reads the drafts and posts they wrote there. `server/devblog/index.js`, `server/domain/notes.js`, `server/sharing.js`;
+  `test/devblog-resumes-after-restart.test.js`, `test/notes-draft-once.test.js`, `test/share-sheet-blog-members.test.js`.
 - Automatic drafts resume without repeated failures. See [behavior and release order](docs/agents-failures.md).
 
 - **Views on every post** (the owner, 12-25: "add the views feature to everything else, like pastes and posts"). Every

@@ -5,6 +5,11 @@ const { createVoiceCards } = require('../patch-notes/voice');
 const { ApiError } = require('../http/errors');
 const blocks = require('openvibe-publishing/blocks');
 const WEEK = 7 * 86400000;
+// The writer waits about two minutes for its run (openvibe-publishing/ai's timeout); a reservation untouched this long was
+// left by a process that stopped (a restart or a deploy), so the next try writes the week instead of 409 for good (12-24).
+const RESERVATION_LEASE = 30 * 60000;
+/** Is this week's slot taken: drafted, or reserved by a run that may still be writing it? A failed one is not. */
+const slotTaken = (slot, now) => slot?.status === 'drafted' || (slot?.status === 'reserved' && Number(slot.updated_at) > now - RESERVATION_LEASE);
 const date = ms => new Date(ms).toISOString().slice(0, 10);
 function weekOf(value) {
     const d = new Date(value); if (!Number.isFinite(+d)) throw new ApiError(422, 'devblog.date', 'Invalid week');
@@ -65,9 +70,10 @@ function createDevblog({ config, store, blogs, posts, access, aiDrafts, media, l
             const slot = await db.prepare('SELECT * FROM blog_devblog_slots WHERE service = ? AND week_start = ?').get(service, start);
             if (slot?.status === 'drafted') return { post: await posts.get(slot.post_id), created: false };
             if (slot?.status === 'failed' && !retry) throw new ApiError(409, 'devblog.failed', 'The previous attempt failed; an owner can retry it');
-            if (slot?.status === 'reserved') throw new ApiError(409, 'devblog.running', 'This week’s draft is already being written');
+            const live = store.now() - RESERVATION_LEASE;
+            if (slot?.status === 'reserved' && slotTaken(slot, store.now())) throw new ApiError(409, 'devblog.running', 'This week’s draft is already being written');
             if (!backfill) {
-                const recent = await db.prepare("SELECT 1 AS x FROM blog_devblog_slots WHERE service = ? AND status IN ('reserved', 'drafted') AND created_at > ?").get(service, store.now() - WEEK);
+                const recent = await db.prepare("SELECT 1 AS x FROM blog_devblog_slots WHERE service = ? AND created_at > ? AND (status = 'drafted' OR (status = 'reserved' AND updated_at > ?))").get(service, store.now() - WEEK, live);
                 if (recent) throw new ApiError(409, 'devblog.cadence', 'This site already has a devblog draft in the last seven days');
             }
             await db.prepare(`INSERT INTO blog_devblog_slots (service, week_start, blog_id, status, created_at, updated_at) VALUES (?, ?, ?, 'reserved', ?, ?)
@@ -108,11 +114,14 @@ function createDevblog({ config, store, blogs, posts, access, aiDrafts, media, l
                 const aiViewer = { kind: 'service', service: 'svc:ai', origin: 'ai', subject: viewer.subject };
                 const made = await posts.create(aiViewer, blog, { title, summary: out.summary, blocks: out.blocks, categories: ['Devblog'], tags: ['devblog', service], series: `${service} devblog`, authorship: { workflow: result.workflow, stubProvider: result.synthetic }, citations: sources.map(s => ({ url: s.url, title: s.title })), message: `Devblog draft, ${service}, week ${start}` }, opts);
                 for (const f of figures) await posts.attach(aiViewer, made.post, { mediaId: f.attrs.src, alt: f.attrs.alt, caption: f.attrs.caption });
-                await db.prepare("UPDATE blog_devblog_slots SET status = 'drafted', post_id = ?, updated_at = ? WHERE service = ? AND week_start = ?").run(made.post.id, store.now(), service, start);
+                // Only this attempt's reservation is drafted: a run that comes back after another attempt took the week over
+                // leaves no second post.
+                const kept = await db.prepare("UPDATE blog_devblog_slots SET status = 'drafted', post_id = ?, updated_at = ? WHERE service = ? AND week_start = ? AND status = 'reserved' AND attempt = ?").run(made.post.id, store.now(), service, start, reservation.attempt);
+                if (!kept || !(kept.changes || kept.rowCount)) throw new ApiError(409, 'devblog.running', 'This week’s draft is already being written');
                 return { ...made, created: true };
             });
         } catch (err) {
-            await db.prepare("UPDATE blog_devblog_slots SET status = 'failed', updated_at = ? WHERE service = ? AND week_start = ? AND status = 'reserved'").run(store.now(), service, start);
+            await db.prepare("UPDATE blog_devblog_slots SET status = 'failed', updated_at = ? WHERE service = ? AND week_start = ? AND status = 'reserved' AND attempt = ?").run(store.now(), service, start, reservation.attempt);
             throw err;
         }
     }
@@ -130,4 +139,4 @@ function createDevblog({ config, store, blogs, posts, access, aiDrafts, media, l
     }
     return { draft, tick, blogFor };
 }
-module.exports = { createDevblog, candidates, meaningful, visitorTitle, weekOf, WEEK };
+module.exports = { createDevblog, candidates, meaningful, visitorTitle, weekOf, WEEK, RESERVATION_LEASE, slotTaken };
