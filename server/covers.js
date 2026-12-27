@@ -262,14 +262,18 @@ function createCovers({ config = {}, posts, media, fetchImpl = globalThis.fetch,
 }
 
 /** The Media upload for covers: Blog's namespace, a token for media.object.upload (Network grants it, #1341). */
-function mediaUploader(config, fetchImpl = globalThis.fetch) {
+function mediaUploader(config, fetchImpl = globalThis.fetch, media = null) {
     if (!(config.oauth && config.oauth.clientSecret && config.media && config.media.internalUrl)) return null;
     const { createServiceTokenClient } = require('openvibe-sdk/auth');
     const { createObjectsClient } = require('openvibe-sdk/media');
     const tokenClient = createServiceTokenClient({ tokenUrl: `${config.networkInternalUrl}/oauth/token`, clientId: config.oauth.clientId,
         clientSecret: config.oauth.clientSecret, audience: 'openvibe.media', scope: 'media.object.upload', fetch: fetchImpl });
     const objects = createObjectsClient({ app: config.media.app || 'blog', baseUrl: config.media.internalUrl, tokenClient, fetch: fetchImpl });
-    return (buf, opts) => objects.upload(buf, { kind: 'file', ...opts });
+    return async (buf, opts) => {
+        const obj = await objects.upload(buf, { kind: 'file', ...opts });
+        if (obj?.id) media?.forget?.(obj.id);
+        return obj;
+    };
 }
 
 module.exports = { createCovers, mediaUploader, promptFor, drawnArt, artHasText, COVER_MAX_USD, STYLES, styleFor, conceptMessages, hasWriting };

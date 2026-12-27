@@ -255,7 +255,8 @@ function postPage(o) {
     const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true });
     // Term links, only when the public page asks (o.terms): Devblog's banner is plain text, so it links the body alone.
     if (o.terms) linkHeroBody(o.terms, rendered, !isDevblogPost(o));
-    const heroArt = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
+    const heroId = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;
+    const heroArt = attachments.some(a => a.mediaId === heroId && !a.broken) ? heroId : null;
     const shareArt = cover[0]?.mediaId || heroArt;
     const shareImage = shareArt ? urlFor(shareArt) : null;
     const share = shareUrl ? h`<p class="post-share">${raw(kit.share({ title: rev.fields.title, url: shareUrl, text: rev.fields.summary || '', image: shareImage || null, kind: 'post', id: post.id }))}${raw(askButton(shareUrl, post, rev))}${raw(saveButton(shareUrl, post, rev))}</p>` : '';
@@ -380,7 +381,7 @@ function devblogPostPage(o, parts) {
     const intro = sections.length && !sections[0].heading ? sections.shift() : null;
     // Use the feed's cover when present, then the hero art or the first body image.
     const firstPicture = (sections.find((s) => s.image) || {}).image || (intro && intro.image) || null;
-    const inline = (o.attachments || []).find((a) => a.role === 'inline' && a.mediaId);
+    const inline = (o.attachments || []).find((a) => a.role === 'inline' && a.mediaId && !a.broken);
     const leadCover = cover.find((a) => a.mediaId);
     const image = leadCover ? urlFor(leadCover.mediaId) : (heroArt ? urlFor(heroArt) : (firstPicture || (inline ? urlFor(inline.mediaId) : null)));
     const fields = rev.fields || {};
