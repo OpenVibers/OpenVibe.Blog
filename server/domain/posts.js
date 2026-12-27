@@ -177,9 +177,23 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!['devblog', 'article'].includes(layout)) throw new ApiError(422, 'post.layout', "layout is 'devblog' or 'article'");
             out.layout = layout;
         }
-        const art = has('art') ? input.art : head.art;
+        let art = has('art') ? input.art : head.art;
+        const suppliedArt = has('art') && art != null ? art : null;
         if (art != null) {
             if (typeof art !== 'object' || Array.isArray(art)) throw new ApiError(422, 'post.art', 'art is { style, hue, kicker, scene, words }');
+            const own = (k) => suppliedArt !== null && Object.hasOwn(suppliedArt, k);
+            // PATCH is a partial change against the revision the caller named. A complete legacy
+            // lettering (style, hue, kicker with no scene) or all five fields still replaces the look.
+            // On a scene change, its words belong to the new scene; never borrow the old scene's lines.
+            const full = ['style', 'hue', 'kicker'].every(own) && ((!own('scene') && !own('words')) || (own('scene') && own('words')));
+            if (suppliedArt && !full && head.art && typeof head.art === 'object' && !Array.isArray(head.art)) {
+                const changedScene = own('scene') && suppliedArt.scene !== head.art.scene;
+                art = { ...head.art, ...(changedScene ? { words: undefined } : {}), ...suppliedArt };
+                if (!changedScene && own('words') && suppliedArt.words != null && typeof suppliedArt.words === 'object' && !Array.isArray(suppliedArt.words)
+                    && head.art.words && typeof head.art.words === 'object' && !Array.isArray(head.art.words)) {
+                    art.words = { ...head.art.words, ...suppliedArt.words };
+                }
+            }
             const a = {};
             if (art.style != null && art.style !== '') { if (!ART_STYLES.includes(art.style)) throw new ApiError(422, 'post.art_style', `art.style is one of ${ART_STYLES.join(', ')}`); a.style = art.style; }
             if (art.hue != null && art.hue !== '') { const h = Number(art.hue); if (!Number.isFinite(h)) throw new ApiError(422, 'post.art_hue', 'art.hue is a number of degrees (0-359)'); a.hue = ((Math.round(h) % 360) + 360) % 360; }
@@ -187,7 +201,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             // A title made by hand (openvibe-shared/title-hand): the scene and its own short lines. An unknown scene, or one without the
             // line it needs, is said, not dropped: the writer would look for a picture that never comes.
             // (A scene stored long ago that the kit no longer knows never blocks an edit that does not touch it.)
-            if (art.scene != null && art.scene !== '' && (has('art') || titleHand.clean(art.scene, art.words))) {
+            if (art.scene != null && art.scene !== '' && (own('scene') || own('words') || titleHand.clean(art.scene, art.words))) {
                 const scenes = titleHand.SCENES, rule = Object.hasOwn(scenes, art.scene) ? scenes[art.scene] : null;
                 if (!rule) throw new ApiError(422, 'post.art_scene', `art.scene is one of ${Object.keys(scenes).join(', ')}`);
                 const words = titleHand.clean(art.scene, art.words);
