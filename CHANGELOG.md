@@ -6,7 +6,8 @@
   the next tick or the owner's retry once its 30-minute reservation is over, instead of answering "already being
   written" for good; a run that comes back late makes no second post. "Write a draft from the notes" claims the notes
   before asking the AI, so a double click, a retry or MCP beside the web form pays for one run and makes one draft; a
-  failed run gives the notes back, and a claim a stopped process left frees them after three hours. A post's Share sheet
+  failed run gives the notes back, and a claim a stopped process left frees them after three hours. Notes a draft holds
+  still count toward a blog's 200 unused notes, so a refused draft never leaves more than 200. A post's Share sheet
   answers only people who may still edit the post on its blog, so an author the owner removed no longer changes who
   reads the drafts and posts they wrote there. `server/devblog/index.js`, `server/domain/notes.js`, `server/sharing.js`;
   `test/devblog-resumes-after-restart.test.js`, `test/notes-draft-once.test.js`, `test/share-sheet-blog-members.test.js`.

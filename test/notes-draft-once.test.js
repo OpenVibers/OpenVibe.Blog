@@ -112,6 +112,30 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         assert.strictEqual(row.used_post_id, won.json().post.id, 'the note keeps the post that was made');
     });
 
+    await check('pending-notes-reserve-capacity: notes held by a draft still count toward the 200, and a refusal leaves 200', async () => {
+        clock.advance(61000);
+        const { MAX_UNUSED } = createNotes({ store: t.ctx.store, access: t.ctx.access, aiDrafts: t.ctx.aiDrafts });
+        const free = async () => Number((await db.prepare("SELECT COUNT(*) AS n FROM blog_notes WHERE used_post_id IS NULL OR used_post_id LIKE 'pending:%'").get()).n);
+        assert.strictEqual(await free(), 0, 'the earlier steps used their notes');
+        for (let i = 0; i < MAX_UNUSED / 20; i++) await feed(Array.from({ length: 20 }, (_, j) => `Note ${i * 20 + j}`));
+        assert.strictEqual(await free(), MAX_UNUSED);
+        const full = await t.get('/api/v1/blogs/maticus/notes', { as: maticus, json: { notes: ['One too many'] } });
+        assert.strictEqual(full.status, 409, full.text);
+        holdNext = 1;
+        failNext = true;
+        const refused = draft();
+        await waitHeld(1);
+        const open = Number((await db.prepare('SELECT COUNT(*) AS n FROM blog_notes WHERE used_post_id IS NULL').get()).n);
+        assert.strictEqual(open, MAX_UNUSED - 50, 'the draft holds 50 of them');
+        assert.ok((await unused()).every((n) => n.used_post_id === null), 'only notes nobody holds are listed');
+        const r = await t.get('/api/v1/blogs/maticus/notes', { as: maticus, json: { notes: ['Added while a draft holds 50'] } });
+        assert.strictEqual(r.status, 409, r.text);
+        assert.strictEqual(r.json().code, 'notes.full');
+        held.shift()();
+        assert.ok((await refused).status >= 400, 'the run was refused');
+        assert.strictEqual(await free(), MAX_UNUSED, 'the refused draft gave back its 50 and nothing went past the limit');
+    });
+
     holdNext = 0; for (const go of held.splice(0)) go();   // nothing left waiting when a step failed
     aiSrv.close();
     await done(t);

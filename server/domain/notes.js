@@ -29,6 +29,9 @@ const MAX_UNUSED = 200;
 const CLAIM_LEASE = 3 * 60 * 60 * 1000;
 const PENDING = 'pending:';
 const FREE = "(used_post_id IS NULL OR (used_post_id LIKE 'pending:%' AND used_at < ?))";
+// What counts toward MAX_UNUSED: every note no post has kept yet, claimed or not. Notes a draft holds are not offered or
+// removable, but they come back when the draft fails, so they keep their place until a post keeps them.
+const NOT_KEPT = "(used_post_id IS NULL OR used_post_id LIKE 'pending:%')";
 const TONE = 'warm, plain and friendly, first person plural, like telling a friend what is new';
 const clean = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 const text = (v, n) => String(v == null ? '' : v).replace(/\r\n/g, '\n').trim().slice(0, n);
@@ -87,7 +90,7 @@ function createNotes({ store, access, aiDrafts, clock = { now: () => Date.now() 
             rows.push({ kind: 'data', body: { label: clean(input.label, 200) || null, value: input.data } });
         }
         if (!rows.length) throw new ApiError(422, 'notes.empty', 'Send notes, links or data');
-        const unused = await db.prepare(`SELECT count(*) AS n FROM blog_notes WHERE blog_id = ? AND ${FREE}`).get(blog.id, freeSince());
+        const unused = await db.prepare(`SELECT count(*) AS n FROM blog_notes WHERE blog_id = ? AND ${NOT_KEPT}`).get(blog.id);
         if (Number(unused && unused.n) + rows.length > MAX_UNUSED) throw new ApiError(409, 'notes.full', `This blog holds ${MAX_UNUSED} unused notes at most: write a draft from them or remove some`);
         const { via, source } = viaOf(viewer);
         const now = clock.now();
