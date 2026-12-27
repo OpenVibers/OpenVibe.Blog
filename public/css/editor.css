@@ -30,7 +30,8 @@ body.editor .page:has(.ed-page) { max-width: 1240px; }
 .ed-main .post-form > label:first-of-type { margin-top: 0; }
 .ed-title-input { font-size: 1.25rem; font-weight: 700; }
 .ed-main textarea { min-height: 60vh; line-height: 1.6; }
-.ed-save { position: sticky; bottom: var(--ovnav-appbar-h, 0px); z-index: 2; display: flex; gap: 10px; align-items: center; margin-top: 14px; padding: 10px 0;
+/* Keep Save in the form flow: the writing area stays visible, including when the phone keyboard opens. */
+.ed-save { display: flex; gap: 10px; align-items: center; margin-top: 14px; padding: 10px 0;
   background: linear-gradient(to top, var(--bg-primary, #0a0f1c) 70%, transparent); }
 .ed-save-note { flex: 1 1 auto; min-width: 0; margin: 0; }
 button.ed-primary, button.ed-quiet { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; margin: 0; padding: 0 18px; border-radius: 10px; }
@@ -96,13 +97,6 @@ html[data-ov-motion="off"] .ed-switch input, html[data-ov-motion="off"] .ed-swit
   .ed-save-note { flex: 1 1 auto; min-width: 0; }
   .ed-save .ed-primary { flex: none; width: auto; padding-inline: 14px; }
 }
-
-/* The save bar stays where it is while a field has the focus (UI note #460, 12-10: at 390 px a tap on Save changes did
-   nothing). The app bar steps aside for the keyboard (html.ov-typing sets --ovnav-appbar-h to 0); the tap blurred the
-   title, the app bar came back, the bar jumped up 58 px under the finger and the click landed on the form. Same height
-   typing or not, so nothing moves between the finger going down and the click. Only where the app bar shows (760 px,
-   appbar.js): wider, its height is 0 either way. */
-@media (max-width: 760px) { html.ov-has-appbar.ov-typing .ed-save { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); } }
 
 /* 12-13 (Blog plan B5): the Cover card in the post editor's rail. */
 .ed-cover-img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; margin: 0 0 10px; background: var(--bg-input, #0d1424); }

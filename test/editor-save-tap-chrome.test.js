@@ -27,6 +27,16 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
     const t = await boot();
     const eve = t.network.addUser('eve');
     const csrfOf = (html) => (/name="_csrf" value="([^"]+)"/.exec(html) || [])[1];
+    const fixture = { mediaId: 'med_01J8ZQ4X3M000000000000000A', url: t.base + '/fixture-image.svg', provider: 'commons',
+        title: 'Workbench', alt: 'A synthetic workbench', caption: 'Workshop', credit: 'Fixture, CC BY-SA' };
+    t.media.objects.set(fixture.mediaId, 'ready');
+    const localOnly = async (ctx) => ctx.route('**/*', (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(t.base).origin) return route.abort();
+        if (url.pathname === '/write/find-images') return route.fulfill({ json: { items: [fixture] } });
+        if (url.pathname === '/fixture-image.svg') return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32"/>' });
+        return route.continue();
+    });
     const browser = await playwright.chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
     try {
         const home = await t.get('/write', { as: eve });
@@ -37,11 +47,12 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
 
         const sizes = [
             ['a phone, by a tap', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
-            ['a computer, by a click', { viewport: { width: 1440, height: 1000 } }],
+            ['a computer, by a click', { viewport: { width: 1280, height: 900 } }],
         ];
         for (const [label, opts] of sizes) {
             await check(`Save changes saves the edit on ${label}, and the save bar holds still when the title loses the focus`, async () => {
                 const ctx = await browser.newContext(opts);
+                await localOnly(ctx);
                 await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
                 const page = await ctx.newPage();
                 await page.goto(`${t.base}/write/posts/${postId}`, { waitUntil: 'load' });
@@ -61,8 +72,58 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
             });
         }
 
+        for (const [label, opts] of sizes) for (const skin of ['paper', 'vibe']) {
+            const ctx = await browser.newContext({ ...opts, colorScheme: skin === 'paper' ? 'light' : 'dark' });
+            await localOnly(ctx);
+            await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
+            try {
+                const page = await ctx.newPage();
+                await page.goto(`${t.base}/write/posts/${postId}?ov-try=${skin}`, { waitUntil: 'load' });
+                const body = page.locator('#body');
+                await check(`the writing area stays clear on ${label}, ${skin}`, async () => {
+                    const geometry = await body.evaluate((el) => {
+                        el.focus({ preventScroll: true });
+                        window.scrollTo(0, scrollY + el.getBoundingClientRect().top - innerHeight + 120);
+                        const text = el.getBoundingClientRect(), save = document.querySelector('.ed-save').getBoundingClientRect();
+                        return { textTop: text.top, textBottom: text.bottom, saveTop: save.top, width: document.documentElement.scrollWidth };
+                    });
+                    assert.ok(geometry.textTop < opts.viewport.height && geometry.textBottom > opts.viewport.height, 'writing straddles viewport edge');
+                    assert.ok(geometry.saveTop >= geometry.textBottom, 'Save must not sit on top of the writing');
+                    assert.strictEqual(geometry.width, opts.viewport.width);
+                });
+                await check(`choosing a Commons picture previews that image before save on ${label}, ${skin}`, async () => {
+                    assert.strictEqual(await page.locator('html').getAttribute('data-ov-trying'), skin);
+                    await body.fill('Normal body edit.\n/picture');
+                    await page.locator('[data-ov-choice]').filter({ hasText: 'Picture' }).first().click();
+                    assert.match(await page.locator('[data-ov-preview]').innerText(), /Find a picture or paste a Media id/);
+                    await page.locator('[data-ov-search]').click();
+                    await page.locator('[data-ov-searchform] input').fill('workbench');
+                    await page.locator('[data-ov-searchgo]').click();
+                    const pick = page.locator('[data-ov-pick]').first();
+                    if (opts.hasTouch) await pick.tap(); else { await pick.focus(); await page.keyboard.press('Enter'); }
+                    assert.strictEqual((await body.inputValue()).split(fixture.mediaId).length, 2, 'one editable figure');
+                    const picture = page.locator('[data-ov-preview] img');
+                    assert.strictEqual(await picture.count(), 1, 'selected result is visible in preview, not just a search thumbnail');
+                    await picture.evaluate(img => img.decode());
+                    assert.strictEqual(await picture.getAttribute('src'), fixture.url);
+                    assert.strictEqual(await picture.getAttribute('alt'), fixture.alt);
+                    assert.match(await page.locator('[data-ov-preview]').innerText(), /Workshop.*Fixture, CC BY-SA/s);
+                    await page.getByRole('button', { name: 'Close preview' }).click();
+                    assert.strictEqual(await body.evaluate(el => el === document.activeElement), true);
+                    const save = page.locator('.ed-save .ed-primary');
+                    if (opts.hasTouch) await save.tap(); else await save.click();
+                    await page.waitForURL(/[?&]saved=/, { timeout: 10000 });
+                    assert.match(await body.inputValue(), /Normal body edit/);
+                    const saved = await t.get(`/write/posts/${postId}/preview`, { as: eve });
+                    assert.strictEqual(saved.status, 200);
+                    assert.ok(saved.text.includes('/o/' + fixture.mediaId), 'saved preview resolves the chosen Media object');
+                });
+            } finally { await ctx.close(); }
+        }
+
         await check('on a phone the save bar is one row, and an empty Picture block asks for a picture (UI notes #459, #457)', async () => {
             const ctx = await browser.newContext(sizes[0][1]);
+            await localOnly(ctx);
             await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
             const page = await ctx.newPage();
             await page.goto(`${t.base}/write/posts/${postId}`, { waitUntil: 'load' });
@@ -83,6 +144,24 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
             const words = (await preview.textContent()) || '';
             assert.match(words, /Find a picture or paste a Media id/, words);
             assert.doesNotMatch(words, /no longer available/, 'nothing is missing yet: nothing was picked');
+            // Clear a populated field while its earlier preview is still on the wire.
+            let started, release;
+            const sent = new Promise(resolve => { started = resolve; });
+            const gated = new Promise(resolve => { release = resolve; });
+            await page.route('**/write/preview', async route => {
+                started();
+                await gated;
+                await route.fulfill({ json: { html: '<p>This media is no longer available.</p>' } });
+            });
+            const source = page.locator('[data-ov-form] input[name="src"]');
+            await source.fill(fixture.mediaId);
+            await sent;
+            await source.fill('');
+            const arrived = page.waitForResponse(r => new URL(r.url()).pathname === '/write/preview');
+            release();
+            await (await arrived).finished();
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            assert.match(await preview.innerText(), /Find a picture or paste a Media id/, 'a late answer cannot turn a cleared picture into an error');
             await ctx.close();
         });
     } finally {

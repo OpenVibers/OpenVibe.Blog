@@ -100,14 +100,14 @@
         menuOpen = false;
     }
 
-    function previewInto(el, markdown) {
+    function previewInto(el, markdown, isCurrent) {
         clearTimeout(el._timer);
         el._timer = setTimeout(function () {
             var body = new URLSearchParams({ _csrf: CSRF, markdown: markdown, ...(POST ? { post_id: POST } : {}) });
             fetch(PREVIEW, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() })
                 .then(function (r) { return r.json(); })
-                .then(function (d) { el.innerHTML = d && typeof d.html === 'string' ? d.html : '<p class="meta">No preview.</p>'; })
-                .catch(function () { el.innerHTML = '<p class="meta">The preview could not be rendered.</p>'; });
+                .then(function (d) { if (isCurrent()) el.innerHTML = d && typeof d.html === 'string' ? d.html : '<p class="meta">No preview.</p>'; })
+                .catch(function () { if (isCurrent()) el.innerHTML = '<p class="meta">The preview could not be rendered.</p>'; });
         }, 350);
     }
 
@@ -171,7 +171,9 @@
         var WAITING = { figure: 'Find a picture or paste a Media id to see it here.', pic: 'Find a picture or paste a Media id to see it here.',
             gallery: 'Add Media ids to see the gallery here.', compare: 'Add both pictures to see them side by side here.',
             clip: 'Paste a clip or video id to see it here.', video: 'Paste a clip or video id to see it here.', embed: 'Paste an address to see its card here.' };
+        var generation = 0;
         var redraw = function () {
+            var mine = ++generation;
             var values = read();
             var needs = NEEDS[spec.type] || [];
             if (needs.some(function (n) { return !String(values[n] || '').trim(); })) {
@@ -183,7 +185,7 @@
                 preview.appendChild(hint);
                 return;
             }
-            previewInto(preview, build(spec, values));
+            previewInto(preview, build(spec, values), function () { return mine === generation; });
         };
         form.addEventListener('input', redraw);
         form.addEventListener('change', redraw);
@@ -236,7 +238,19 @@
                             } else {
                                 insertBlock('![' + alt.replace(/[[\]]/g, '') + '](' + p.url + ')\n*Picture: ' + credit + '*');
                             }
-                            closePanel();
+                            // Keep the chosen search result in view before the draft is saved. Reuse its
+                            // thumbnail; no new Media lookup and no change to post attachment permissions.
+                            var image = b.closest('li').querySelector('img');
+                            image.alt = alt;
+                            openPanel('<div class="ov-editor-card"><div class="ov-editor-cardhead"><h3>Inserted picture</h3>'
+                                + '<button type="button" class="ov-editor-x" data-ov-close aria-label="Close preview">×</button></div>'
+                                + '<figure class="ov-editor-preview" data-ov-preview><figcaption></figcaption></figure></div>');
+                            var figure = panel.querySelector('figure');
+                            figure.prepend(image);
+                            figure.querySelector('figcaption').textContent = [p.caption, credit].filter(Boolean).join(' · ');
+                            var dismiss = panel.querySelector('[data-ov-close]');
+                            dismiss.addEventListener('click', function () { closePanel(); ta.focus(); });
+                            dismiss.focus();
                         });
                     });
                 })
