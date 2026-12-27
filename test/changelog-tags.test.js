@@ -39,6 +39,7 @@ const { tagsFrom, parseLoose, createChangelogTagger } = require('../server/chang
             'openvibe-shared v4.175.0 (was v4.173.0) (#401)',
             'Pin openvibe-contracts 0.379.0',
             'Merge branch main',
+            'Main is red: a touch the reply test aims again is cancelled, not tapped (#2022)',
             'Merge pull request #12 from x/y',
             'test: cover the filters',
             'docs(readme): the new call',

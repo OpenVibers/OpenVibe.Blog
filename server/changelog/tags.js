@@ -78,10 +78,11 @@ function plainOf(subject, n = 240) {
     return clean(s, n) || clean(subject, n) || 'A change';
 }
 
-/** Library pins, merges and test/docs/CI-only work: internal without asking a model. */
+/** Library pins, merges, repairs of main's checks and test/docs/CI-only work: internal without asking a model. */
 function isHousekeeping(subject) {
     const s = String(subject || '').replace(/^\s*(?:\[[^\]]{1,40}\]\s*)+/, '').trim();
     return /^Merge (?:branch|pull request|remote|tag)\b/i.test(s)
+        || /^main (?:is|was) red\b/i.test(s)   // a repair of our own checks: nothing changed for a visitor
         || /^Revert "?Merge\b/i.test(s)
         || /^openvibe-[a-z0-9-]+\s+v?\d+\.\d+\.\d+/i.test(s)
         || /^(?:Bump|Pin|Repin)\s+/i.test(s)
