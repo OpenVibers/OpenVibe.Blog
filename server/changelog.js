@@ -455,7 +455,7 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
         if (kind) { where.push('e.kind = ?'); args.push(String(kind)); }
         if (area) { where.push('e.areas @> ARRAY[?]::text[]'); args.push(String(area)); }
         if (cur) { where.push('(e.deployed_at < ? OR (e.deployed_at = ? AND e.id < ?))'); args.push(cur.at, cur.at, cur.id); }
-        const rows = await db.prepare(`SELECT e.*, (SELECT p.state FROM blog_posts p WHERE p.id = e.post_id) AS post_state
+        const rows = await db.prepare(`SELECT e.*, (SELECT p.state FROM blog_posts p WHERE p.id = e.post_id AND p.visibility = 'public') AS post_state
             FROM changelog_entries e ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY e.deployed_at DESC, e.id DESC LIMIT ?`).all(...args, n + 1);
         const more = rows.length > n;
         const shown = rows.slice(0, n);

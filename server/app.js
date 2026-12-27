@@ -74,7 +74,8 @@ async function createApp(opts = {}) {
         host: config.baseUrl, key: config.indexnow.key, ...(fetchImpl ? { fetch: fetchImpl } : {}), log,
     });
     const blogs = createBlogs({ store, config });
-    const publication = createPublication({ store, config, outbox, indexnow });
+    const community = createCommunity({ store, config, fetchImpl });
+    const publication = createPublication({ store, config, outbox, indexnow, community, log });
     // Sharing (openvibe-sdk/share): the shares row next to each post, members, transfers and the one
     // access check every read path asks (domain/access.js canReadPost).
     const sharing = opts.sharing || createSharing({ db: store.db, config, outbox, publication, now: store.now, fetchImpl: opts.fetchImpl, log });
@@ -82,10 +83,9 @@ async function createApp(opts = {}) {
     const posts = createPosts({ store, blogs, publication, access, outbox, log, sharing, media });
     if (typeof sharing.setAfterAudienceChange === 'function') sharing.setAfterAudienceChange(posts.afterAudienceChange);
     const people = createPeople({ store, config, fetchImpl });
-    const community = createCommunity({ store, config, fetchImpl });
     const vip = createVip({ config, fetchImpl, now: store.now, log });
     const reading = createReading({ store, blogs, posts, publication, people, media, vip });
-    const effects = createEffects({ outbox, community });
+    const effects = createEffects({ outbox });
     const entitlements = access.createEntitlementChecker({ provider: config.entitlements.provider, check: opts.entitlementCheck, vip });
     // Sign-in with OpenVibe.Network (openvibe-sdk/sso): routes, cookies and offline verification in one call.
     const networkJwksUrl = `${config.networkInternalUrl}/api/.well-known/jwks`;
