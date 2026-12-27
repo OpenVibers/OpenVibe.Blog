@@ -189,8 +189,13 @@
         };
         form.addEventListener('input', redraw);
         form.addEventListener('change', redraw);
+        // Enter in a field inserts the block; Enter on a button is that button's own click (Find a picture opens the
+        // search, Make an image its form), and a textarea keeps its new line.
         form.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); insertBlock(build(spec, read())); closePanel(); }
+            if (e.key !== 'Enter' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON') return;
+            e.preventDefault();
+            insertBlock(build(spec, read()));
+            closePanel();
         });
         panel.querySelector('[data-ov-insertbtn]').addEventListener('click', function () {
             insertBlock(build(spec, read()));

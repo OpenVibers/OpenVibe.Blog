@@ -121,11 +121,41 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
             } finally { await ctx.close(); }
         }
 
+        for (const [label, opts] of sizes) {
+            await check(`Enter on a button of an empty Picture form does what the button says, and leaves the draft alone, on ${label}`, async () => {
+                const ctx = await browser.newContext(opts);
+                await localOnly(ctx);
+                await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
+                const page = await ctx.newPage();
+                await page.goto(`${t.base}/write/posts/${postId}`, { waitUntil: 'load' });
+                const body = page.locator('#body');
+                await body.fill('Kept as typed.\n/picture');
+                await page.locator('[data-ov-choice]').filter({ hasText: 'Picture' }).first().click();
+                const before = await body.inputValue();
+                await page.locator('[data-ov-search]').focus();
+                await page.keyboard.press('Enter');
+                assert.strictEqual(await body.inputValue(), before, 'Enter on Find a picture changes nothing in the draft');
+                assert.doesNotMatch(await body.inputValue(), /:::figure/, 'no empty figure was inserted');
+                await page.locator('[data-ov-searchform] input[name="q"]').waitFor({ timeout: 5000 });
+                // Enter in a field of the form still inserts the block, as before.
+                await page.locator('[data-ov-close]').click();
+                await body.fill('Kept as typed.\n/picture');
+                await page.locator('[data-ov-choice]').filter({ hasText: 'Picture' }).first().click();
+                await page.locator('[data-ov-form] input[name="src"]').fill(fixture.mediaId);
+                await page.keyboard.press('Enter');
+                assert.strictEqual((await body.inputValue()).split(fixture.mediaId).length, 2, 'Enter in the Media id field inserts one figure');
+                assert.strictEqual(await page.locator('[data-ov-form]').count(), 0, 'and closes the form');
+                await ctx.close();
+            });
+        }
+
         await check('on a phone the save bar is one row, and an empty Picture block asks for a picture (UI notes #459, #457)', async () => {
             const ctx = await browser.newContext(sizes[0][1]);
             await localOnly(ctx);
             await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
             const page = await ctx.newPage();
+            // The page's timers run on a clock the test moves on, so "later" needs no sleep.
+            await page.clock.install();
             await page.goto(`${t.base}/write/posts/${postId}`, { waitUntil: 'load' });
             const note = await page.locator('.ed-save-note').boundingBox();
             const button = await page.locator('.ed-save .ed-primary').boundingBox();
@@ -136,11 +166,12 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
             await body.click();
             await page.keyboard.press('End');
             await page.keyboard.type('\n/picture');
+            await page.clock.runFor(200);
             const choice = page.locator('[data-ov-choice]', { hasText: 'Picture' }).first();
             await choice.waitFor({ timeout: 5000 });
             await choice.click();
             const preview = page.locator('[data-ov-preview]');
-            await page.waitForTimeout(700);
+            await page.clock.runFor(700);
             const words = (await preview.textContent()) || '';
             assert.match(words, /Find a picture or paste a Media id/, words);
             assert.doesNotMatch(words, /no longer available/, 'nothing is missing yet: nothing was picked');
@@ -155,6 +186,7 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
             });
             const source = page.locator('[data-ov-form] input[name="src"]');
             await source.fill(fixture.mediaId);
+            await page.clock.runFor(400);
             await sent;
             await source.fill('');
             const arrived = page.waitForResponse(r => new URL(r.url()).pathname === '/write/preview');
