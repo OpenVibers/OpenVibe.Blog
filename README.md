@@ -8,8 +8,8 @@
 **Status:** alpha (roadmap Wave 16, Blog half). **Public at https://openvibe.blog since 2026-09-23**
 (the launch release also removed the domain from OpenVibe.Sites). Its capabilities and service
 manifest are released in openvibe-contracts v0.97.0. The network changelog files Patch notes
-**drafts** on the official blog ([below](#the-network-changelog-and-patch-notes)); a person reviews
-and publishes each one, and the seed post stays a draft until a person reviews it.
+**drafts** on the official blog ([below](#the-network-changelog-and-patch-notes)); automatic checks
+assess AI text, and its owner chooses when to publish. See [automatic checks](docs/automatic-checks.md).
 **Domain:** `openvibe.blog` · **Port:** 4810 · **Service id:** `blog`
 **Plan:** OpenVibe End-to-End Realignment & Implementation Plan, revision 3 (20 Sep 2026), §12.6; roadmap §15.13, §29, §32.
 **License:** AGPL-3.0 (same as every OpenVibe service).
@@ -105,7 +105,7 @@ Other tables in the same database:
 - **Comments:** Community threads on public posts, with a plain comment form. The thread is hidden
   when a post is deleted or stops being public.
 - **AI drafts:** `X-OV-Origin: ai` with an OpenVibe.AI workflow run. The draft is AI-generated,
-  noindex and can't be published or scheduled until a person records an approving review. A person
+  noindex and can't be published or scheduled until an independent automatic source check passes. A person
   editing it makes a hybrid (AI-assisted) revision. The disclosure appears on the page, in the JSON
   and in the Search document.
 - **Members-only posts (OpenVibe.VIP, the `blog gated_post` binding):**
@@ -168,8 +168,8 @@ Other tables in the same database:
 ### AI desks (`server/desks/`)
 
 The owner's April ask: "AI-generated niche blogs backed by large source datasets" and a "satirical/parody type blog".
-They sit beside the blogs, not in them: a desk post is never a `blog_posts` row (whose AI text waits for a person's
-review), says on every page, feed entry and JSON twin that OpenVibe.AI wrote it and no person reviewed it, and is never
+They sit beside the blogs, not in them: a desk post is never a `blog_posts` row (whose AI text requires an independent automatic
+check), says on every page, feed entry and JSON twin that OpenVibe.AI wrote it and no person reviewed it, and is never
 indexed (`noindex`, not in the sitemaps).
 
 | Desk | Sources (OpenVibe.Sources keys) | When |
@@ -211,8 +211,8 @@ POST /api/v1/blogs/{handle}/posts
 ```
 
 or hands its notes over: `POST /api/v1/blogs/{handle}/posts/ai-draft` with `topic`, `brief` (the notes) and the same
-look. AI-written text is a draft until its person (or OpenVibe's AI editor, for the official Patch notes with
-`BLOG_AUTO_PUBLISH=on`) approves it; then `POST /api/v1/posts/{id}/publish`.
+look. AI-written text is checked automatically against its sources. A passing check does not publish
+a private draft: its owner chooses `POST /api/v1/posts/{id}/publish`.
 
 ### The network changelog and patch notes
 
@@ -228,7 +228,7 @@ happens:
 - A large release (`CHANGELOG_MAJOR_LINES`, a version bump or `[major]`) has been quiet for 30 minutes.
 
 There is always at least a 6-hour gap between drafts. Nothing is published from the pipeline: the
-draft is the only artifact, and publishing it needs a person's approval of the revision. See
+draft is the only artifact. AI text needs an independent automatic check before its owner publishes it. See
 `server/patch-notes/`:
 
 - **stories** — the commits become workstreams (sign-in, touch, phone-home, orbit, …), clustered by
@@ -439,7 +439,7 @@ Each grant is `[client, capability, audience]`:
 | Members-only posts through OpenVibe.VIP: the owner, resource and default gate are sent; members read; strangers, signed-out readers and a VIP outage get the teaser and join link, and the body is absent from pages, `.json`, API, feeds, sitemaps, Search and product events; a cached yes ends within the TTL and at once on `vip.membership.changed`. | `test/members-vip.test.js` |
 | A deleted Media object yields an explicit broken-asset state in the page, JSON, feed and editor, and an outage is not a deletion. | `test/slug-media.test.js` |
 | Useful without JavaScript: write, edit, publish, comment and configure with forms only. Form tokens, the 412 message and Community threads referenced, never copied. | `test/nojs-editor.test.js` |
-| Capability-guarded service tokens, X-OV-Subject membership, AI drafts that need a person's review, and problem+json with request ids. | `test/api-ai.test.js` |
+| Capability-guarded service tokens, X-OV-Subject membership, AI drafts that need an independent automatic check, and problem+json with request ids. | `test/api-ai.test.js` |
 | The seed post, readiness, release, robots, llms.txt and the sitemap index. | `test/seed-ops.test.js` |
 | The contract proposals are valid against the released schemas and match the code. | `test/contracts.test.js` |
 | Capability guards delegate to the released contracts: every guarded id is defined, and grants follow the library's rule (exact, prefix, denied, unknown). | `test/capabilities.test.js` |
@@ -511,8 +511,8 @@ Reporting a vulnerability: [SECURITY.md](SECURITY.md).
   gets bodies only for public, listable posts.
 - **SSRF:** Blog makes no outbound calls to user-chosen URLs. It calls only its configured Network,
   Community, Media and VIP hosts.
-- **AI:** output is never attributed to a person. It needs a person's (`usr_`) review before
-  publication or indexing, and only a signed-in person can record a review.
+- **AI:** output is attributed to the site. Publication and indexing require revision-bound
+  automatic source evidence from a different model. Human review remains audit history.
 - **Abuse:** rate limits on `/auth`, `/write` and `/api/v1`, both in Express and in the nginx
   reference, and per-actor limits (below).
 - **Known gaps:**

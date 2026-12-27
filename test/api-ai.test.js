@@ -2,9 +2,10 @@
 /**
  * Service tokens: one capability per route (3-segment ids), the acting person in X-OV-Subject,
  * membership still applies. OpenVibe.AI's blog.draft_post arrives as an AI-generated draft that is
- * noindex and cannot be published or scheduled until a person reviews it.
+ * noindex and cannot be published or scheduled until an independent check.
  */
 const assert = require('assert');
+const { approve } = require('./helpers/automatic-check');
 const { boot, check, done } = require('./helpers/boot');
 
 const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
@@ -62,29 +63,31 @@ const WORKFLOW = { id: 'blog.draft_post', version: 1, runId: 'run_01J8Z3K4M5N6P7
         assert.strictEqual(noWorkflow.json().code, 'authorship.workflow_required');
     });
 
-    await check('it cannot be published or scheduled before a person reviews it', async () => {
+    await check('it cannot be published or scheduled before an independent check', async () => {
         const p = await t.get(`/api/v1/posts/${draft.id}/publish`, { as: fay, json: {} });
         assert.strictEqual(p.status, 409);
         assert.strictEqual(p.json().code, 'post.review_required');
         const s = await t.get(`/api/v1/posts/${draft.id}/schedule`, { as: fay, json: { at: new Date(t.clock.now() + 3600e3).toISOString() } });
         assert.strictEqual(s.status, 409);
         const editor = await t.get(`/write/posts/${draft.id}`, { as: fay });
-        assert.match(editor.text, /AI-generated/);
-        assert.match(editor.text, /Review needed/);
-        assert.match(editor.text, /Hidden from search engines \([^)]*written with AI and not reviewed by a person yet/, 'the reason in plain words (12-10 editor redesign)');
+        assert.match(editor.text, /Written with AI/);
+        assert.match(editor.text, /Automatic check/);
+        assert.match(editor.text, /automatic check/);
     });
 
-    await check('a service cannot review; the member can, then publish; the page discloses it', async () => {
+    await check('human review alone does not publish; an independent check enables publication', async () => {
         const svc = t.network.serviceToken('ai', ['blog.post.create', 'blog.post.publish']);
         const bad = await t.get(`/api/v1/posts/${draft.id}/reviews`, { as: svc, headers: { 'X-OV-Subject': fay.subject }, json: { revision: 1, decision: 'approved' } });
         assert.strictEqual(bad.status, 403);
         const ok = await t.get(`/api/v1/posts/${draft.id}/reviews`, { as: fay, json: { revision: 1, decision: 'approved' } });
         assert.strictEqual(ok.status, 201, ok.text);
+        assert.strictEqual((await t.get(`/api/v1/posts/${draft.id}/publish`, { as: fay, json: {} })).status, 409, 'human audit does not grant publication');
+        await approve(t, draft.id, 1);
         const p = await t.get(`/api/v1/posts/${draft.id}/publish`, { as: fay, json: {} });
         assert.strictEqual(p.status, 200, p.text);
         const page = await t.get('/@fay/an-ai-draft');
-        assert.match(page.text, /AI-generated/);
-        assert.match(page.text, /reviewed by a person/);
+        assert.match(page.text, /Written with AI/);
+        assert.match(page.text, /Written with AI, checked automatically/);
         const doc = (await t.events('blog.index_document.upserted')).pop().payload;
         assert.strictEqual(doc.authorship, 'ai_generated');
         assert.ok(doc.provenance.some((r) => r.service === 'ai' && r.type === 'run' && r.id === WORKFLOW.runId));

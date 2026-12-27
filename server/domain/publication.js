@@ -30,27 +30,27 @@ const GATE_VISIBILITY = { public: 'public', unlisted: 'unlisted', members: 'gate
 
 /** The gate's authorship facts: an approving review of either kind (a person's or the AI editor's). */
 function gateFacts(rec, review) {
-    const out = { authorship: { mode: rec.mode, reviewed: reviewKind.approved(review) } };
+    const out = { authorship: { mode: rec.mode === 'hybrid' ? 'ai' : rec.mode, reviewed: reviewKind.isAiEditorReview(review) } };
     if (rec.stubProvider) out.stubProvider = true;
     return out;
 }
 
 /** Apply the same editorial policy on writes, in the editor, and in the review queue. */
 function needsReview(rec) {
-    return Boolean(rec && authorship.needsReview(rec, POLICY));
+    return Boolean(rec && (rec.mode === 'hybrid' || authorship.needsReview(rec, POLICY)));
 }
 
 /** May this revision be published? AI-generated text needs an approval from a person or the AI editor. */
 function canPublish(rec, review) {
-    if (needsReview(rec) && !reviewKind.approved(review)) {
-        return { ok: false, reason: rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider' };
+    if (needsReview(rec) && !reviewKind.isAiEditorReview(review)) {
+        return { ok: false, reason: ['ai', 'hybrid'].includes(rec.mode) ? 'ai_generated_unreviewed' : 'stub_provider' };
     }
     return { ok: true, reason: null };
 }
 
 /** Does either kind of review approve this revision? */
 function approvedReview(kinds = { person: null, ai_editor: null }) {
-    return reviewKind.approved(kinds.person) || reviewKind.approved(kinds.ai_editor);
+    return reviewKind.isAiEditorReview(kinds.ai_editor);
 }
 
 /**
@@ -61,6 +61,10 @@ function approvedReview(kinds = { person: null, ai_editor: null }) {
 function disclosure(rec, kinds = { person: null, ai_editor: null }) {
     const d = authorship.disclosure(rec, null);
     if (!d) return null;
+    if (['ai', 'hybrid'].includes(rec?.mode)) {
+        const label = reviewKind.aiEditorLabel(kinds.ai_editor);
+        return { ...d, long: label || 'Written with AI; automatic check pending.', reviewed: Boolean(label) };
+    }
     const person = reviewKind.isPersonReview(kinds.person);
     const ai = reviewKind.aiEditorLabel(kinds.ai_editor);
     if (!person && !ai) return { ...d, reviewed: false };
@@ -87,7 +91,7 @@ function createPublication({ store, config, outbox, indexnow }) {
     }
 
     async function reviewOf(post, rev) {
-        return rev ? await store.reviews.latest(post.id, rev.number) : null;
+        return rev ? (await store.reviews.latestByKind(post.id, rev.number)).ai_editor : null;
     }
 
     /** The review of each kind for one revision: { person, ai_editor }. */
@@ -222,7 +226,7 @@ function createPublication({ store, config, outbox, indexnow }) {
             decision = current.decision;
             if (!quiet) event = await outbox.emit(hooks.publicationEvent({
                 product: OWNER, type: 'post', action, id: post.id, revision: post.published_revision || 0,
-                actor: actorRef(actor), document: doc, decision, now: store.now(),
+                actor: ['ai', 'hybrid'].includes(doc.authorship?.mode) ? actorRef({ kind: 'service', service: 'svc:blog' }) : actorRef(actor), document: doc, decision, now: store.now(),
                 extra: { blog: { id: blog.id, handle: blog.handle }, visibility: post.visibility },
             }), { traceparent });
         }

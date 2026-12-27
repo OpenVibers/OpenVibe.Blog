@@ -371,9 +371,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         const patchNotes = [...tags, series?.title].some((label) => /^patch[\s_-]+notes$/i.test(String(label || '').trim()));
         const template = require('../patch-notes/slop').templateIssues({ title: rev.fields.title, dek: rev.fields.summary, body: rev.content }, { patchNotes });
         if (template.length) throw new ApiError(409, 'post.patch_template', template[0].message);
-        await devblogReview(post, rev);
         const ok = canPublish(publication.authorshipOf(rev) || { mode: 'human' }, await publication.reviewOf(post, rev));
-        if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} is AI-generated and needs a person's or the AI editor's approval (${ok.reason})`);
+        if (!ok.ok) throw new ApiError(409, 'post.review_required', `Revision ${rev.number} is AI-generated and needs a completed independent automatic check (${ok.reason})`);
         if (publishGate) {
             const gate = await publishGate(post, rev);
             if (gate && gate.blocking && gate.blocking.length) {
@@ -384,12 +383,6 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
     }
 
     function setPublishGate(fn) { publishGate = typeof fn === 'function' ? fn : null; }
-
-    async function devblogReview(post, rev) {
-        if (!await db.prepare('SELECT 1 AS x FROM blog_devblog_slots WHERE post_id = ?').get(post.id)) return;
-        const review = await publication.reviewOf(post, rev);
-        if (!require('./review-kind').isPersonReview(review)) throw new ApiError(409, 'devblog.person_review_required', 'A person must approve this devblog revision before publication');
-    }
 
     /**
      * Write the receipt of a publication, in its transaction. "public" is the same test the published event uses (a
@@ -1009,40 +1002,9 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
          * ai_editor decision is named in `reviewed` (an approval publishes and leaves the queue; a
          * rejection stays until a person decides).
          */
-        async pendingReviews(viewer) {
-            const rows = await db.prepare(`SELECT p.* FROM blog_posts p JOIN blogs b ON b.id = p.blog_id
-                WHERE p.deleted_at IS NULL AND p.state = 'published' AND b.status = 'active'
-                ORDER BY p.created_at, p.id LIMIT 1000`).all();
-            const items = [];
-            for (const post of rows) {
-                const blog = await blogOf(post);
-                if (!blog || !await access.canWrite(store, viewer, blog, 'publish', post)) continue;
-                const head = await store.revisions.head(post.id);
-                const rec = publication.authorshipOf(head);
-                if (!head || !publication.needsReview(rec)) continue;
-                const kinds = await store.reviews.latestByKind(post.id, head.number);
-                if (kinds.person) continue;   // a person's decision, approved or rejected, has been made for this revision
-                if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it: published and indexable
-                const ai = kinds.ai_editor;
-                const decision = await publication.decide(blog, post, head);
-                if (decision && decision.indexable) continue;
-                items.push({
-                    site: 'blog',
-                    kind: post.state === 'draft' ? 'blog_draft' : 'blog_post',
-                    id: post.id,
-                    title: head.fields.title || post.slug,
-                    revision: head.number,
-                    state: post.state,
-                    url: publication.postUrl(blog, post),
-                    editUrl: `/write/posts/${post.id}`,
-                    createdAt: new Date(head.createdAt).toISOString(),
-                    reasons: decision.reasons.map((r) => ({ ...r, text: (seo.REASON_BY_CODE[r.code] || {}).description || r.code })),
-                    reviewed: ai ? { kind: reviewKind.AI_EDITOR, decision: ai.decision, by: ai.reviewer, at: ai.reviewedAt, label: reviewKind.aiEditorVerdict(ai) } : null,
-                    review: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/reviews` },
-                    ...(post.state === 'draft' ? { publish: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/publish` } } : {}),
-                });
-            }
-            return items.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        async pendingReviews() {
+            // Source checks are automatic; publication consent is the existing editor's publish action.
+            return [];
         },
 
         /**

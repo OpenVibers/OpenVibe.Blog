@@ -18,7 +18,8 @@ const MEDIA_WINDOW_MS = 60_000;
 // Reserve both, even when only one is used, to keep the verification worker under 60 reads/min.
 const MEDIA_OBJECTS_PER_WINDOW = 30;
 
-function createWorker({ config, store, posts, media, outbox, log = console }) {
+function createWorker({ automaticChecks = null, config, store, posts, media, outbox, log = console }) {
+    let automaticTimer = null;
     let scheduleTimer = null;
     let mediaTimer = null;
     let retention = null;
@@ -112,6 +113,10 @@ function createWorker({ config, store, posts, media, outbox, log = console }) {
         pruneSamples,
         verifyMedia,
         start() {
+            if (config.worker.enabled && automaticChecks) {
+                const check = () => automaticChecks.sweep().catch(() => log.warn('Automatic checks deferred'));
+                automaticTimer = setInterval(check, 60000); automaticTimer.unref(); check();
+            }
             if (!config.worker.enabled) return;
             scheduleTimer = setInterval(scheduleTick, config.worker.intervalMs);
             scheduleTimer.unref();

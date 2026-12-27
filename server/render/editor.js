@@ -195,7 +195,7 @@ function aiDraftForm({ blog, csrf }) {
 </form>
 <form method="post" action="/write/@${blog.handle}/devblog">${csrfField(csrf)}
 <label>Site <input name="service" required maxlength="64" placeholder="e.g. live"></label>
-<p class="muted">Site owners can draft a weekly devblog from meaningful merged changes. A person reviews and publishes it.</p>
+<p class="muted">Site owners can draft a weekly devblog from meaningful merged changes. Automatic checks assess its sources and text; the owner chooses when to publish it.</p>
 <button type="submit">Draft a devblog</button>
 </form></details>`;
 }
@@ -276,7 +276,7 @@ function gateSummary(decision) {
     if (!decision) return '';
     if (decision.indexable) return 'Search engines can list it';
     const words = { noindex_requested: 'you chose to hide it', not_public: 'not public', members_only: 'members only', unlisted: 'link only',
-        ai_generated_unreviewed: 'written with AI and not reviewed by a person yet' };
+        ai_generated_unreviewed: 'written with AI; automatic check pending' };
     const why = decision.reasons.map((r) => words[r.code] || r.detail || String(r.code || '').replace(/_/g, ' ')).filter(Boolean);
     return `Hidden from search engines${why.length ? ` (${why.join('; ')})` : ''}`;
 }
@@ -344,10 +344,7 @@ ${coverNow ? h`<img class="ed-cover-img" src="https://openvibe.media/o/${coverNo
 <p class="ed-status"><span class="ed-pill is-${post.state}">${STATE_LABEL[post.state] || post.state}</span><span>${VIS_LABEL[post.visibility] || post.visibility}</span><span>Revision ${head.number}${published ? h`, readers see ${published.number}` : ''}</span>${decision ? h`<span>${gateSummary(decision)}</span>` : ''}</p>
 </header>
 ${disclosure ? h`<p class="disclosure" role="note">${disclosure.long}</p>` : ''}
-${needsReview ? h`<section class="ed-card ed-review"><h2>Review needed</h2><p>Revision ${head.number} was written with AI. A person reviews it before it is published or indexed.</p>
-<form method="post" action="/write/posts/${post.id}/review">${csrfField(csrf)}<input type="hidden" name="revision" value="${head.number}">
-<label for="note">Note</label><input id="note" name="note" maxlength="500">
-<div class="ed-row"><button name="decision" value="approved" type="submit" class="ed-primary">Approve revision ${head.number}</button><button name="decision" value="rejected" type="submit" class="ed-quiet">Reject</button></div></form></section>` : ''}
+${needsReview ? h`<section class="ed-card ed-review"><h2>Automatic check pending</h2><p>Revision ${head.number} was written with AI. A different model checks the complete text against its sources. If it fails, it is repaired once and checked again. No review button is needed.</p></section>` : ''}
 ${patchNotes ? raw(patchNotesPanel({ post, draft: patchNotes, csrf })) : ''}
 <div class="ed-grid">
 <div class="ed-main">${raw(parts.main)}</div>
@@ -409,7 +406,7 @@ function patchNotesPanel({ post, draft, csrf }) {
     const slop = (checks.blocking || []).filter((b) => b.code === 'slop.phrase');
     const mark = (ok) => (ok ? '✓' : '✗');
     return String(h`<section class="card patch-notes"><h2>Patch notes review</h2>
-<p class="meta">This is a draft for review. Publishing is blocked while a hard gate below fails; a person's approval of this revision is also required.</p>
+<p class="meta">This is a draft for review. Publishing is blocked while a hard gate below fails; an independent automatic check of this revision is also required.</p>
 ${stories.length ? h`<h3>Story map</h3><ol>${stories.map((s) => h`<li><strong>${s.title}</strong> — ${s.kind}, ${s.sites.length} ${s.sites.length === 1 ? 'site' : 'sites'}${s.commits ? h` · ${s.commits.length} commits` : ''}</li>`)}</ol>` : ''}
 ${checks.blocking && checks.blocking.length ? h`<div class="notice error" role="alert"><h3>Blocking</h3><ul>${checks.blocking.map((b) => h`<li><code>${b.code}</code> ${b.message}${b.excerpt ? h` <span class="meta">“${b.excerpt}”</span>` : ''}</li>`)}</ul></div>` : h`<p class="notice" role="status">No hard gate is failing.</p>`}
 ${checks.warnings && checks.warnings.length ? h`<details><summary>${checks.warnings.length} warning${checks.warnings.length === 1 ? '' : 's'}</summary><ul>${checks.warnings.map((w) => h`<li><code>${w.code}</code> ${w.message}${w.detail ? h` <span class="meta">${w.detail}</span>` : ''}</li>`)}</ul></details>` : ''}

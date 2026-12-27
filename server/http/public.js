@@ -546,7 +546,8 @@ function createPublicRoutes(ctx) {
             mentions: [],
             link: (html) => terms.link(html, { self: [publication.postUrl(blog, post), path], optOut: rev.fields.autolink === false, public: cacheable, noindex: /noindex/i.test(decision.robots || '') }),
         } : null;
-        const writer = { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null };
+        const writer = ['ai', 'hybrid'].includes(rec?.mode) ? { name: 'OpenVibe.Blog', url: config.baseUrl, subject: null, username: null }
+            : { name: person.name, url: reading.urls.author(person, blog), subject: person.subject || post.author_subject || null, username: person.username || null };
         // A reader's view of a post (render/views.js counts published public posts only): never a preview, and never a
         // suspended blog's page, which only staff can open (access.canReadPost) and which is no reader's view either.
         const countViews = !preview && blog.status === 'active';
@@ -560,7 +561,7 @@ function createPublicRoutes(ctx) {
             decision,
             canonical: publication.postUrl(blog, post),
             type: 'article',
-            author: person.known ? person.name : undefined,
+            author: writer.name,
             image: postArt ? media.urlFor(postArt) : titlePicture ? publication.abs(titlePicturePath(blog, post, rev)) : null,
             ...(titlePicture ? { imageAlt: rev.fields.title, imageWidth: 1200, imageHeight: 630 } : {}),
             published: post.first_published_at ? new Date(post.first_published_at).toISOString() : null,

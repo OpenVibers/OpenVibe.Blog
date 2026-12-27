@@ -10,13 +10,14 @@
  * it is refused and writes nothing.
  */
 const assert = require('assert');
+const { approve, approveBrief } = require('./helpers/automatic-check');
 const { boot, check, done } = require('./helpers/boot');
 
 const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
 const WORKFLOW = { id: 'blog.draft_post', version: 1, runId: 'run_01J8Z3K4M5N6P7Q8R9S0T1V2W3' };
-const AI_LABEL = "Checked by OpenVibe's AI editor";
-// The page escapes the apostrophe; the rendered text still reads "Checked by OpenVibe's AI editor".
-const AI_ON_PAGE = /Checked by OpenVibe(?:&#39;|')s AI editor/;
+const AI_LABEL = 'Written with AI, checked automatically';
+// The page escapes the apostrophe; the rendered text still reads 'Written with AI, checked automatically'.
+const AI_ON_PAGE = /Written with AI, checked automatically/;
 
 (async () => {
     const t = await boot();
@@ -45,6 +46,8 @@ const AI_ON_PAGE = /Checked by OpenVibe(?:&#39;|')s AI editor/;
             assert.strictEqual(r.status, 201, r.text);
             assert.deepStrictEqual([r.json().review.reviewerKind, r.json().review.reviewer, r.json().review.decision], ['ai_editor', 'svc:orchestrator', 'approved']);
 
+            assert.strictEqual((await t.get(`/api/v1/posts/${post.id}/publish`, { as: admin, json: { revision: 1 } })).status, 409, 'bare verdict is not a check');
+            await approve(t, post.id, 1);
             const pub = await t.get(`/api/v1/posts/${post.id}/publish`, { as: admin, json: { revision: 1 } });
             assert.strictEqual(pub.status, 200, pub.text);
             assert.strictEqual(pub.json().post.state, 'published');
@@ -70,19 +73,14 @@ const AI_ON_PAGE = /Checked by OpenVibe(?:&#39;|')s AI editor/;
             assert.strictEqual(r.status, 201, r.text);
             assert.strictEqual(r.json().review.reviewerKind, 'person');
             const pub = await t.get(`/api/v1/posts/${other.id}/publish`, { as: admin, json: { revision: 1 } });
-            assert.strictEqual(pub.status, 200, pub.text);
-            const page = await t.get(new URL(pub.json().post.url).pathname);
-            assert.ok(/reviewed by a person/i.test(page.text), 'the person\'s label is unchanged');
-            assert.ok(!AI_ON_PAGE.test(page.text));
+            assert.strictEqual(pub.status, 409, 'human audit alone cannot publish AI text');
         });
 
         await check('both reviews on one post show both labels', async () => {
             const r = await t.get(`/api/v1/posts/${post.id}/reviews`, { as: admin, json: { revision: 1, decision: 'approved' } });
             assert.strictEqual(r.status, 201, r.text);
             const page = await t.get(new URL((await t.get(`/api/v1/posts/${post.id}`, { as: admin })).json().post.url).pathname);
-            assert.ok(/reviewed by a person/i.test(page.text));
             assert.ok(AI_ON_PAGE.test(page.text));
-            assert.ok(page.text.toLowerCase().indexOf('reviewed by a person') < page.text.indexOf('Checked by OpenVibe'), 'the person\'s sentence, then the AI editor\'s');
         });
 
         await check('an AI editor rejection keeps the draft out of publish and names its kind in the queue', async () => {

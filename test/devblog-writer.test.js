@@ -4,6 +4,7 @@ const http = require('http');
 const { boot, check, done, makeClock } = require('./helpers/boot');
 const { meaningful, candidates, weekOf, WEEK } = require('../server/devblog');
 const { main } = require('../scripts/devblog-backfill');
+const { approve } = require('./helpers/automatic-check');
 const MED = 'med_01JAB2C3D4E5F6G7H8J9K0MNPQ';
 const RUN = 'run_01JAB2C3D4E5F6G7H8J9K0MNPQ';
 const long = 'We added search to the channel page so readers can find a channel from the page. '.repeat(12);
@@ -62,12 +63,14 @@ const long = 'We added search to the channel page so readers can find a channel 
         assert.equal(repeat.json().post.id, post.id); assert.equal(requests.length, 1);
         assert.equal((await db.prepare('SELECT post_id FROM changelog_entries WHERE service = ?').get('live')).post_id, null, 'daily Patch notes still owns entry assignment');
     });
-    await check('a person must approve; AI editor approval cannot publish or schedule it', async () => {
+    await check('independent checking clears quality; the owner still chooses when to publish', async () => {
         assert.equal((await t.get(`/api/v1/posts/${post.id}/publish`, { as: t.official, json: {} })).status, 409);
         await t.ctx.store.reviews.recordAiEditor({ entityId: post.id, revision: 1, principal: 'svc:ai-editor', decision: 'approved' });
-        await assert.rejects(() => t.ctx.posts.applyPublish(post.id, 1, { kind: 'service', service: 'svc:ai-editor' }), e => e.code === 'devblog.person_review_required');
+        await assert.rejects(() => t.ctx.posts.applyPublish(post.id, 1, { kind: 'service', service: 'svc:ai-editor' }), e => e.code === 'post.review_required');
         const r = await t.get(`/api/v1/posts/${post.id}/reviews`, { as: t.official, json: { revision: 1, decision: 'approved' } });
         assert.equal(r.status, 201, r.text);
+        assert.equal((await t.get(`/api/v1/posts/${post.id}/publish`, { as: t.official, json: {} })).status, 409, 'human audit alone cannot approve AI quality');
+        await approve(t, post.id, 1);
         const published = await t.get(`/api/v1/posts/${post.id}/publish`, { as: t.official, json: {} }); assert.equal(published.status, 200, published.text);
         const page = await t.get('/devblog/live'); assert.match(page.text, /Search Party/); assert.match(page.text, /Channel search is ready/); assert(page.text.includes(MED));
         assert.doesNotMatch((await t.get('/devblog/blog')).text, /Search Party/);

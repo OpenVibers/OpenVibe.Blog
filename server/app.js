@@ -99,7 +99,8 @@ async function createApp(opts = {}) {
     if (auth === sso) jwksClient(networkJwksUrl).keysForKid(null).catch(() => {});
     const apiKeys = require('./domain/api-keys').createApiKeys({ store });
     const viewers = createViewerResolver({ auth, config, people, keys: apiKeys });
-    const worker = createWorker({ config, store, posts, media, outbox, log });
+    const automaticChecks = require('./domain/automatic-revisions').createAutomaticRevisions({ store, config, publication, fetchImpl, log, site: 'blog' });
+    const worker = createWorker({ automaticChecks, config, store, posts, media, outbox, log });
     await blogs.ensureOfficial();
 
     const aiDrafts = opts.aiDrafts || require('./domain/ai-drafts').createAiDrafts({ config, store, posts, access, fetchImpl });
@@ -128,7 +129,7 @@ async function createApp(opts = {}) {
     const aiTraining = require('./domain/ai-training').createPostTraining({ store, config, fetchImpl, log });
     // Network's term registry, linked into public post prose by the shared linker (never blocks a page; off in a drill).
     const terms = opts.terms || require('openvibe-shared/ov-terms-linker').createLinker({ url: config.networkInternalUrl, site: 'blog', fetch: fetchImpl, log, drill: config.analytics.drill });
-    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks, aiTraining, terms };
+    const ctx = { automaticChecks, config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks, aiTraining, terms };
 
     const app = express();
     app.disable('x-powered-by');

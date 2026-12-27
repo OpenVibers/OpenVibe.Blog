@@ -5,6 +5,7 @@
  * own review route, and publish for a draft). Reviewing and publishing clears the queue.
  */
 const assert = require('assert');
+const { approve } = require('./helpers/automatic-check');
 const { boot, check, done } = require('./helpers/boot');
 
 const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
@@ -36,6 +37,7 @@ const WORKFLOW = { id: 'blog.draft_post', version: 1, runId: 'run_01J8Z3K4M5N6P7
         await check('approve through the post\'s own review, then publish, clears it and the page is indexable', async () => {
             const review = await t.get(`/api/v1/posts/${draft.id}/reviews`, { as: admin, json: { revision: 1, decision: 'approved', note: 'Checked' } });
             assert.strictEqual(review.status, 201, review.text);
+            await approve(t, draft.id, 1);
             const pub = await t.get(`/api/v1/posts/${draft.id}/publish`, { as: admin, json: { revision: 1 } });
             assert.strictEqual(pub.status, 200, pub.text);
             assert.strictEqual(pub.json().post.state, 'published');

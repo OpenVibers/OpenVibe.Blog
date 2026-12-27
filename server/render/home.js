@@ -29,7 +29,7 @@ const siteName = (id) => SITE_NAMES[id] || `OpenVibe.${String(id).charAt(0).toUp
 const FAQ = [
     { q: 'Who can start a blog?', a: 'Anyone with an OpenVibe account. Sign in, pick your blog\'s name and start writing; reading needs no account at all.' },
     { q: 'Can other people write on my blog?', a: 'Yes. Add editors, who can publish anyone\'s posts, and authors, who write their own. You stay the owner.' },
-    { q: 'Can AI help me write?', a: 'Ask for a draft from a topic and it arrives as a draft marked as written by AI, with its sources attached. It stays out of search engines until you review it.' },
+    { q: 'Can AI help me write?', a: 'Ask for a draft from a topic and it arrives as a draft marked as written by AI, with its sources attached. It stays out of search engines until a different model checks it against its sources automatically.' },
     { q: 'Can I write for my members only?', a: 'Yes. Your OpenVibe.VIP members read the whole post; everyone else sees a teaser.' },
     { q: 'What are the AI desks?', a: 'Digests that OpenVibe.AI writes from the news, recalls, deals, hosting plans and releases OpenVibe.Sources collects, plus one satire column. Every digest links the items it was written from, says it was written by AI, and is kept out of search engines.' },
     { q: 'Where do the patch notes come from?', a: 'Every change deployed to an OpenVibe site is logged from its repository, and a Patch notes post rounds them up once enough have shipped.' },
