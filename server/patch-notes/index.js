@@ -120,7 +120,7 @@ function createPatchNotes({ config, store, blogs, posts, publication, aiDrafts =
         let ai;
         try {
             // Prose an agent wrote and hands in is checked like the writer's own, and is recorded as AI writing too.
-            ai = given ? { workflow: { id: 'blog.patch_notes.given', runId: given.runId }, output: given } : await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, brief, { traceparent, beforeDispatch });
+            ai = given ? { workflow: { id: 'blog.patch_notes.given', runId: given.runId }, output: given } : await aiDrafts.rawDraft({ kind: 'user', subject: owner, staff: false }, blog, brief, { traceparent, beforeDispatch, automaticKey: automaticDay });
         } catch {
             return { reason: waiting ? 'writer_retry_wait' : 'writer_failed' };
         }

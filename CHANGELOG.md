@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Automatic drafts resume without repeated failures. See [behavior and release order](docs/agents-failures.md).
+
 - **Views on every post** (the owner, 12-25: "add the views feature to everything else, like pastes and posts"). Every
   card of a published public post (the home's banner, art cards and members' cards, a blog's index, the devblog, tag,
   category, series and writer pages) carries `data-ov-view="blog:post:<id>"`, the ref Network's feed already counts a
