@@ -56,6 +56,13 @@ function subjectOf(message, n = 240) {
 }
 const isVersionBump = (subject) => /^\d+\.\d+\.\d+\b/.test(subject);
 const TAG_BATCH = 20;
+/**
+ * A post everyone may read, as SQL on the blog_posts alias `p`: published with a published revision, public,
+ * not deleted, on an active blog. The public feed links an entry to its post, and lists Patch notes posts, only
+ * through this one predicate, applied before the LIMIT so an ineligible newer post cannot hide an older one.
+ */
+const PUBLIC_POST = `p.state = 'published' AND p.visibility = 'public' AND p.deleted_at IS NULL AND p.published_revision IS NOT NULL
+    AND EXISTS (SELECT 1 FROM blogs b WHERE b.id = p.blog_id AND b.status = 'active')`;
 
 function createChangelog({ config, store, blogs, posts, reading = null, tagger = null, patchNotes = null, fetchImpl = globalThis.fetch, log = console }) {
     const c = config.changelog;
@@ -73,7 +80,8 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
         fillAuthor: db.prepare('UPDATE changelog_entries SET author = ? WHERE service = ? AND sha = ? AND author IS NULL'),
         history: db.prepare('SELECT * FROM changelog_history WHERE service = ?'),
         putHistory: db.prepare('INSERT INTO changelog_history (service, imported, imported_at) VALUES (?, ?, ?) ON CONFLICT (service) DO UPDATE SET imported = excluded.imported, imported_at = excluded.imported_at'),
-        recentPosts: db.prepare('SELECT * FROM changelog_posts ORDER BY created_at DESC LIMIT ?'),
+        recentPosts: db.prepare(`SELECT cp.* FROM changelog_posts cp JOIN blog_posts p ON p.id = cp.post_id
+            WHERE ${PUBLIC_POST} ORDER BY cp.created_at DESC LIMIT ?`),
         sites: db.prepare(`SELECT service, COUNT(*) AS entries, MAX(deployed_at) AS latest_at FROM changelog_entries GROUP BY service ORDER BY latest_at DESC`),
         pending: db.prepare("SELECT * FROM changelog_entries WHERE post_id IS NULL AND (kind IS NULL OR kind <> 'internal') ORDER BY deployed_at, committed_at, id"),
         eligiblePending: db.prepare(`SELECT e.* FROM changelog_entries e
@@ -455,7 +463,7 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
         if (kind) { where.push('e.kind = ?'); args.push(String(kind)); }
         if (area) { where.push('e.areas @> ARRAY[?]::text[]'); args.push(String(area)); }
         if (cur) { where.push('(e.deployed_at < ? OR (e.deployed_at = ? AND e.id < ?))'); args.push(cur.at, cur.at, cur.id); }
-        const rows = await db.prepare(`SELECT e.*, (SELECT p.state FROM blog_posts p WHERE p.id = e.post_id AND p.visibility = 'public') AS post_state
+        const rows = await db.prepare(`SELECT e.*, CASE WHEN EXISTS (SELECT 1 FROM blog_posts p WHERE p.id = e.post_id AND ${PUBLIC_POST}) THEN 1 ELSE 0 END AS post_public
             FROM changelog_entries e ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY e.deployed_at DESC, e.id DESC LIMIT ?`).all(...args, n + 1);
         const more = rows.length > n;
         const shown = rows.slice(0, n);
@@ -476,7 +484,7 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
                     kind: e.kind && tags.isKind(e.kind) ? e.kind : 'better', areas: Array.isArray(e.areas) ? e.areas.filter(tags.isArea).slice(0, 3) : [],
                     author: e.author || null, committed_at: e.committed_at, deployed_at: e.deployed_at,
                     major: Boolean(e.major), url: `https://git.openvibe.codes/${e.repo}/commit/${e.sha}`,
-                    post_id: e.post_id && e.post_id !== 'history' && e.post_state === 'published' ? e.post_id : null,
+                    post_id: e.post_id && e.post_id !== 'history' && Number(e.post_public) === 1 ? e.post_id : null,
                     pr: pr || null, pr_url: pr ? `https://github.com/${e.repo}/pull/${pr}` : null,
                 };
             }),
