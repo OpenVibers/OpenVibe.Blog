@@ -71,7 +71,10 @@ function disclosure(rec, kinds = { person: null, ai_editor: null }) {
     return { ...d, long: `${base}${tail}`, reviewed: true };
 }
 
-function createPublication({ store, config, outbox, indexnow }) {
+/** Readable by everyone: published and public. The post's Community thread is shown only then. */
+const openToAll = (p) => Boolean(p && p.state === 'published' && p.visibility === 'public');
+
+function createPublication({ store, config, outbox, indexnow, community = null, log = console }) {
     const { db } = store;
     const blogById = db.prepare('SELECT * FROM blogs WHERE id = ?');
     const membersOf = db.prepare('SELECT subject FROM blog_memberships WHERE blog_id = ? ORDER BY subject');
@@ -186,6 +189,20 @@ function createPublication({ store, config, outbox, indexnow }) {
         return stamped;
     }
 
+    // The Community thread follows the post on every path that changes it (an edit, the Share sheet, a scheduled
+    // unpublish, a delete, an account's erasure): hidden once the post is no longer published and public, shown again
+    // when it is. Best effort, after the commit, never holding up the caller. The calls for one post run one after
+    // another, and each reads the post as it is then, so the last change always wins.
+    const threadCalls = new Map();
+    function syncThread(postId) {
+        const next = (threadCalls.get(postId) || Promise.resolve()).then(async () => {
+            const cur = await db.prepare('SELECT id, state, visibility FROM blog_posts WHERE id = ?').get(postId);
+            if (cur) await community.setThreadVisibility(cur, openToAll(cur) ? 'public' : 'hidden');
+        }).catch((err) => { log.warn(`[Blog] could not update the comment thread of ${postId}: ${err && err.message}`); })
+            .finally(() => { if (threadCalls.get(postId) === next) threadCalls.delete(postId); });
+        threadCalls.set(postId, next);
+    }
+
     /** Snapshot for actionFor(before, after). */
     function snapshot(blog, post) {
         return post ? { state: post.state, visibility: post.visibility, revision: post.published_revision, url: postUrl(blog, post) } : null;
@@ -236,6 +253,7 @@ function createPublication({ store, config, outbox, indexnow }) {
             const activity = aiActivity.publishedDraft({ post, revision, action, quiet, at: Number.isFinite(when) ? when : store.now() });
             if (activity) await outbox.emit(activity, { traceparent });
         }
+        if (community && before && openToAll(before) !== openToAll(after)) db.afterCommit(() => { syncThread(post.id); });
         const indexChanged = await syncIndex(blog, post, { traceparent });
         // A review can make a published page indexable without changing its publication state.
         // A withdrawal may nominate only the URL that was formerly eligible, not a new private path.
