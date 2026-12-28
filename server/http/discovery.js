@@ -58,6 +58,22 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
         }));
     }
 
+    // The terms of many posts, a few hundred posts per query instead of one query per post. termsForMany returns
+    // at most TERM_ROWS rows a call: a batch that fills it is split and asked again, so no post's terms are cut off.
+    const TERM_BATCH = 300;
+    const TERM_ROWS = 10000;
+    async function termsOfBatch(ids) {
+        const lists = await store.taxonomy.termsForMany(ids, null, { limit: TERM_ROWS });
+        if (ids.length === 1 || lists.reduce((n, l) => n + l.length, 0) < TERM_ROWS) return lists;
+        const half = Math.ceil(ids.length / 2);
+        return [...await termsOfBatch(ids.slice(0, half)), ...await termsOfBatch(ids.slice(half))];
+    }
+    async function termsOfPosts(ids) {
+        const out = [];
+        for (let i = 0; i < ids.length; i += TERM_BATCH) out.push(...await termsOfBatch(ids.slice(i, i + TERM_BATCH)));
+        return out;
+    }
+
     const xml = (res, body) => res.type('application/xml').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(body);
 
     router.get('/robots.txt', (_req, res) => {
@@ -175,8 +191,9 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
     router.get('/sitemaps/blogs.xml', async (_req, res) => {
         const byBlog = new Map();
         const bySeries = new Map();
-        for (const e of await postEntries()) {
-            if (!e.decision.indexable) continue;
+        // One read of the public posts serves the blog, series and term passes below.
+        const indexable = (await postEntries()).filter((e) => e.decision.indexable);
+        for (const e of indexable) {
             const t = e.rev.createdAt;
             if (!byBlog.has(e.blog.id) || byBlog.get(e.blog.id).lastmod < t) byBlog.set(e.blog.id, { blog: e.blog, lastmod: t });
             if (e.post.series_id && (!bySeries.has(e.post.series_id) || bySeries.get(e.post.series_id).lastmod < t)) bySeries.set(e.post.series_id, { blog: e.blog, lastmod: t });
@@ -196,11 +213,11 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
         // 12-15 (the owner: "anything not offered to search engines is offered"): tag pages across every blog and each
         // blog's category pages are indexable and were in no sitemap. Each one with an indexable post, dated by its newest.
         const terms = new Map();   // path -> newest post time
-        for (const e of await postEntries()) {
-            if (!e.decision.indexable) continue;
+        const termLists = await termsOfPosts(indexable.map((e) => e.post.id));
+        for (const [i, e] of indexable.entries()) {
             const t = e.rev.createdAt;
             const cats = blogs.categoryVocabulary(e.blog);
-            for (const term of await store.taxonomy.termsFor(e.post.id)) {
+            for (const term of termLists[i]) {
                 if (!term || !term.slug) continue;
                 const path = term.vocabulary === 'tag' ? reading.urls.tag(term) : term.vocabulary === cats ? reading.urls.category(e.blog, term) : null;
                 if (path && (!terms.has(path) || terms.get(path) < t)) terms.set(path, t);
