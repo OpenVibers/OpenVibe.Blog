@@ -12,10 +12,11 @@
  * revision up to the one readers see (an editor's revision is theirs), and each section byline that is a Network
  * account. A post says no when ONE of them said no, when its author's account is gone (an erased author is 'deleted',
  * which Network answers off), and on every doubt: Network not answering, a token that cannot be minted, a lookup here
- * that failed. Nothing is stored: the answer is asked right before each page, feed or llms-full is written.
+ * that failed. Nothing is stored: the answer is asked right before each page, feed, API answer or llms-full is written.
  */
 const { createAiTraining } = require('openvibe-sdk/ai-training');
 const { serviceAuth } = require('openvibe-contracts');
+const { noTraining } = require('openvibe-shared/agent-layer');
 const blocks = require('../render/blocks');
 
 const USER = /^usr_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -101,8 +102,19 @@ function createPostTraining({ store, config, fetchImpl = globalThis.fetch, log =
         return [...answers.values()].every(Boolean) && people;
     }
 
+    /**
+     * One answer for every address that hands out a post's words (http/api.js: a post, a blog's list, the devblogs, a
+     * JSON feed): pageTrain, and when it is not a yes, noai, noimageai in X-Robots-Tag beside what it says already (a
+     * noindex stays). `posts` null is a doubt (a post that could not be found): a no. → the answer.
+     */
+    async function signal(res, posts, opts = {}) {
+        const yes = Array.isArray(posts) ? await pageTrain(posts, opts) : false;
+        if (!yes) noTraining(res);
+        return yes;
+    }
+
     return {
-        allowedPosts, pageTrain, peopleOf,
+        allowedPosts, pageTrain, peopleOf, signal,
         /** A verified network.ai_training.changed@1 (the account-data consumer's onEvent). */
         onEvent: (event) => ai.onEvent(event),
         reader: ai,
