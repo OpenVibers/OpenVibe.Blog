@@ -727,7 +727,14 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 }
                 Object.assign(sets, await seriesOf(blog, input, { series_id: post.series_id, series_position: post.series_position }));
                 if (input.allowComments !== undefined || input.allow_comments !== undefined) sets.allow_comments = truthy(input.allowComments ?? input.allow_comments) ? 1 : 0;
-                if (input.noindex !== undefined) sets.noindex = truthy(input.noindex) ? 1 : 0;
+                // Hide from search engines: the editor form also sends the value it showed (noindexWas). A form that leaves
+                // the box as it found it changes nothing, so an older tab saved after a newer one cannot undo that tab's
+                // choice; only a box the person moved is written. Callers without noindexWas set the value they send.
+                if (input.noindex !== undefined) {
+                    const want = truthy(input.noindex) ? 1 : 0;
+                    const was = input.noindexWas ?? input.noindex_was;
+                    if (was === undefined || was === null || was === '' || want !== (truthy(was) ? 1 : 0)) sets.noindex = want;
+                }
                 const keys = Object.keys(sets);
                 // The post as it is now, held until this edit commits: a publish or unpublish that landed while this edit
                 // waited is the one decided on below, and the select is compared with the column it actually changes.

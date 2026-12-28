@@ -3,7 +3,8 @@
  * 'Hide from search engines' can be turned off again (audit 12-24). A browser sends nothing for an unticked box,
  * so the editor sends a hidden noindex=0 beside it, as it does for Comments. The test submits the edit page the
  * way a browser does: every field of the post form (inside it, or tied to it by form="post-form"), a checkbox only
- * when ticked.
+ * when ticked. The form also sends the value it showed (noindexWas), so an older tab saved after a newer one, with
+ * the box left alone, cannot undo the newer tab's choice.
  *
  *   node test/editor-noindex-untick.test.js
  */
@@ -63,6 +64,11 @@ function browserForm(html, id, set = {}) {
             const r = await t.get(`/write/posts/${post.id}`, { as: eve, form: browserForm(page.text, 'post-form', set) });
             assert.ok([200, 303].includes(r.status), `save answered ${r.status}`);
         };
+        const page = async () => { const r = await t.get(`/write/posts/${post.id}`, { as: eve }); assert.strictEqual(r.status, 200); return r.text; };
+        const submit = async (html, set) => {
+            const r = await t.get(`/write/posts/${post.id}`, { as: eve, form: browserForm(html, 'post-form', set) });
+            assert.ok([200, 303].includes(r.status), `save answered ${r.status}`);
+        };
         const box = async () => /<input type="checkbox" role="switch" name="noindex"[^>]*>/.exec((await t.get(`/write/posts/${post.id}`, { as: eve })).text)[0];
 
         await check('ticking Hide from search engines hides the post', async () => {
@@ -86,6 +92,36 @@ function browserForm(html, id, set = {}) {
             await save({ noindex: false });
             await save({});
             assert.strictEqual(await noindexOf(), 0, 'still shown');
+        });
+
+        // older-form-cannot-undo-newer-hide: two tabs open on the same revision; the newer one hides the post without
+        // touching the text, then the older one, untouched, is saved. Its stale box must not show the post again.
+        await check('older-form-cannot-undo-newer-hide', async () => {
+            await save({ noindex: false });
+            const older = await page();
+            const newer = await page();
+            await submit(newer, { noindex: true });
+            assert.strictEqual(await noindexOf(), 1, 'the newer tab hid it');
+            await submit(older, {});
+            assert.strictEqual(await noindexOf(), 1, 'the older tab left the box alone: still hidden');
+            assert.ok(!(await t.get('/sitemaps/posts.xml')).text.includes('/@eve/field-notes'), 'still out of the sitemap');
+        });
+
+        await check('an older form cannot hide again what a newer one showed', async () => {
+            await save({ noindex: true });
+            const older = await page();
+            const newer = await page();
+            await submit(newer, { noindex: false });
+            await submit(older, {});
+            assert.strictEqual(await noindexOf(), 0, 'still shown');
+        });
+
+        await check('an older form that does move the box still sets it', async () => {
+            await save({ noindex: false });
+            const older = await page();
+            await submit(await page(), {});
+            await submit(older, { noindex: true });
+            assert.strictEqual(await noindexOf(), 1, 'a deliberate tick on an older form counts');
         });
     } finally {
         await t.close();

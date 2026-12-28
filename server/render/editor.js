@@ -250,6 +250,7 @@ ${split ? '' : raw(settingsFields())}
 <input type="hidden" name="allowComments" value="0"${own}>
 <label class="ed-switch"><input type="checkbox" role="switch" name="noindex" value="1"${own}${raw(post && post.noindex ? ' checked' : '')}><span>Hide from search engines</span></label>
 <input type="hidden" name="noindex" value="0"${own}>
+${post ? h`<input type="hidden" name="noindexWas" value="${post.noindex ? 1 : 0}"${own}>` : ''}
 <details class="ed-more"><summary>Members-only label</summary>
 <label for="entitlementKey" class="sr-only">Members-only label</label><input id="entitlementKey" name="entitlementKey"${own} value="${post && post.entitlement_key ? post.entitlement_key : `vip:${blog.handle}`}">
 <p class="ed-help">Used only when the post is for members: OpenVibe.VIP decides who reads it; everyone else sees the title, the summary and a way to join.</p>
