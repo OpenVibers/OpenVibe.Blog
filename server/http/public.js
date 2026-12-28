@@ -183,7 +183,7 @@ function createPublicRoutes(ctx) {
             decision: pageDecision(canonical, { empty: false, query: ['page', 'tab', 'q'] }),
             canonical, feeds, theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language, train,
             next: pager.next ? pager.next.href : null,
-            jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items, listName: `Latest from ${String(blog.title).replace(/^The /, 'the ')}` })],
+            jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items, listName: homePage.listHeading(blog) })],
             styles: [showcase.STYLESHEET], bodyClass: 'blog-home',
             body: homePage.homeBody({ blog, items, pager, feeds, stats, week, latestDesks, tags, series: seriesCounts, memberItems, signedIn: req.viewer.kind === 'user', index: { tab: tab.id, q, base: '/' } })
                 // The shipped list is a part a reader rarely needs: a fold on a phone, the section it was where there is room.
@@ -205,7 +205,7 @@ function createPublicRoutes(ctx) {
             canonical, feeds, theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language,
             train: await aiTraining.pageTrain(items.map((i) => i.post), { blog }),
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
-            jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items, listName: `Latest from ${String(blog.title).replace(/^The /, 'the ')}` })],
+            jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items, listName: homePage.listHeading(blog) })],
             styles: [showcase.STYLESHEET], bodyClass: 'blog-home',
             body: homePage.homeMoreBody({ blog, items, pager, index: { tab: tab.id, q, base: '/' } }),
         }, { cacheable: !scope.restricted && !scope.restrictedAuthor });
@@ -271,7 +271,7 @@ function createPublicRoutes(ctx) {
         const { tab, q, items, pager } = await indexData(req, blog, base, { network: true, service: req.params.service || null });
         if (pager.outOfRange && pager.total) return notFound(req, res);
         const canonical = seo.canonicalUrl(config.baseUrl, base, { query: ['page', 'tab', 'q'] });
-        const blogLd = { '@context': 'https://schema.org', '@type': 'Blog', '@id': `${publication.abs('/devblog')}#blog`, name: 'OpenVibe Devblog', url: publication.abs('/devblog'), publisher: { '@type': 'Organization', name: 'OpenVibe', url: 'https://openvibe.network' } };
+        const blogLd = { '@context': 'https://schema.org', '@type': 'Blog', '@id': `${publication.abs('/devblog')}#blog`, name: homePage.DEVBLOG_HEADING, url: publication.abs('/devblog'), publisher: { '@type': 'Organization', name: 'OpenVibe', url: 'https://openvibe.network' } };
         return send(req, res, 200, {
             title: 'Devblog',
             description: 'Named updates from the OpenVibe team: what changed, why we did it, and what it means for you.',
@@ -279,9 +279,9 @@ function createPublicRoutes(ctx) {
             canonical, feeds: await reading.feedsOf(blog), theme: { slug: blog.theme, vars: blogs.themeVars(blog) }, lang: blog.language,
             train: await aiTraining.pageTrain(items.map((i) => i.post)),
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
-            jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items, listName: 'OpenVibe Devblog' })],
+            jsonLd: [blogLd, ...homePage.homeJsonLd({ base: config.baseUrl.replace(/\/+$/, ''), items, listName: homePage.DEVBLOG_HEADING })],
             styles: [showcase.STYLESHEET], bodyClass: 'blog-devbog',
-            body: `<div class="bh-devbog"><header class="bh-devbog-head"><h1>OpenVibe Devblog</h1><p class="lede">Named updates from the team: what changed, why we did it, and what it means for you.</p></header>${homePage.indexList({ base, tab: tab.id, q, items, pager })}</div>`,
+            body: `<div class="bh-devbog"><header class="bh-devbog-head"><h1>${homePage.DEVBLOG_HEADING}</h1><p class="lede">Named updates from the team: what changed, why we did it, and what it means for you.</p></header>${homePage.indexList({ base, tab: tab.id, q, items, pager })}</div>`,
         }, { cacheable: true });
     }));
 

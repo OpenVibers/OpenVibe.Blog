@@ -25,6 +25,11 @@ const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`
 const SITE_NAMES = { ai: 'OpenVibe.AI', 'media-hub': 'OpenVibe.MediaHub', openre: 'OpenRe.Stream', vip: 'OpenVibe.VIP', sdk: 'OpenVibe.SDK' };
 const siteName = (id) => SITE_NAMES[id] || `OpenVibe.${String(id).charAt(0).toUpperCase()}${String(id).slice(1)}`;
 
+// The heading above the home's post list, and the name its ItemList carries: one place, so the data says what the page
+// shows (the owner, 12-27). The devblog index's h1 and its ItemList share DEVBLOG_HEADING the same way.
+const listHeading = (blog) => `Latest from ${String(blog.title).replace(/^The /, 'the ')}`;
+const DEVBLOG_HEADING = 'OpenVibe Devblog';
+
 // The questions the home answers, on the page and as FAQPage (exactly what is shown).
 const FAQ = [
     { q: 'Who can start a blog?', a: 'Anyone with an OpenVibe account. Sign in, pick your blog\'s name and start writing; reading needs no account at all.' },
@@ -133,7 +138,7 @@ function homeBody(o) {
         aside: stats ? { html: statsPanel(stats) } : undefined,
     }));
     return String(h`${!signedIn ? h`<p class="bh-start-mobile"><a class="sc-btn sc-primary" href="${start.href}">Sign in to write</a></p>` : ''}${lead ? raw(`<div class="bh-banner bh-banner-top">${heroOf(lead)}</div>`) : ''}
-<section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
+<section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">${listHeading(blog)}</h2>
 ${blog.description ? h`<p class="sc-lede">${blog.description}</p>` : ''}
 ${feeds.length ? h`<p class="feeds">Follow: ${feeds.map((f, i) => h`${i ? ' · ' : ''}<a href="${f.href}" type="${f.mime}">${f.label}</a>`)}</p>` : ''}
 <p class="feeds">Post from your bot or AI agent: <a href="/docs/api">the Blog API guide</a> and <a href="/write/keys">a key for it</a>.</p>
@@ -209,10 +214,10 @@ function homeJsonLd({ base, items, listName = '' }) {
  * left it nothing to add, and it removed the Next page link.
  */
 function homeMoreBody({ blog, items, pager, index = {} }) {
-    return String(h`<section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
+    return String(h`<section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">${listHeading(blog)}</h2>
 ${raw(indexList({ base: index.base || '/', tab: index.tab || 'latest', q: index.q || '', items, pager }))}
 <p class="bh-more bh-all"><a href="/@${blog.handle}">Every post, newest first</a></p></section>`);
 }
 
 module.exports = {
-    asPost, homeBody, homeMoreBody, homeJsonLd, indexList, indexTabs, nameFilter, INDEX_TABS, siteName, FAQ };
+    asPost, homeBody, homeMoreBody, homeJsonLd, indexList, indexTabs, nameFilter, INDEX_TABS, siteName, FAQ, listHeading, DEVBLOG_HEADING };
