@@ -219,11 +219,15 @@ async function createApp(opts = {}) {
     // Network at /api/v1/feed/public (openvibe-shared/feed-source). Network read the RSS feed before: no picture, and the
     // address as the id, so a post came twice beside its publish event.
     {
+        // One post of the list whose person said no to AI training makes the answer say noai, noimageai, the same as the
+        // post and the blog's feeds (domain/ai-training.js signal). No post is left out. The shared list keeps only its
+        // own item fields, so the answer is the header for now. One source per request: list() is given no response.
         const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
-        app.get(FEED_PATH, createFeedSource({ site: 'blog', siteName: 'Blog', origin: publication.abs('/'), list: async ({ limit }) => {
+        app.get(FEED_PATH, (req, res, next) => createFeedSource({ site: 'blog', siteName: 'Blog', origin: publication.abs('/'), list: async ({ limit }) => {
             const rows = await posts.listPublicFeed(limit);
             // Never re-read the live taxonomy after selecting public rows; that could mix two saves.
             const items = await reading.listItems(rows, { includeTerms: false });
+            await aiTraining.signal(res, items.map((i) => i.post));
             return items.map((i) => ({
                 id: i.post.id, type: 'post', kind: 'update', title: i.rev.fields.title, text: i.rev.fields.summary || '',
                 url: publication.abs(i.url), picture: (i.art && i.art.url) || null,
@@ -231,7 +235,7 @@ async function createApp(opts = {}) {
                 ...(i.post.feed_topics.length ? { topics: i.post.feed_topics } : {}),
                 at: new Date(Number(i.post.first_published_at || i.post.published_at)).toISOString(),
             }));
-        } }));
+        } })(req, res).catch(next));
     }
 
     // ── Sign-in (OAuth2 client of OpenVibe.Network) ─────────
