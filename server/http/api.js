@@ -192,7 +192,10 @@ function createApi(ctx) {
         return { removed: await blogs.removeMember(blog, req.params.subject) };
     }));
 
-    router.get('/blogs/:handle/posts', run(async (req) => {
+    // Every answer below that hands out a post's words says no to AI training (noai, noimageai in X-Robots-Tag beside the
+    // noindex) when one person of one of its posts said no, the same answer as the post's page and feeds
+    // (domain/ai-training.js signal). It only narrows: who may read what stays as it was.
+    router.get('/blogs/:handle/posts', run(async (req, res) => {
         const blog = await mustBlog(req);
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
         // A pathological ?offset= must never reach LIMIT's OFFSET (Postgres scans the skipped rows).
@@ -200,9 +203,12 @@ function createApi(ctx) {
         if (req.query.all === '1') {
             if (req.viewer.kind === 'service' && !checkCapability(req.viewer.claims, 'blog.post.read').allowed) throw new ApiError(403, 'capability.denied', 'blog.post.read not granted');
             if (!await isMember(blog, req.viewer)) throw new ApiError(403, 'blog.forbidden', 'Only the blog’s members can list its drafts');
-            return { posts: await Promise.all((await posts.listForDashboard(blog, req.viewer)).slice(offset, offset + limit).map(async (p) => await postDto(p, { full: false }))) };
+            const page = (await posts.listForDashboard(blog, req.viewer)).slice(offset, offset + limit);
+            await aiTraining.signal(res, page);
+            return { posts: await Promise.all(page.map(async (p) => await postDto(p, { full: false }))) };
         }
         const { total, posts: rows } = await posts.listPublished({ blogId: blog.id, ...(await access.listingScope(store, req.viewer, blog)), limit, offset });
+        await aiTraining.signal(res, rows);
         return { total, posts: await Promise.all(rows.map(async (p) => await postDto(p))) };
     }));
 
@@ -217,8 +223,14 @@ function createApi(ctx) {
         const service = req.query.service && /^[a-z][a-z0-9-]{1,39}$/.test(String(req.query.service)) ? String(req.query.service) : null;
         if (!items.length && offset === 0 && ctx.changelog && ctx.changelog.newestDevblog) {
             const lead = await ctx.changelog.newestDevblog(service).catch(() => null);
-            if (lead) return { total: 1, posts: [{ id: null, title: lead.title, summary: lead.teaser, figure: lead.hero_image_url ? { url: lead.hero_image_url } : null, url: lead.url, blog: 'openvibe', date: lead.date, art: lead.art || null, site: lead.site || null }], next: null };
+            if (lead) {
+                // A lead whose post cannot be found here is a doubt, and a doubt says no.
+                const leadPost = lead.post_id ? await posts.get(lead.post_id) : null;
+                await aiTraining.signal(res, leadPost ? [leadPost] : null);
+                return { total: 1, posts: [{ id: null, title: lead.title, summary: lead.teaser, figure: lead.hero_image_url ? { url: lead.hero_image_url } : null, url: lead.url, blog: 'openvibe', date: lead.date, art: lead.art || null, site: lead.site || null }], next: null };
+            }
         }
+        await aiTraining.signal(res, items.map((i) => i.post));
         return { total: result.total, posts: items.map(i => ({ id: i.post.id, title: i.rev.fields.title, summary: i.rev.fields.summary, figure: i.art, url: publication.abs(i.url), blog: i.blog.handle })), next: offset + limit < result.total ? offset + limit : null };
     }));
 
@@ -328,22 +340,27 @@ function createApi(ctx) {
         res.set('Cache-Control', cache.htmlHeaders({ maxAge: 300 }));
         res.removeHeader('X-Robots-Tag');
         // The same answer as the public feed (http/public.js): one person of one item, or an owner, who said no makes it say no.
-        if (!await aiTraining.pageTrain(items.map((i) => i.post), { blog })) require('openvibe-shared/agent-layer').noTraining(res);
+        await aiTraining.signal(res, items.map((i) => i.post), { blog });
         return seo.jsonFeed({ title: blog.title, link: publication.abs(publication.blogPath(blog)), feedUrl: publication.abs(reading.urls.feed(blog, 'json')), description: blog.description || undefined }, items);
     }));
 
     // ── Posts ───────────────────────────────────────────────
 
-    router.get('/posts/:id', guard('blog.post.read'), run(async (req) => {
+    router.get('/posts/:id', guard('blog.post.read'), run(async (req, res) => {
         const { post, blog } = await mustPost(req);
         // ?format=blocks: the blocks of the body, parsed. The Markdown is the source of truth, so the
         // blocks are what it says — never a second copy of the truth.
         const asBlocks = String((req.query && req.query.format) || '').toLowerCase() === 'blocks';
         if (await access.canWrite(store, req.viewer, blog, 'edit', post) || access.isStaff(req.viewer)) {
-            const dto = await postDto(post, { full: true });
+            // The head this answer shows (a draft's people too): its writers' answer goes with it.
+            const head = await posts.head(post);
+            await aiTraining.signal(res, [post], { shown: head ? new Map([[post.id, head]]) : undefined });
+            const dto = await postDto(post, { full: true, revision: head });
             return asBlocks ? { post: dto, blocks: dto.blocks } : { post: dto };
         }
         const d = await access.canReadPost(store, req.viewer, blog, post, entitlements, ctx.sharing);
+        // The published revision (the teaser's title and summary are its words too).
+        if (d.allowed || d.status === 403) await aiTraining.signal(res, [post]);
         // Members only: the teaser (title, the author's summary) and the join link, never the body.
         if (!d.allowed && d.status === 403) throw new ApiError(403, 'post.members_only', 'Members only', { teaser: await reading.teaser(blog, post, { reason: d.vip || null }) });
         if (!d.allowed) throw new ApiError(d.status, 'post.not_found', 'No such post');
