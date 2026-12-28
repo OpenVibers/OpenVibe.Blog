@@ -237,6 +237,34 @@ function createSharing({ db, config, outbox, publication, now = Date.now, fetchI
     };
 }
 
+/**
+ * The Share sheet of a post is its owner's only while they may still edit it on its blog (12-24). The share row names
+ * whoever created the post, and a member the blog's owner removed (or one a transfer made owner without a membership)
+ * keeps that row: this answers the sheet's 404 to them for every method, so only the blog's people decide who reads its
+ * posts. Everyone else (a reader asking for access, the person a transfer is offered to, staff) goes on to the SDK's
+ * own rules. A lookup that fails refuses; it never lets the request through.
+ */
+function shareSheetGuard({ store, access }) {
+    const PATH = new RegExp(`^/api/v1/${KIND}/([^/]+)/share(?:/|$)`);
+    return async (req, res, next) => {
+        const m = req.path.match(PATH);
+        const viewer = m && shareViewer(req.viewer);
+        if (!viewer) return next();
+        try {
+            let id; try { id = decodeURIComponent(m[1]); } catch { return next(); }
+            const row = await store.db.prepare('SELECT owner_subject FROM shares WHERE service = ? AND kind = ? AND resource_id = ?').get(SERVICE, KIND, id);
+            const owner = row && (typeof row.owner_subject === 'string' ? JSON.parse(row.owner_subject) : row.owner_subject);
+            if (!owner || owner.type !== viewer.subject.type || owner.id !== viewer.subject.id) return next();
+            const post = await store.db.prepare('SELECT * FROM blog_posts WHERE id = ?').get(id);
+            const blog = post && await store.db.prepare('SELECT * FROM blogs WHERE id = ?').get(post.blog_id);
+            if (blog && await access.canWrite(store, req.viewer, blog, 'edit', post)) return next();
+            return res.status(404).set('Cache-Control', 'no-store').json({ code: 'share.not_found', error: 'Not found' });
+        } catch {
+            return res.status(500).set('Cache-Control', 'no-store').json({ code: 'share.internal', error: 'Sharing unavailable' });
+        }
+    };
+}
+
 /** The uniform API's describe(ref): the sheet shows the post's title and link to its owner. */
 function describeRef(db, config) {
     return async (ref) => {
@@ -257,4 +285,4 @@ function describeRef(db, config) {
     };
 }
 
-module.exports = { createSharing, describeRef, shareViewer, refOf, AUDIENCES, TO_SDK, FROM_SDK, SERVICE, KIND };
+module.exports = { createSharing, describeRef, shareSheetGuard, shareViewer, refOf, AUDIENCES, TO_SDK, FROM_SDK, SERVICE, KIND };

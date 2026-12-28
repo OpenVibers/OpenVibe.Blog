@@ -43,7 +43,7 @@ const { createDiscoveryRoutes } = require('./http/discovery');
 const { createActorLimits } = require('./http/actor-limits');
 const { createBlogReadiness } = require('./observability');
 const { createWorker } = require('./worker');
-const { createSharing, describeRef } = require('./sharing');
+const { createSharing, describeRef, shareSheetGuard } = require('./sharing');
 const { assetVersion, PUBLISHING_FILES } = require('./render/layout');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -280,6 +280,8 @@ async function createApp(opts = {}) {
     {
         const shareApi = express.Router();
         shareApi.use(viewers.middleware({ services: false }));
+        // A post's sheet is its owner's only while they may edit the post on its blog (a removed author's is not).
+        shareApi.use(shareSheetGuard({ store, access }));
         shareApi.use(sharing.shares.router({
             service: 'blog',
             authenticate: (req) => sharing.shareViewer(req.viewer),
