@@ -727,7 +727,14 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 }
                 Object.assign(sets, await seriesOf(blog, input, { series_id: post.series_id, series_position: post.series_position }));
                 if (input.allowComments !== undefined || input.allow_comments !== undefined) sets.allow_comments = truthy(input.allowComments ?? input.allow_comments) ? 1 : 0;
-                if (input.noindex !== undefined) sets.noindex = truthy(input.noindex) ? 1 : 0;
+                // Hide from search engines: the editor form also sends the value it showed (noindexWas). A form that leaves
+                // the box as it found it changes nothing, so an older tab saved after a newer one cannot undo that tab's
+                // choice; only a box the person moved is written. Callers without noindexWas set the value they send.
+                if (input.noindex !== undefined) {
+                    const want = truthy(input.noindex) ? 1 : 0;
+                    const was = input.noindexWas ?? input.noindex_was;
+                    if (was === undefined || was === null || was === '' || want !== (truthy(was) ? 1 : 0)) sets.noindex = want;
+                }
                 const keys = Object.keys(sets);
                 // The post as it is now, held until this edit commits: a publish or unpublish that landed while this edit
                 // waited is the one decided on below, and the select is compared with the column it actually changes.
@@ -1010,37 +1017,57 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
          * rejection stays until a person decides).
          */
         async pendingReviews(viewer) {
-            const rows = await db.prepare(`SELECT p.* FROM blog_posts p JOIN blogs b ON b.id = p.blog_id
+            // Only the candidates, in SQL (12-24: the 1,000 oldest published posts were read and filtered here, so once
+            // more were published a newer AI post that waited never showed): published posts on active blogs whose head
+            // revision is AI-written (or a stub provider's) and has no person's review and no AI editor approval.
+            // No cap: each is a post a person still has to look at. The gate below decides as before.
+            const rows = await db.prepare(`SELECT p.*, h.number AS head_number FROM blog_posts p
+                JOIN blogs b ON b.id = p.blog_id
+                JOIN LATERAL (SELECT r.number, r.meta FROM blog_post_revisions r WHERE r.entity_id = p.id ORDER BY r.number DESC LIMIT 1) h ON true
                 WHERE p.deleted_at IS NULL AND p.state = 'published' AND b.status = 'active'
-                ORDER BY p.created_at, p.id LIMIT 1000`).all();
+                  AND (h.meta #>> '{authorship,mode}' = 'ai' OR COALESCE(h.meta #>> '{authorship,stubProvider}', '') NOT IN ('', 'false', '0', 'null'))
+                  AND NOT EXISTS (SELECT 1 FROM blog_post_reviews v WHERE v.entity_id = p.id AND v.revision = h.number
+                      AND v.reviewer_kind IS DISTINCT FROM 'ai_editor')
+                  AND COALESCE((SELECT v.decision FROM blog_post_reviews v WHERE v.entity_id = p.id AND v.revision = h.number
+                      AND v.reviewer_kind = 'ai_editor' ORDER BY v.id DESC LIMIT 1), '') <> 'approved'
+                ORDER BY p.created_at, p.id`).all();
+            const blogById = new Map();
             const items = [];
-            for (const post of rows) {
-                const blog = await blogOf(post);
-                if (!blog || !await access.canWrite(store, viewer, blog, 'publish', post)) continue;
-                const head = await store.revisions.head(post.id);
-                const rec = publication.authorshipOf(head);
-                if (!head || !publication.needsReview(rec)) continue;
-                const kinds = await store.reviews.latestByKind(post.id, head.number);
-                if (kinds.person) continue;   // a person's decision, approved or rejected, has been made for this revision
-                if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it: published and indexable
-                const ai = kinds.ai_editor;
-                const decision = await publication.decide(blog, post, head);
-                if (decision && decision.indexable) continue;
-                items.push({
-                    site: 'blog',
-                    kind: post.state === 'draft' ? 'blog_draft' : 'blog_post',
-                    id: post.id,
-                    title: head.fields.title || post.slug,
-                    revision: head.number,
-                    state: post.state,
-                    url: publication.postUrl(blog, post),
-                    editUrl: `/write/posts/${post.id}`,
-                    createdAt: new Date(head.createdAt).toISOString(),
-                    reasons: decision.reasons.map((r) => ({ ...r, text: (seo.REASON_BY_CODE[r.code] || {}).description || r.code })),
-                    reviewed: ai ? { kind: reviewKind.AI_EDITOR, decision: ai.decision, by: ai.reviewer, at: ai.reviewedAt, label: reviewKind.aiEditorVerdict(ai) } : null,
-                    review: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/reviews` },
-                    ...(post.state === 'draft' ? { publish: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/publish` } } : {}),
-                });
+            for (let i = 0; i < rows.length; i += 500) {
+                const chunk = rows.slice(i, i + 500);
+                const refs = chunk.map((p) => ({ entityId: p.id, revision: Number(p.head_number) }));
+                const [heads, reviews] = await Promise.all([store.revisions.getMany(refs), store.reviews.latestByKindMany(refs)]);
+                for (const [n, row] of chunk.entries()) {
+                    const post = { ...row };
+                    delete post.head_number;
+                    if (!blogById.has(post.blog_id)) blogById.set(post.blog_id, await blogOf(post));
+                    const blog = blogById.get(post.blog_id);
+                    if (!blog || !await access.canWrite(store, viewer, blog, 'publish', post)) continue;
+                    const head = heads[n];
+                    const rec = publication.authorshipOf(head);
+                    if (!head || !publication.needsReview(rec)) continue;
+                    const kinds = reviews[n];
+                    if (kinds.person) continue;   // a person's decision, approved or rejected, has been made for this revision
+                    if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it: published and indexable
+                    const ai = kinds.ai_editor;
+                    const decision = await publication.decide(blog, post, head, { review: reviewKind.latestOf(kinds) });
+                    if (decision && decision.indexable) continue;
+                    items.push({
+                        site: 'blog',
+                        kind: post.state === 'draft' ? 'blog_draft' : 'blog_post',
+                        id: post.id,
+                        title: head.fields.title || post.slug,
+                        revision: head.number,
+                        state: post.state,
+                        url: publication.postUrl(blog, post),
+                        editUrl: `/write/posts/${post.id}`,
+                        createdAt: new Date(head.createdAt).toISOString(),
+                        reasons: decision.reasons.map((r) => ({ ...r, text: (seo.REASON_BY_CODE[r.code] || {}).description || r.code })),
+                        reviewed: ai ? { kind: reviewKind.AI_EDITOR, decision: ai.decision, by: ai.reviewer, at: ai.reviewedAt, label: reviewKind.aiEditorVerdict(ai) } : null,
+                        review: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/reviews` },
+                        ...(post.state === 'draft' ? { publish: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/publish` } } : {}),
+                    });
+                }
             }
             return items.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
         },

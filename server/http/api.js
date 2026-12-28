@@ -238,8 +238,12 @@ function createApi(ctx) {
         const postOf = async (row) => {
             const p = row && await posts.get(row.post_id);
             const blog = p ? await blogs.get(p.blog_id) : null;
-            if (!p || !blog || p.state !== 'published') return null;
-            return { id: p.id, title: (await posts.head(p) || { fields: {} }).fields.title || null, url: publication.abs(publication.postPath(blog, p)), published_at: p.published_at || null, entries: row.entries };
+            // Public answer, cached and open to every site: only a post everyone may read, under the title it was
+            // published with (the head may be a newer draft nobody published).
+            if (!p || !blog || p.state !== 'published' || p.visibility !== 'public' || blog.status !== 'active' || !p.published_revision) return null;
+            const rev = await store.revisions.get(p.id, p.published_revision);
+            if (!rev) return null;
+            return { id: p.id, title: rev.fields.title || null, url: publication.abs(publication.postPath(blog, p)), published_at: p.published_at || null, entries: row.entries };
         };
         const page = await ctx.changelog.page({ service, limit: req.query.limit, before: req.query.before, kind, area, q });
         const recent = (await Promise.all((await ctx.changelog.recentPosts(5)).map(postOf))).filter(Boolean);
