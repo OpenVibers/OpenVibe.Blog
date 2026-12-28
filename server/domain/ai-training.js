@@ -113,8 +113,34 @@ function createPostTraining({ store, config, fetchImpl = globalThis.fetch, log =
         return yes;
     }
 
+    /**
+     * The same answer for each entry of a list (http/api.js: the changelog's posts, the devblogs, a blog's list, the one
+     * feed; the JSON feeds): entries[i] hands out posts[i]'s words, and a null post is a doubt (one that could not be
+     * found): a no. An entry whose post may not be used for AI training gets train: false, as the single post's answer
+     * does; every other entry is left exactly as it was. One such entry makes the answer (res, when given) say noai,
+     * noimageai beside what it says already. No entry is ever left out. → { entries, yes } (yes: no entry said no).
+     */
+    async function mark(res, entries, posts, opts = {}) {
+        const allowed = await allowedPosts(posts.filter(Boolean), opts);
+        const no = posts.map((p) => !p || allowed.get(p.id) !== true);
+        const yes = !no.some(Boolean);
+        if (!yes && res) noTraining(res);
+        return { entries: entries.map((e, k) => (no[k] ? { ...e, train: false } : e)), yes };
+    }
+
+    /**
+     * A JSON Feed (openvibe-publishing seo.jsonFeed of reading.feedItems `items`): an item whose post said no carries
+     * _openvibe: { train: false }, JSON Feed's own place for a field of a site's; every other item stays as it was. The
+     * feed's header is the route's (signal). → the feed.
+     */
+    async function markJsonFeed(feed, items) {
+        const byId = new Map(items.map((i) => [String(i.id), i.post]));
+        const { entries } = await mark(null, feed.items || [], (feed.items || []).map((it) => byId.get(String(it.id)) || null));
+        return { ...feed, items: entries.map(({ train, ...it }) => (train === false ? { ...it, _openvibe: { train: false } } : it)) };
+    }
+
     return {
-        allowedPosts, pageTrain, peopleOf, signal,
+        allowedPosts, pageTrain, peopleOf, signal, mark, markJsonFeed,
         /** A verified network.ai_training.changed@1 (the account-data consumer's onEvent). */
         onEvent: (event) => ai.onEvent(event),
         reader: ai,

@@ -6,7 +6,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'app.js'), 'utf8');
-assert.ok(/app\.get\(FEED_PATH, createFeedSource\(\{ site: 'blog'/.test(src), 'the feed is served');
+assert.ok(/app\.get\(FEED_PATH, [^\n]*createFeedSource\(\{ site: 'blog'/.test(src), 'the feed is served');
 // Public eligibility is asserted on the mounted feed in feed-topics.test.js.
 const reading = fs.readFileSync(path.join(__dirname, '..', 'server', 'domain', 'reading.js'), 'utf8');
 assert.ok(/blog_post_attachments WHERE state <> 'broken'/.test(reading) && /r\.role === 'cover' && !covers\.has/.test(reading), 'the shared list read models the first unbroken cover');

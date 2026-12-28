@@ -329,7 +329,8 @@ function createPublicRoutes(ctx) {
         // makes the feed say no.
         if (!await aiTraining.pageTrain(items.map((i) => i.post), { blog })) noTraining(res);
         if (kind === 'rss') return res.type('application/rss+xml').send(seo.rssFeed({ title: blog.title, link, description: blog.description || blog.title, feedUrl, language: blog.language }, items));
-        if (kind === 'json') return res.type('application/feed+json').send(JSON.stringify(seo.jsonFeed({ title: blog.title, link, feedUrl, description: blog.description || undefined, language: blog.language }, items)));
+        // Each JSON Feed item whose post said no carries _openvibe: { train: false } (domain/ai-training.js markJsonFeed).
+        if (kind === 'json') return res.type('application/feed+json').send(JSON.stringify(await aiTraining.markJsonFeed(seo.jsonFeed({ title: blog.title, link, feedUrl, description: blog.description || undefined, language: blog.language }, items), items)));
         const listed = items.filter((i) => i.decision.listable);
         const updated = listed.length ? null : new Date(blog.updated_at).toISOString();
         return res.type('application/atom+xml').send(seo.atomFeed({ title: blog.title, link, feedUrl, id: `tag:openvibe.blog,2026:blog/${blog.id}`, subtitle: blog.description || undefined, ...(updated ? { updated } : {}) }, items));
