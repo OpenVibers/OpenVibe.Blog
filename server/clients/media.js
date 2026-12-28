@@ -22,8 +22,10 @@ const { serviceAuth } = require('openvibe-contracts');
 
 /** The tenant the shots live in (plan L9): OpenVibe.Host stores them in its own Media tenant. */
 const SHOTS_APP = 'host';
+const READY_MS = 60 * 60_000, MISSING_MS = 60_000, READS_AT_ONCE = 4;
+const READ_CACHE_LIMIT = 4096;
 
-function createMedia({ config, fetchImpl = globalThis.fetch }) {
+function createMedia({ config, fetchImpl = globalThis.fetch, now = Date.now, cacheLimit = READ_CACHE_LIMIT }) {
     const enabled = Boolean(config.oauth.clientSecret && config.media.internalUrl);
     const tokens = enabled ? serviceAuth.createTokenClient({
         tokenUrl: `${config.networkInternalUrl}/oauth/token`, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
@@ -33,39 +35,160 @@ function createMedia({ config, fetchImpl = globalThis.fetch }) {
     /** The tenant an object is asked for: Blog's own, or Host's (the shots, plan L9). */
     const shotsApp = () => (config.media.shotsApp || SHOTS_APP);
 
+    // One instance is bound to one service credential and Media origin. The tenant and id complete
+    // the key: a Host object cannot satisfy Blog's own lookup. Keep only the existence verdict, not
+    // a Media response, bytes, owner, signed URL or other private metadata.
+    const cache = new Map(), inFlight = new Map(), waiters = [];
+    const bound = Math.max(1, Math.min(READ_CACHE_LIMIT, Math.floor(Number(cacheLimit) || READ_CACHE_LIMIT)));
+    const ownApp = () => config.media.app || 'blog';
+    const keyOf = (app, id) => JSON.stringify([app, String(id)]);
+    let active = 0, retryUntil = 0;
+
+    async function withReadSlot(fn) {
+        if (active >= READS_AT_ONCE) await new Promise(resolve => waiters.push(resolve));
+        else active++;
+        try { return await fn(); }
+        finally { const next = waiters.shift(); if (next) next(); else active--; }
+    }
+    function remember(key, value, ttl) {
+        cache.delete(key);
+        const at = now();
+        cache.set(key, { value: { ...value }, at, until: at + ttl });
+        while (cache.size > bound) cache.delete(cache.keys().next().value);
+        return value;
+    }
+    function lastReady(key) {
+        const entry = cache.get(key);
+        // An expired negative must never become a fresh broken-picture verdict because of a limit.
+        return entry?.value.exists === true ? { exists: true, stale: true } : null;
+    }
+    function limited() {
+        const err = new Error("Media rate limited; retry after the server's interval");
+        err.code = 'media.rate_limited';
+        return err;
+    }
+    function deferReads(res) {
+        const header = res.headers?.get?.('Retry-After');
+        const at = now();
+        const seconds = header != null && /^\d+(?:\.\d+)?$/.test(String(header).trim()) ? Number(header) : NaN;
+        const date = header == null ? NaN : Date.parse(header);
+        const until = Number.isFinite(seconds) ? at + seconds * 1000 : Number.isFinite(date) ? Math.max(at, date) : at + MISSING_MS;
+        retryUntil = Math.max(retryUntil, Math.min(Number.MAX_SAFE_INTEGER, until));
+    }
+
     /** The object in one tenant, or why it is not there. Anything else THROWS (check_failed). */
-    async function resolveIn(app, mediaId) {
-        const res = await fetchImpl(`${config.media.internalUrl}/api/v2/${encodeURIComponent(app)}/objects/${encodeURIComponent(mediaId)}`, {
-            headers: { Accept: 'application/json', ...(await tokens.authHeaders()) },
-            signal: AbortSignal.timeout(5000),
-        });
-        if (res.status === 404) return { exists: false, reason: 'not_found' };
-        if (res.status === 410) return { exists: false, reason: 'deleted' };
-        if (res.status === 401 && tokens.invalidate) tokens.invalidate();
-        if (!res.ok) throw new Error(`Media answered ${res.status}`);
-        const data = await res.json().catch(() => null);
-        const obj = data && (data.object || data);
-        if (obj && obj.lifecycle_status === 'deleted') return { exists: false, reason: 'deleted' };
-        return { exists: true };
+    function resolveIn(app, mediaId) {
+        const key = keyOf(app, mediaId), entry = cache.get(key);
+        if (entry && now() >= entry.at && now() < entry.until) {
+            cache.delete(key); cache.set(key, entry); // bounded LRU; don't renew its age
+            return Promise.resolve({ ...entry.value });
+        }
+        if (inFlight.has(key)) return inFlight.get(key).promise;
+        const pending = {};
+        const stillCurrent = () => {
+            if (inFlight.get(key) !== pending) throw new Error('Media object changed during lookup');
+        };
+        inFlight.set(key, pending);
+        pending.promise = withReadSlot(async () => {
+            stillCurrent();
+            if (now() < retryUntil) {
+                const stale = lastReady(key);
+                if (stale) return stale;
+                throw limited();
+            }
+            const auth = await tokens.authHeaders();
+            stillCurrent();
+            if (now() < retryUntil) {
+                const stale = lastReady(key);
+                if (stale) return stale;
+                throw limited();
+            }
+            const res = await fetchImpl(`${config.media.internalUrl}/api/v2/${encodeURIComponent(app)}/objects/${encodeURIComponent(mediaId)}`, {
+                headers: { Accept: 'application/json', ...auth },
+                signal: AbortSignal.timeout(5000),
+            });
+            if (res.status === 429) {
+                deferReads(res);
+                stillCurrent();
+                const stale = lastReady(key);
+                if (stale) return stale;
+                throw limited();
+            }
+            stillCurrent();
+            if (res.status === 404) return remember(key, { exists: false, reason: 'not_found' }, MISSING_MS);
+            if (res.status === 410) return remember(key, { exists: false, reason: 'deleted' }, MISSING_MS);
+            if (res.status === 401 && tokens.invalidate) tokens.invalidate();
+            if (res.status === 401 || res.status === 403) cache.delete(key);
+            if (!res.ok) throw new Error(`Media answered ${res.status}`);
+            const data = await res.json().catch(() => null);
+            stillCurrent();
+            const obj = data && (data.object || data);
+            if (obj && obj.lifecycle_status === 'deleted') {
+                const gone = { exists: false, reason: 'deleted' };
+                if (obj.visibility === 'public' && obj.sandbox !== true) return remember(key, gone, MISSING_MS);
+                cache.delete(key);
+                return gone;
+            }
+            // Public visibility alone is insufficient: Media can withhold the public URL for a
+            // sandbox or moderated object. Never retain private, unlisted, uploading or unknown data.
+            const value = { exists: true };
+            if (obj?.id === mediaId && obj.visibility === 'public' && obj.lifecycle_status === 'ready' && obj.sandbox !== true
+                && typeof obj.public_url === 'string' && obj.public_url.length > 0) return remember(key, value, READY_MS);
+            cache.delete(key);
+            return value; // preserve the fresh read's original verification semantics
+        }).finally(() => { if (inFlight.get(key) === pending) inFlight.delete(key); });
+        return pending.promise;
+    }
+
+    async function resolve(mediaId) {
+        if (!tokens) throw new Error('Media verification is not configured');
+        const app = ownApp(), other = shotsApp();
+        let own;
+        try { own = await resolveIn(app, mediaId); }
+        catch (err) {
+            // A previously missing Blog object may be a known public Host screenshot. If the service
+            // is rate limited, that old positive existence still stands, not a new missing verdict.
+            if (err.code === 'media.rate_limited' && other && other !== app
+                && cache.get(keyOf(app, mediaId))?.value.reason === 'not_found') {
+                const stale = lastReady(keyOf(other, mediaId));
+                if (stale) return stale;
+            }
+            throw err;
+        }
+        if (own.exists || own.reason === 'deleted') return own;
+        if (other && other !== app) {
+            const there = await resolveIn(other, mediaId);
+            if (there.exists || there.reason === 'deleted') return there;
+        }
+        return own;
+    }
+
+    // Media exposes filtered tenant listings, not a multi-id metadata read. Share the same bounded
+    // pool as single reads, without sweeping the tenant or asking for unrelated private objects.
+    async function resolveMany(ids) {
+        const out = new Array(ids.length);
+        let next = 0;
+        await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, ids.length) }, async () => {
+            while (next < ids.length) {
+                const i = next++;
+                try { out[i] = { status: 'fulfilled', value: await resolve(ids[i]) }; }
+                catch (reason) { out[i] = { status: 'rejected', reason }; }
+            }
+        }));
+        return out;
+    }
+
+    function forget(mediaId) {
+        for (const app of new Set([ownApp(), shotsApp()])) {
+            const key = keyOf(app, mediaId);
+            cache.delete(key); inFlight.delete(key); // a late old response is no longer current
+        }
     }
 
     return {
         enabled,
         urlFor: (mediaId) => `${config.media.publicUrl}/o/${encodeURIComponent(mediaId)}`,
-
-        async resolve(mediaId) {
-            if (!tokens) throw new Error('Media verification is not configured');
-            const own = await resolveIn(config.media.app, mediaId);
-            if (own.exists || own.reason === 'deleted') return own;
-            // The shots Host captured live in Host's own tenant (plan L9): look there too, and never
-            // turn an outage or a missing grant into "the object is gone" (check_failed).
-            const other = shotsApp();
-            if (other && other !== config.media.app) {
-                const there = await resolveIn(other, mediaId);
-                if (there.exists || there.reason === 'deleted') return there;
-            }
-            return own;
-        },
+        resolve, resolveMany, forget,
 
         /** The shots Host captured (plan L9): the index of the host tenant, newest first, up to `limit` of them over
          *  Media's pages (200 at most each). 11-29: it read the newest 100 only, and a round of Host's shots is 126

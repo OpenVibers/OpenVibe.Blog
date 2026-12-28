@@ -3,7 +3,7 @@
 // Dry run never boots the app (boot migrates/seeds) and never calls an AI provider.
 const fs = require('fs');
 const { Client } = require('pg');
-const { candidates, weekOf, WEEK } = require('../server/devblog');
+const { candidates, weekOf, WEEK, slotTaken } = require('../server/devblog');
 async function main(args = process.argv.slice(2)) {
     const opt = name => { const i = args.indexOf(`--${name}`); return i < 0 ? null : args[i + 1]; };
     const to = opt('to') || weekOf(Date.now());
@@ -19,11 +19,12 @@ async function main(args = process.argv.slice(2)) {
             await client.query("SET LOCAL statement_timeout = '10s'");
             entries = (await client.query('SELECT * FROM changelog_entries WHERE deployed_at >= $1 AND deployed_at < $2 ORDER BY deployed_at, id', [from, to])).rows;
             // Before the B2 migration, there are no weekly slots yet.
-            if ((await client.query("SELECT to_regclass('blog_devblog_slots') AS name")).rows[0].name) slots = (await client.query('SELECT service, week_start, status FROM blog_devblog_slots')).rows;
+            if ((await client.query("SELECT to_regclass('blog_devblog_slots') AS name")).rows[0].name) slots = (await client.query('SELECT service, week_start, status, updated_at FROM blog_devblog_slots')).rows;
             await client.query('ROLLBACK');
         } finally { await client.end(); }
     }
-    const plan = candidates(entries, { from, to }).filter(c => !slots.some(s => s.service === c.service && s.week_start === c.week && s.status !== 'failed'));
+    // A failed week, or one a stopped process left reserved, is planned again.
+    const plan = candidates(entries, { from, to }).filter(c => !slots.some(s => s.service === c.service && s.week_start === c.week && slotTaken(s, Date.now())));
     for (const c of plan) console.log(`DRAFT ${c.service} week ${c.week}: ${c.entries.length} merged changes`);
     console.log(`${plan.length} draft(s); ${args.includes('--write') ? 'write requested' : 'dry run, no AI calls or writes'}`);
     if (!args.includes('--write')) return plan;

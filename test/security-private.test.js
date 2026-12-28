@@ -5,24 +5,29 @@
  * rules on the known surfaces (cache headers, Search, feeds, sitemaps, the teaser); this suite
  * covers the class: Carol's blog holds a private post, a draft, a members-only post, an unlisted
  * post and an unpublished second revision of a public post, each with words found nowhere else.
- * Then it GETs EVERY route the booted app has (listed from Express's router stack,
- * test/security-crawl.js), with those posts' ids, slugs, revision numbers, tags and categories in
- * every parameter, plus the machine surfaces, as anonymous, a signed-in reader and the author of
- * another blog. The private post, the draft and the unpublished revision never appear; the members
- * post's text never does (its title is the teaser, by design); the unlisted post is reachable by its
- * own address (by design) but on no list, feed, sitemap or search. Public events and Search
- * documents carry none of it.
+ * Then the shared route walker (openvibe-sdk/testing crawlRoutes, wired in test/helpers/crawl.js) GETs
+ * EVERY route the booted app has, the ones its router stack hides included (the share API, the agent
+ * and MCP discovery, the Markdown twins, the short link), with those posts' ids, slugs, revision
+ * numbers, tags and categories in every parameter, plus the machine surfaces, as anonymous, a
+ * signed-in reader and the author of another blog. The private post, the draft and the unpublished
+ * revision never appear; the members post's text never does (its title is the teaser, by design); the
+ * unlisted post is reachable by its own address (by design) but on no list, feed, sitemap or search.
+ * Public events and Search documents carry none of it.
  *
  *   node test/security-private.test.js
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
-const { getPaths, crawl } = require('./security-crawl');
+const { walk, person, unanswered, leaks } = require('./helpers/crawl');
 
 const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
 
 (async () => {
-    const t = await boot({ entitlementCheck: async () => false });
+    // The per-actor limiter's clock moves on with every request: this file asks one actor for more than
+    // a minute allows (the whole matrix of reads), and the limiter's own 429 would stand between a route
+    // and the answer read here.
+    let tick = 0;
+    const t = await boot({ entitlementCheck: async () => false, limitsNow: () => Date.now() + (tick++ * 61_000) });
     const carol = t.network.addUser('carol');
     const reader = t.network.addUser('reader');
     const dave = t.network.addUser('dave');
@@ -46,6 +51,9 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
     const unl = await make('Unlisted Post', SECRET.unlistedWords, 'unlisted');
     const edit = await t.get(`/api/v1/posts/${pub.id}`, { as: carol, method: 'PATCH', json: { body: `${SECRET.rev2Words} ${LONG}`, expected_revision: 1 } });
     const posts = [priv, draft, mem, unl, pub];
+    // A short link to the private post: the pattern route must not disclose it either.
+    await t.ctx.store.db.prepare('INSERT INTO blog_short_links (slug, post_id, created_by, created_at) VALUES (?, ?, ?, ?)')
+        .run('zzpriv', priv.id, carol.subject, Date.now());
 
     await check('control: the author reads all of it; the open post is public', async () => {
         assert.ok((await t.get(`/api/v1/posts/${priv.id}`, { as: carol })).text.includes(SECRET.privWords));
@@ -64,22 +72,23 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
             if (name === 'tag') return ['sectag'];
             if (name === 'category') return ['seccat'];
             if (name === 'who' || name === 'subject') return [carol.subject, 'carol'];
+            if (name === 'short') return ['zzpriv'];
+            if (name === 'requestId') return ['00000000-0000-4000-8000-000000000000'];
             return posts.map((p) => p.id);
         };
-        const paths = getPaths(t.app, values, {
-            query: 'q=diary&page=2&before=9999999999999&include_private=1&visibility=private&drafts=1',
-            extra: ['/sitemap.xml', '/sitemaps/posts.xml', '/sitemaps/blogs.xml', '/llms.txt', '/updates', '/', '/@carol', '/@carol?page=2', '/blogs/carol/feed',
-                '/api/v1/blogs/carol/posts?status=draft', '/api/v1/blogs/carol/posts?visibility=private', '/tags/sectag', '/@carol/tags/sectag', '/@carol/categories/seccat',
-                `/api/v1/posts/${pub.id}/revisions/2`, `/api/v1/posts/${pub.id}/diff?from=1&to=2`, `/api/v1/posts/${pub.id}/preview`, '/@carol/open-post?revision=2'],
-        });
-        const r = await crawl(t, paths, { anonymous: null, reader, 'another author': dave }, () => {
-            const n = { ...SECRET };
-            delete n.unlistedWords;   // reachable at its own address, by design (checked below on the lists)
-            return n;
-        });
-        console.log(`    (${paths.length} paths × 3 people; answers ${JSON.stringify(r.statuses)})`);
-        assert.ok(r.answered >= paths.length * 2);
-        assert.deepStrictEqual(r.found, []);
+        const extra = ['/@carol?page=2', '/blogs/carol/feed', `/api/v1/posts/${pub.id}/preview`, '/api/v1/blogs/carol/posts?status=draft', '/api/v1/blogs/carol/posts?visibility=private',
+            `/api/v1/posts/${pub.id}/diff?from=1&to=2`, '/@carol/open-post?revision=2', `/@carol/${priv.slug}?format=markdown`, '/@carol?format=markdown', '/?format=markdown'];
+        const secrets = { ...SECRET };
+        delete secrets.unlistedWords;   // reachable at its own address, by design (checked below on the lists)
+        const identities = { anonymous: null, reader: person(t, reader), 'another author': person(t, dave) };
+        // Each route as it is, and again with a query that asks for what it must not show.
+        for (const query of [undefined, 'q=diary&page=2&before=9999999999999&include_private=1&visibility=private&drafts=1']) {
+            const report = await walk(t, { writes: false, extra, identities, secrets, fixtures: { params: values, query } });
+            assert.ok(report.ok, report.failures.join('; '));
+            assert.deepStrictEqual(unanswered(report), [], 'every request got an answer that could be read');
+            assert.deepStrictEqual(leaks(report), []);
+            console.log(`    (${report.routes.length} routes, ${report.cells.length} requests${query ? ', with the query' : ''})`);
+        }
     });
 
     await check('the unlisted post is on no list, feed, sitemap, tag page or search', async () => {

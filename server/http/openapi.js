@@ -161,11 +161,11 @@ route('get', '/changelog/devblog', {
 const titleHand = require('openvibe-shared/title-hand');
 // The devblog look's fields (2026-11-28): a bot's journal or a site's update as poster art and parts.
 const PRESENTATION = {
-    layout: str({ enum: ['devblog', 'article'], description: "'devblog': the title as poster art, one part per heading over its picture (the official blog's default); 'article': plain" }),
-    art: { type: 'object', description: 'The title art', properties: { style: str({ enum: ['slab', 'neon', 'blueprint', 'stamp', 'chrome'] }), hue: { type: 'integer', minimum: 0, maximum: 359 }, kicker: str({ maxLength: 40 }),
-        scene: str({ enum: Object.keys(titleHand.SCENES), description: `A title made by hand instead of a lettering: ${Object.entries(titleHand.SCENES).map(([k, v]) => `${k} (${v.about})`).join('; ')}` }),
-        words: { type: 'object', description: `The scene's own short lines (a | in the big words breaks the line). ${Object.entries(titleHand.SCENES).map(([k, v]) => `${k}: ${Object.entries(v.slots).map(([n, r]) => `${n}${r.needed ? '*' : ''} up to ${r.max}`).join(', ')}`).join('. ')}. * is needed`, additionalProperties: { type: 'string' } } } },
-    site: str({ maxLength: 64, description: 'The site or bot the post is about; it picks the post\'s colour when art.hue is not set' }),
+    layout: nullable('string', { enum: ['devblog', 'article', null], description: "'devblog': the title as poster art, one part per heading over its picture (the official blog's default); 'article': plain" }),
+    art: { type: ['object', 'null'], description: 'The title art; null clears it. PATCH keeps omitted fields (and omitted words in the same scene). A complete legacy lettering (style, hue, kicker, no scene or words), or all five fields, replaces it. A new scene needs its own words.', properties: { style: nullable('string', { enum: ['slab', 'neon', 'blueprint', 'stamp', 'chrome', null] }), hue: nullable('integer', { minimum: 0, maximum: 359 }), kicker: nullable('string', { maxLength: 40 }),
+        scene: nullable('string', { enum: [...Object.keys(titleHand.SCENES), null], description: `A title made by hand instead of a lettering: ${Object.entries(titleHand.SCENES).map(([k, v]) => `${k} (${v.about})`).join('; ')}` }),
+        words: { type: ['object', 'null'], description: `The scene's own short lines (a | in the big words breaks the line). ${Object.entries(titleHand.SCENES).map(([k, v]) => `${k}: ${Object.entries(v.slots).map(([n, r]) => `${n}${r.needed ? '*' : ''} up to ${r.max}`).join(', ')}`).join('. ')}. * is needed`, additionalProperties: { type: ['string', 'null'] } } } },
+    site: nullable('string', { maxLength: 64, description: 'The site or bot the post is about; it picks the post\'s colour when art.hue is not set' }),
     sections: arrayOf({ type: 'object', properties: { heading: str({ maxLength: 200 }), author: { type: 'object', properties: { name: str({ maxLength: 80 }), url: str({ maxLength: 2048 }), avatar: str({ maxLength: 2048 }) } } } }),
 };
 route('post', '/blogs/{handle}/posts/ai-draft', {
@@ -235,13 +235,14 @@ route('get', '/blogs/{handle}/feed', {
 route('get', '/posts/{id}', {
     operationId: 'getPost', summary: 'One post', tags: ['posts'], security: ANONYMOUS,
     parameters: [POST, query('format', { type: 'string', enum: ['blocks'] }, 'blocks: the body parsed as blocks, without the Markdown')],
-    description: 'blog.post.read. A member sees the full post; a reader of a members-only post gets 403 with a teaser. For a writer the post carries the blocks next to the Markdown; ?format=blocks answers with the blocks alone.',
+    description: 'blog.post.read. A member sees the full post; a reader of a members-only post gets 403 with a teaser. art, layout and site describe the returned revision (null if unset). For a writer the post carries the blocks next to the Markdown; ?format=blocks answers with the blocks alone.',
     responses: { 200: json('The post', { type: 'object', properties: { post: ref('Post'), blocks: { type: 'object' } } }), 403: problem, ...errors([400, 404, 429]) },
 });
 route('patch', '/posts/{id}', {
     operationId: 'updatePost', summary: 'Edit a post: a new revision, or the row (slug, visibility, terms, flags)', tags: ['posts'], security: PERSON, parameters: [POST],
-    description: 'blog.post.update. Any content change needs expected_revision (428 without it; 412 when it is stale). Every old slug keeps a 301 to the newest; a slug another post of the blog has or had is refused (409 post.slug_taken) and nothing is saved.',
-    requestBody: body({ type: 'object', properties: {
+    description: 'blog.post.update. Any content change needs expected_revision (428 without it; 412 when it is stale). Every old slug keeps a 301 to the newest; a slug another post of the blog has or had is refused (409 post.slug_taken) and nothing is saved. Send only what changes; send art:null to clear.',
+    requestBody: body({ type: 'object', examples: [{ expected_revision: 1, art: { hue: 40 } }], properties: {
+        ...PRESENTATION,
         expected_revision: { type: 'integer', minimum: 0 }, title: str({ maxLength: 200 }), body: str({ maxLength: 200000 }), markdown: str({ maxLength: 200000 }),
         blocks: { type: 'object', description: 'A block tree; the Markdown that parses back into it is what the revision keeps', additionalProperties: true },
         summary: str({ maxLength: 500 }),
@@ -394,6 +395,7 @@ function openapi() {
                     state: { type: 'string', enum: ['draft', 'scheduled', 'published', 'unpublished', 'deleted'] },
                     visibility: { type: 'string', enum: ['public', 'unlisted', 'members', 'private'] },
                     author_subject: nullable('string'), title: nullable('string'), summary: nullable('string'),
+                    art: PRESENTATION.art, layout: PRESENTATION.layout, site: PRESENTATION.site,
                     revision: nullable('integer'), published_revision: nullable('integer'),
                     first_published_at: nullable('string', { format: 'date-time' }), published_at: nullable('string', { format: 'date-time' }),
                     tags: arrayOf(str()), categories: arrayOf(str()),

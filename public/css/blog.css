@@ -358,3 +358,7 @@ html[data-theme-mode=light] .ovdb-sec-panel blockquote strong:only-child { color
 .desk-cites a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 44px; margin: -11px 0; padding: 0 6px; line-height: 1; text-align: center; }
 /* Task 94/155: real archive chips and next-page control are 44 px targets. */
 .bh-chips a, a.bh-next { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px !important; padding: 0 10px; }
+/* Views (render/views.js): a dot before the number; a devblog chip waits for one. */
+.bl-views-chip:has(> :empty) { display: none; }
+.ovdb-hero-go > .bl-views-chip { margin-left: 10px; vertical-align: middle; }
+:is(.meta, .byline) > .bl-views:not(:empty)::before { content: '·'; margin-left: .3em; }

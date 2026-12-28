@@ -23,7 +23,7 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = (url, opts) => { outbound.push(String((url && url.url) || url)); return realFetch(url, opts); };
 
 const { boot, check, done } = require('./helpers/boot');
-const { nextAddress } = require('./security-crawl');
+const { nextAddress } = require('./helpers/crawl');
 
 const PROBE = '/ssrf-probe-path';
 const INTERNAL = [
@@ -63,6 +63,7 @@ const LONG = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
             'server/auth/sso.js': 'Network JWKS, OAuth token and revoke (configured); dead after the SDK move',
             'server/changelog.js': 'Network registry (configured) and api.github.com (fixed host) for the repositories the registry names',
             'server/changelog/tagger.js': 'OpenVibe.AI\'s run endpoint (OV_AI_INTERNAL_URL, configured) for the blog.changelog.tag task',
+            'server/domain/draft-dispatch.js': 'the AI client\'s own calls to OpenVibe.AI (OV_AI_INTERNAL_URL, configured), passed through so a day\'s automatic draft is one run; the address is the client\'s, never a person\'s',
             'server/covers.js': 'OpenVibe.AI\'s /v1/images/generations (OV_AI_INTERNAL_URL, configured) for a post\'s cover; the picture comes back in the answer (b64_json), a URL the provider names is never fetched',
             'server/clients/community.js': 'OpenVibe.Community (configured)',
             'server/desks/desks.js': 'OpenVibe.Food\'s recipe library feed (OV_FOOD_URL, configured; the budget-recipes desk)',

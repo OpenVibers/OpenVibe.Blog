@@ -89,6 +89,10 @@ Other tables in the same database:
   - Scheduled publish or unpublish, idempotent across worker restarts (leases, and "revision N is
     published" as the effect).
   - `blog.schedule.failed` when a job gives up.
+  - When a scheduled publish is due, the person who scheduled it must still be able to publish that
+    post on that blog (their membership then; also when a service scheduled it for them). If they
+    can't, or their account was erased since, the post stays non-public and the job ends in
+    `blog.schedule.failed`. Scheduling a publish needs that membership too.
 - **Organizing:**
   - Author pages, both per blog and network-wide.
   - Tags, nested categories and ordered series.
@@ -374,10 +378,10 @@ Called elsewhere, as the service principal `blog`: `identity.subject.resolve` an
 
 - **PostgreSQL 18 and Valkey 9** (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-actor limit counters (optional: without `VALKEY_URL` they count per process).
-- **Packages** (all pinned by release tarball): `openvibe-publishing` v1.16.0 (async PostgreSQL stores: revisions,
+- **Packages** (all pinned by release tarball): `openvibe-publishing` v1.18.0 (async PostgreSQL stores: revisions,
   schedule, taxonomy, citations, media, discussion, seo, authorship, index-hooks, ssr, layout), `openvibe-contracts`
   v0.97.0, `openvibe-shared` v4.183.0 (Frame, app icon, footer, legal, release, metrics, ready, theme presets),
-  `openvibe-sdk` v0.247.0 (sso, db, PostgreSQL events outbox, service tokens, per-actor limits, testing).
+  `openvibe-sdk` v0.260.0 (sso, db, PostgreSQL events outbox, service tokens, per-actor limits, testing).
 - **OpenVibe.Network:**
   - SSO: the OAuth client `blog` is already seeded with redirect
     `https://openvibe.blog/auth/callback`.
@@ -419,8 +423,10 @@ Each grant is `[client, capability, audience]`:
 
 | Charter / roadmap requirement | Test |
 |---|---|
+| Every card of a published public post (home banner, art and members' cards, a blog's index, the devblog, tag and writer pages) carries `data-ov-view="blog:post:<id>"` and one `data-ov-view-count` place; a post's own page (both layouts) names it in `data-ov-view-open` on its `<main>` and has its own count place; the pinned `ov-views.js` opens it once and stops it when Boost swaps the next post in, so a post left behind sends no 5 s or 60 s reading time (the pinned client on a simulated clock). Unlisted, members-only and private posts (also for their writer), a preview and a suspended blog's post that staff open carry neither. | `test/views-everywhere.test.js` |
 | Scheduled publication is idempotent across worker restarts: a worker dies after applying and before completing, the app restarts on the same database, and after the lease expires the job re-runs with exactly one published event and one Search upsert. Duplicate scheduling is one job; the same time set again after a cancel is a new job that runs; and a failing job emits `blog.schedule.failed`. | `test/schedule.test.js` |
 | Each publish, by hand or when a schedule is due, records a receipt: the URL, the audience, whether the published event went out public or internal, who published it (for a schedule, the person who made the job: a repeat never changes it, and a job made by the service stays the service's) and the cover at that moment. A person whose account is erased is not named, even by a schedule or publish that was in flight when the erasure ran. Publishing the same revision again repeats the exact receipt and records nothing; an unlisted post is never receipted as public; a refused publish leaves none. An edit that makes a published post public, unlisted, members-only or private (in the editor or the Share sheet), or moves its address, records a receipt of that change too, so the newest receipt says what readers get now. `GET /api/v1/posts/{id}/receipts` is for the post's writers and staff. | `test/publication-receipts.test.js` |
+| A due scheduled publish checks that the person who scheduled it can still publish that post on that blog: removed, made an author of someone else's post, or the blog suspended, and the post stays non-public, then goes back to draft with `blog.schedule.failed` (no published event, receipt, feed entry or Search document). The same for a scheduler whose account was erased since, and for a job a service made for a person. A sign-in role alone cannot schedule a publish (403), and the owner setting the same time again over a job that would be refused gets a job of their own. A person who still may publish, and a job with no person on record, publish as before. | `test/schedule-authority.test.js` |
 | Taking a post back while its scheduled publish is running waits for that publish: an unpublish (the API or the form) or a second worker's scheduled unpublish then unpublishes it (a tombstone in Search, off the feeds), and a cancel of the schedule leaves it published, never a draft that Search and the feeds still show. A job the worker claimed but has not run is stopped by an unpublish, a delete or a cancel, and a job that ran is not run again after an unpublish when its worker's lease runs out. The races run on PostgreSQL (`npm run test:pg`). | `test/unpublish-schedule-race.test.js` |
 | A draft that repeats the old patch notes template is refused when published now (the API, the no-script form, two at once), when scheduled, and when a job comes due (one queued before the check existed, or one whose post was tagged Patch notes while it waited). None of them writes a receipt or a published event, and the post stays off its page, the list and the feed. | `test/publication-prose-receipts.test.js` |
 | Revisions survive edits: they're immutable, 412 on a stale base, and revert makes a new revision. | `test/lifecycle.test.js` |
@@ -591,8 +597,8 @@ First install (done once; kept for a rebuild):
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.499.0
-- openvibe-sdk: v0.247.0
-- openvibe-shared: v4.523.0
-- openvibe-publishing: v1.16.0
+- openvibe-contracts: v0.514.0
+- openvibe-sdk: v0.260.0
+- openvibe-shared: v4.556.0
+- openvibe-publishing: v1.18.0
 <!-- versions:end -->

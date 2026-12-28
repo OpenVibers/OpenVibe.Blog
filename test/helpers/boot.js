@@ -20,6 +20,8 @@ function makeClock(start = Date.parse('2026-09-22T12:00:00Z')) {
 
 async function boot(opts = {}) {
     const network = await startNetwork();
+    // Fetch before PGlite's CPU-heavy boot can delay the first JWKS request past its deadline.
+    await require('openvibe-sdk/auth').jwksClient(`${network.url}/api/.well-known/jwks`).keysForKid(null);
     const community = await startCommunity({ network });
     const media = await startMedia({ network });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-blog-test-'));

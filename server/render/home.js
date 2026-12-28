@@ -12,6 +12,7 @@ const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw } = ssr;
 const { markAttr } = require('./name-mark');
+const views = require('./views');
 // The short home (the owner's rule, 2026-10-30): the lists of the same kind are one pick block, a row of chips picks
 // one of them, and the parts a reader rarely needs are folds.
 const { pickList, foldBlock } = require('./short');
@@ -85,6 +86,9 @@ function asPost(item) {
         author: author ? { name: author.name, url: author.url } : null,
     };
 }
+// A list item as the shared devblog banner or card, carrying its views (render/views.js).
+const heroOf = (item) => views.devblogHero(devblog.hero(asPost(item)), item.post, item.author);
+const cardOf = (item) => views.devblogCard(devblog.card(asPost(item)), item.post, item.author);
 /** The index's newest post, tabs, filter and cards. The pager keeps real page links; a script adds the next page. */
 function indexList({ base = '/', tab = 'latest', q = '', items, pager, empty = 'Nothing published here yet.', bannerAbove = false }) {
     // The first page's newest post is the featured banner (above the page's pitch on the home, bannerAbove); every
@@ -93,8 +97,8 @@ function indexList({ base = '/', tab = 'latest', q = '', items, pager, empty = '
     const feature = first && !bannerAbove ? items[0] : null;
     const rest = first ? items.slice(1) : items;
     return String(h`${indexTabs({ base, tab, q })}${nameFilter({ base, tab, q })}
-${feature ? raw(`<div class="bh-banner">${devblog.hero(asPost(feature))}</div>`) : (first && !items.length ? h`<p class="empty">${q ? `No post matches “${q}”.` : empty}</p>` : '')}
-${rest.length ? raw(`<ol class="ovdb ovdb-grid bh-artcards">${rest.map((i) => devblog.card(asPost(i))).join('')}</ol>`) : ''}
+${feature ? raw(`<div class="bh-banner">${heroOf(feature)}</div>`) : (first && !items.length ? h`<p class="empty">${q ? `No post matches “${q}”.` : empty}</p>` : '')}
+${rest.length ? raw(`<ol class="ovdb ovdb-grid bh-artcards">${rest.map(cardOf).join('')}</ol>`) : ''}
 ${raw(ssr.paginationHtml(pager))}
 ${pager && pager.next ? h`<p class="bh-more"><a class="bh-next" href="${pager.next.href}">Next page</a></p><script src="/js/blog-index.js" defer></script>` : ''}`);
 }
@@ -102,8 +106,8 @@ ${pager && pager.next ? h`<p class="bh-more"><a class="bh-next" href="${pager.ne
 function postCard(item) {
     const { post, rev, url, author, tags, badge } = item;
     const summary = rev.fields.summary || ssr.markdownToText(rev.content, 220);
-    return h`<li class="bh-card"><h3><a href="${url}">${rev.fields.title}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h3>
-<p class="meta">${time(post.published_at)}${author ? h` · <span${markAttr(author)}>${author.name}</span>` : ''}</p>${summary ? h`<p class="bh-sum">${summary}</p>` : ''}
+    return h`<li class="bh-card"${raw(views.cardAttrs(post, author))}><h3><a href="${url}">${rev.fields.title}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h3>
+<p class="meta">${time(post.published_at)}${author ? h` · <span${markAttr(author)}>${author.name}</span>` : ''}${raw(views.cardCount(post))}</p>${summary ? h`<p class="bh-sum">${summary}</p>` : ''}
 ${tags && tags.length ? h`<p class="tags">${tags.slice(0, 4).map((t) => h`<a href="${t.url}">#${t.name}</a> `)}</p>` : ''}</li>`;
 }
 
@@ -128,7 +132,7 @@ function homeBody(o) {
         actions: [start, { label: 'Read the OpenVibe blog', href: '#posts' }],
         aside: stats ? { html: statsPanel(stats) } : undefined,
     }));
-    return String(h`${!signedIn ? h`<p class="bh-start-mobile"><a class="sc-btn sc-primary" href="${start.href}">Sign in to write</a></p>` : ''}${lead ? raw(`<div class="bh-banner bh-banner-top">${devblog.hero(asPost(lead))}</div>`) : ''}
+    return String(h`${!signedIn ? h`<p class="bh-start-mobile"><a class="sc-btn sc-primary" href="${start.href}">Sign in to write</a></p>` : ''}${lead ? raw(`<div class="bh-banner bh-banner-top">${heroOf(lead)}</div>`) : ''}
 <section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
 ${blog.description ? h`<p class="sc-lede">${blog.description}</p>` : ''}
 ${feeds.length ? h`<p class="feeds">Follow: ${feeds.map((f, i) => h`${i ? ' · ' : ''}<a href="${f.href}" type="${f.mime}">${f.label}</a>`)}</p>` : ''}
@@ -197,5 +201,16 @@ function homeJsonLd({ base, items }) {
     return out;
 }
 
+/**
+ * A later page of the home's index (/?page=N): the first page's tabs, filter and art cards, cards alone. The first page's
+ * script adds the next page in place from its .bh-artcards cards (public/js/blog-index.js); a blog's plain post list here
+ * left it nothing to add, and it removed the Next page link.
+ */
+function homeMoreBody({ blog, items, pager, index = {} }) {
+    return String(h`<section class="sc-sec bh-sec" id="posts" aria-labelledby="bh-posts-h"><h2 id="bh-posts-h">Latest from ${blog.title.replace(/^The /, 'the ')}</h2>
+${raw(indexList({ base: index.base || '/', tab: index.tab || 'latest', q: index.q || '', items, pager }))}
+<p class="bh-more bh-all"><a href="/@${blog.handle}">Every post, newest first</a></p></section>`);
+}
+
 module.exports = {
-    asPost, homeBody, homeJsonLd, indexList, indexTabs, nameFilter, INDEX_TABS, siteName, FAQ };
+    asPost, homeBody, homeMoreBody, homeJsonLd, indexList, indexTabs, nameFilter, INDEX_TABS, siteName, FAQ };

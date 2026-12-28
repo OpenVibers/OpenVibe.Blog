@@ -93,7 +93,7 @@ function receiptDto(r) {
     };
 }
 
-function createPosts({ store, blogs, publication, access, outbox, log = console, sharing = null }) {
+function createPosts({ store, blogs, publication, access, outbox, log = console, sharing = null, media = null }) {
     const { db } = store;
     const q = {
         byId: db.prepare('SELECT * FROM blog_posts WHERE id = ?'),
@@ -177,9 +177,23 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (!['devblog', 'article'].includes(layout)) throw new ApiError(422, 'post.layout', "layout is 'devblog' or 'article'");
             out.layout = layout;
         }
-        const art = has('art') ? input.art : head.art;
+        let art = has('art') ? input.art : head.art;
+        const suppliedArt = has('art') && art != null ? art : null;
         if (art != null) {
             if (typeof art !== 'object' || Array.isArray(art)) throw new ApiError(422, 'post.art', 'art is { style, hue, kicker, scene, words }');
+            const own = (k) => suppliedArt !== null && Object.hasOwn(suppliedArt, k);
+            // PATCH is a partial change against the revision the caller named. A complete legacy
+            // lettering (style, hue, kicker with no scene) or all five fields still replaces the look.
+            // On a scene change, its words belong to the new scene; never borrow the old scene's lines.
+            const full = ['style', 'hue', 'kicker'].every(own) && ((!own('scene') && !own('words')) || (own('scene') && own('words')));
+            if (suppliedArt && !full && head.art && typeof head.art === 'object' && !Array.isArray(head.art)) {
+                const changedScene = own('scene') && suppliedArt.scene !== head.art.scene;
+                art = { ...head.art, ...(changedScene ? { words: undefined } : {}), ...suppliedArt };
+                if (!changedScene && own('words') && suppliedArt.words != null && typeof suppliedArt.words === 'object' && !Array.isArray(suppliedArt.words)
+                    && head.art.words && typeof head.art.words === 'object' && !Array.isArray(head.art.words)) {
+                    art.words = { ...head.art.words, ...suppliedArt.words };
+                }
+            }
             const a = {};
             if (art.style != null && art.style !== '') { if (!ART_STYLES.includes(art.style)) throw new ApiError(422, 'post.art_style', `art.style is one of ${ART_STYLES.join(', ')}`); a.style = art.style; }
             if (art.hue != null && art.hue !== '') { const h = Number(art.hue); if (!Number.isFinite(h)) throw new ApiError(422, 'post.art_hue', 'art.hue is a number of degrees (0-359)'); a.hue = ((Math.round(h) % 360) + 360) % 360; }
@@ -187,7 +201,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             // A title made by hand (openvibe-shared/title-hand): the scene and its own short lines. An unknown scene, or one without the
             // line it needs, is said, not dropped: the writer would look for a picture that never comes.
             // (A scene stored long ago that the kit no longer knows never blocks an edit that does not touch it.)
-            if (art.scene != null && art.scene !== '' && (has('art') || titleHand.clean(art.scene, art.words))) {
+            if (art.scene != null && art.scene !== '' && (own('scene') || own('words') || titleHand.clean(art.scene, art.words))) {
                 const scenes = titleHand.SCENES, rule = Object.hasOwn(scenes, art.scene) ? scenes[art.scene] : null;
                 if (!rule) throw new ApiError(422, 'post.art_scene', `art.scene is one of ${Object.keys(scenes).join(', ')}`);
                 const words = titleHand.clean(art.scene, art.words);
@@ -330,7 +344,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         if (!named.length) return;
         const have = new Set((await store.attachments.list(postId)).map((a) => a.mediaId));
         for (const mediaId of named) {
-            if (!have.has(mediaId)) await store.attachments.attach({ entityId: postId, mediaId, role: 'inline', alt: null, caption: null, position: 0 });
+            if (!have.has(mediaId)) {
+                await store.attachments.attach({ entityId: postId, mediaId, role: 'inline', alt: null, caption: null, position: 0 });
+                media?.forget?.(mediaId);
+            }
         }
     }
 
@@ -402,6 +419,32 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         const row = await db.prepare('SELECT scheduled_by FROM blog_schedule_requesters WHERE job_id = ?').get(jobId);
         if (!row || !row.scheduled_by || await erasureGuard.isErased(db, row.scheduled_by)) return null;
         return { type: 'user', id: row.scheduled_by };
+    }
+
+    /**
+     * May this person publish this post on this blog by their membership alone (owner or editor, or the author of their
+     * own post, on an active blog)? A Network role from their sign-in (staff, editorial) cannot be proven while they are
+     * away, so a schedule never counts it: scheduling a publish asks this when the job is made and again when it is due.
+     */
+    async function memberMayPublish(subject, blog, post) {
+        if (!subject || !blog) return false;
+        return await access.canWrite(store, { kind: 'user', subject, staff: false, editorial: false }, blog, 'publish', post);
+    }
+
+    /**
+     * A due scheduled publish: may the person who made the job still publish this post on this blog? Their membership
+     * now, never the role they had when they scheduled it. The person is the one the request acted for: a person, or a
+     * service acting for them (acting_subject; scheduled_by on rows made before it existed). A row with neither left is
+     * a person whose account was erased since: they can no longer publish anything. A job with no row (made by the
+     * service, or before people were recorded) runs as before. Read in the publish's own transaction, after the post's
+     * row lock.
+     */
+    async function scheduleStillAllowed(jobId, post) {
+        const row = await db.prepare('SELECT scheduled_by, acting_subject FROM blog_schedule_requesters WHERE job_id = ?').get(jobId);
+        if (!row) return true;
+        const subject = row.acting_subject || row.scheduled_by;
+        if (!subject || await erasureGuard.isErased(db, subject)) return false;
+        return await memberMayPublish(subject, await blogOf(post), post);
     }
 
     /**
@@ -684,7 +727,14 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 }
                 Object.assign(sets, await seriesOf(blog, input, { series_id: post.series_id, series_position: post.series_position }));
                 if (input.allowComments !== undefined || input.allow_comments !== undefined) sets.allow_comments = truthy(input.allowComments ?? input.allow_comments) ? 1 : 0;
-                if (input.noindex !== undefined) sets.noindex = truthy(input.noindex) ? 1 : 0;
+                // Hide from search engines: the editor form also sends the value it showed (noindexWas). A form that leaves
+                // the box as it found it changes nothing, so an older tab saved after a newer one cannot undo that tab's
+                // choice; only a box the person moved is written. Callers without noindexWas set the value they send.
+                if (input.noindex !== undefined) {
+                    const want = truthy(input.noindex) ? 1 : 0;
+                    const was = input.noindexWas ?? input.noindex_was;
+                    if (was === undefined || was === null || was === '' || want !== (truthy(was) ? 1 : 0)) sets.noindex = want;
+                }
                 const keys = Object.keys(sets);
                 // The post as it is now, held until this edit commits: a publish or unpublish that landed while this edit
                 // waited is the one decided on below, and the select is compared with the column it actually changes.
@@ -732,6 +782,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     return { changed: false, post: cur, receipt: await currentReceipt(cur) };
                 };
                 if (post.state === 'published' && post.published_revision === rev.number) return await unchanged();
+                // Lost the right since scheduling (removed, made a lesser role, the blog suspended): the post stays
+                // non-public, and after the job's retries it goes back to draft with blog.schedule.failed (runScheduled).
+                if (jobId && !await scheduleStillAllowed(jobId, post)) {
+                    throw new ApiError(403, 'schedule.publisher_forbidden', 'The person who scheduled this publish can no longer publish on this blog');
+                }
                 await validatePublication(post, rev);
                 const before = await publication.beforeChange(await blogOf(post), post);
                 const now = store.now();
@@ -835,6 +890,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             if (action === 'publish') {
                 if (!rev) throw new ApiError(404, 'revision.not_found', 'No such revision');
                 await validatePublication(post, rev);
+                // The job is checked against this person's membership when it is due (scheduleStillAllowed): a sign-in
+                // role alone would be accepted now and refused then, so it is refused now.
+                if (!await memberMayPublish(viewer.subject, blog, post)) {
+                    throw new ApiError(403, 'schedule.publisher_forbidden', 'Scheduling a publish needs a role on this blog (owner, editor, or the author of this post): publish it now instead');
+                }
             }
             return await store.tx(async () => {
                 const spec = { entityId: post.id, action, runAt: t, revision: rev ? rev.number : null };
@@ -843,8 +903,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 // the same time again after a cancel would get the cancelled job back: the post says scheduled and
                 // nothing runs (nor would it name who scheduled it again). A new key after each cancelled job, so a
                 // repeat or a double click still finds that one new job.
-                for (let n = 0; job.status === 'cancelled'; n++) {
+                // The same goes for a pending publish whose maker can no longer publish (removed, made a lesser role, their
+                // account erased): it would be refused when due, so a repeat by a person who may publish replaces it with
+                // their own job rather than answering with one that cannot run. A job that can still run is kept as it is.
+                const refusedWhenDue = async (j) => !created && action === 'publish' && j.status === 'pending' && !await scheduleStillAllowed(j.id, post);
+                for (let n = 0; job.status === 'cancelled' || await refusedWhenDue(job); n++) {
                     if (n >= 100) throw new ApiError(409, 'schedule.too_many_cancels', 'This time was scheduled and cancelled too often: pick another time');
+                    if (job.status !== 'cancelled') await store.scheduler.cancel(job.id);
                     ({ job, created } = await store.scheduler.schedule({ ...spec, key: `${post.id}:${action}:${t}:${spec.revision ?? '-'}:after:${job.id}` }));
                 }
                 const cur = await q.byId.get(post.id);
@@ -855,10 +920,14 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 // a repeat of an existing job (whoever sends it) never adds or changes a name, so a job made by the
                 // service, or before this record existed, stays the service's. Not a person erased meanwhile
                 // (erasure-guard, after the post's row lock).
+                // Every publish job a request makes records the person it acted for (acting_subject), the one checked when
+                // it is due, also when a service made it for them (X-OV-Origin ai: receipted as the service). A person
+                // erased meanwhile leaves a row with no name, which is refused when due.
                 const by = actorRef(viewer);
-                if (created && action === 'publish' && by.type === 'user' && !await erasureGuard.isErased(db, by.id)) {
-                    await db.prepare('INSERT INTO blog_schedule_requesters (job_id, scheduled_by, created_at) VALUES (?, ?, ?) ON CONFLICT (job_id) DO NOTHING')
-                        .run(job.id, by.id, store.now());
+                if (created && action === 'publish') {
+                    const erased = await erasureGuard.isErased(db, viewer.subject);
+                    await db.prepare('INSERT INTO blog_schedule_requesters (job_id, scheduled_by, acting_subject, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (job_id) DO NOTHING')
+                        .run(job.id, by.type === 'user' && !erased ? by.id : null, erased ? null : viewer.subject, store.now());
                 }
                 return { job, created, post: await q.byId.get(post.id) };
             });
@@ -880,7 +949,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
 
         /**
          * Worker step: claim and run due jobs. A failed job (after its retries) emits
-         * blog.schedule.failed and returns a scheduled post to draft.
+         * blog.schedule.failed and returns a scheduled post to draft. That includes a publish whose scheduler can no
+         * longer publish on the blog (applyPublish, scheduleStillAllowed).
          */
         async runScheduled(worker) {
             const summary = await store.scheduler.runDue({
@@ -949,37 +1019,57 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
          * rejection stays until a person decides).
          */
         async pendingReviews(viewer) {
-            const rows = await db.prepare(`SELECT p.* FROM blog_posts p JOIN blogs b ON b.id = p.blog_id
+            // Only the candidates, in SQL (12-24: the 1,000 oldest published posts were read and filtered here, so once
+            // more were published a newer AI post that waited never showed): published posts on active blogs whose head
+            // revision is AI-written (or a stub provider's) and has no person's review and no AI editor approval.
+            // No cap: each is a post a person still has to look at. The gate below decides as before.
+            const rows = await db.prepare(`SELECT p.*, h.number AS head_number FROM blog_posts p
+                JOIN blogs b ON b.id = p.blog_id
+                JOIN LATERAL (SELECT r.number, r.meta FROM blog_post_revisions r WHERE r.entity_id = p.id ORDER BY r.number DESC LIMIT 1) h ON true
                 WHERE p.deleted_at IS NULL AND p.state = 'published' AND b.status = 'active'
-                ORDER BY p.created_at, p.id LIMIT 1000`).all();
+                  AND (h.meta #>> '{authorship,mode}' = 'ai' OR COALESCE(h.meta #>> '{authorship,stubProvider}', '') NOT IN ('', 'false', '0', 'null'))
+                  AND NOT EXISTS (SELECT 1 FROM blog_post_reviews v WHERE v.entity_id = p.id AND v.revision = h.number
+                      AND v.reviewer_kind IS DISTINCT FROM 'ai_editor')
+                  AND COALESCE((SELECT v.decision FROM blog_post_reviews v WHERE v.entity_id = p.id AND v.revision = h.number
+                      AND v.reviewer_kind = 'ai_editor' ORDER BY v.id DESC LIMIT 1), '') <> 'approved'
+                ORDER BY p.created_at, p.id`).all();
+            const blogById = new Map();
             const items = [];
-            for (const post of rows) {
-                const blog = await blogOf(post);
-                if (!blog || !await access.canWrite(store, viewer, blog, 'publish', post)) continue;
-                const head = await store.revisions.head(post.id);
-                const rec = publication.authorshipOf(head);
-                if (!head || !publication.needsReview(rec)) continue;
-                const kinds = await store.reviews.latestByKind(post.id, head.number);
-                if (kinds.person) continue;   // a person's decision, approved or rejected, has been made for this revision
-                if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it: published and indexable
-                const ai = kinds.ai_editor;
-                const decision = await publication.decide(blog, post, head);
-                if (decision && decision.indexable) continue;
-                items.push({
-                    site: 'blog',
-                    kind: post.state === 'draft' ? 'blog_draft' : 'blog_post',
-                    id: post.id,
-                    title: head.fields.title || post.slug,
-                    revision: head.number,
-                    state: post.state,
-                    url: publication.postUrl(blog, post),
-                    editUrl: `/write/posts/${post.id}`,
-                    createdAt: new Date(head.createdAt).toISOString(),
-                    reasons: decision.reasons.map((r) => ({ ...r, text: (seo.REASON_BY_CODE[r.code] || {}).description || r.code })),
-                    reviewed: ai ? { kind: reviewKind.AI_EDITOR, decision: ai.decision, by: ai.reviewer, at: ai.reviewedAt, label: reviewKind.aiEditorVerdict(ai) } : null,
-                    review: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/reviews` },
-                    ...(post.state === 'draft' ? { publish: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/publish` } } : {}),
-                });
+            for (let i = 0; i < rows.length; i += 500) {
+                const chunk = rows.slice(i, i + 500);
+                const refs = chunk.map((p) => ({ entityId: p.id, revision: Number(p.head_number) }));
+                const [heads, reviews] = await Promise.all([store.revisions.getMany(refs), store.reviews.latestByKindMany(refs)]);
+                for (const [n, row] of chunk.entries()) {
+                    const post = { ...row };
+                    delete post.head_number;
+                    if (!blogById.has(post.blog_id)) blogById.set(post.blog_id, await blogOf(post));
+                    const blog = blogById.get(post.blog_id);
+                    if (!blog || !await access.canWrite(store, viewer, blog, 'publish', post)) continue;
+                    const head = heads[n];
+                    const rec = publication.authorshipOf(head);
+                    if (!head || !publication.needsReview(rec)) continue;
+                    const kinds = reviews[n];
+                    if (kinds.person) continue;   // a person's decision, approved or rejected, has been made for this revision
+                    if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it: published and indexable
+                    const ai = kinds.ai_editor;
+                    const decision = await publication.decide(blog, post, head, { review: reviewKind.latestOf(kinds) });
+                    if (decision && decision.indexable) continue;
+                    items.push({
+                        site: 'blog',
+                        kind: post.state === 'draft' ? 'blog_draft' : 'blog_post',
+                        id: post.id,
+                        title: head.fields.title || post.slug,
+                        revision: head.number,
+                        state: post.state,
+                        url: publication.postUrl(blog, post),
+                        editUrl: `/write/posts/${post.id}`,
+                        createdAt: new Date(head.createdAt).toISOString(),
+                        reasons: decision.reasons.map((r) => ({ ...r, text: (seo.REASON_BY_CODE[r.code] || {}).description || r.code })),
+                        reviewed: ai ? { kind: reviewKind.AI_EDITOR, decision: ai.decision, by: ai.reviewer, at: ai.reviewedAt, label: reviewKind.aiEditorVerdict(ai) } : null,
+                        review: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/reviews` },
+                        ...(post.state === 'draft' ? { publish: { method: 'POST', path: `/api/v1/posts/${encodeURIComponent(post.id)}/publish` } } : {}),
+                    });
+                }
             }
             return items.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
         },
@@ -1033,8 +1123,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const attach = () => store.attachments.attach({
                 entityId: post.id, mediaId: id, role, alt: alt || null, caption: caption || null, position: Number.isInteger(pos) ? pos : 0,
             });
-            if (role !== 'cover') return await attach();
-            return await store.tx(async () => {
+            if (role !== 'cover') {
+                const attached = await attach();
+                media?.forget?.(id);
+                return attached;
+            }
+            let replaced = [];
+            const attached = await store.tx(async () => {
                 // Serialize generated replacements with other cover writes to this post.
                 const current = await db.prepare('SELECT state FROM blog_posts WHERE id = ? FOR UPDATE').get(post.id);
                 if (!current || current.state === 'deleted') throw new ApiError(404, 'post.not_found', 'There is no such post');
@@ -1044,9 +1139,14 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                         WHERE entity_id = ? AND role = 'cover' AND state <> 'broken' LIMIT 1`).get(post.id);
                     if (existing) return null;
                 }
-                await db.prepare("DELETE FROM blog_post_attachments WHERE entity_id = ? AND role = 'cover'").run(post.id);
+                replaced = await db.prepare("DELETE FROM blog_post_attachments WHERE entity_id = ? AND role = 'cover' RETURNING media_id").all(post.id);
                 return await attach();
             });
+            if (attached) {
+                media?.forget?.(id);
+                for (const row of replaced) media?.forget?.(row.media_id);
+            }
+            return attached;
         },
 
         setPublishGate,
@@ -1065,7 +1165,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
         async detach(viewer, post, attachmentId) {
             actingSubject(viewer);
             if (!await access.canWrite(store, viewer, await blogOf(post), 'edit', post)) throw new ApiError(403, 'post.forbidden', 'You cannot edit this post');
-            return await store.attachments.detach(post.id, attachmentId);
+            const attachment = await store.attachments.get(attachmentId);
+            const removed = await store.attachments.detach(post.id, attachmentId);
+            if (removed && attachment?.entityId === post.id) media?.forget?.(attachment.mediaId);
+            return removed;
         },
     };
     return api;

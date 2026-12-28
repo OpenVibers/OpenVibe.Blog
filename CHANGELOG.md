@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- **Drafts are written once, also after a restart.** A week's devblog that a restart or deploy interrupted is written by
+  the next tick or the owner's retry once its 30-minute reservation is over, instead of answering "already being
+  written" for good; a run that comes back late makes no second post. "Write a draft from the notes" claims the notes
+  before asking the AI, one draft from a blog's waiting notes at a time, so a double click, a retry or MCP beside the web
+  form pays for one run and makes one draft, and never takes the next 50 notes while the first draft is written; a
+  failed run gives the notes back, and a claim a stopped process left frees them after three hours. Notes a draft holds
+  still count toward a blog's 200 unused notes, so a refused draft never leaves more than 200. A post's Share sheet
+  answers only people who may still edit the post on its blog, so an author the owner removed no longer changes who
+  reads the drafts and posts they wrote there. `server/devblog/index.js`, `server/domain/notes.js`, `server/sharing.js`;
+  `test/devblog-resumes-after-restart.test.js`, `test/notes-draft-once.test.js`, `test/share-sheet-blog-members.test.js`.
+- Automatic drafts resume without repeated failures. See [behavior and release order](docs/agents-failures.md).
+
+- **Views on every post** (the owner, 12-25: "add the views feature to everything else, like pastes and posts"). Every
+  card of a published public post (the home's banner, art cards and members' cards, a blog's index, the devblog, tag,
+  category, series and writer pages) carries `data-ov-view="blog:post:<id>"`, the ref Network's feed already counts a
+  post under, and its meta line shows the eye and the public number (openvibe-shared 4.532.0 `ov-views.js`, pinned).
+  A post's own page shows its number with the date and says `data-ov-view-open="blog:post:<id>"` on its `<main>`:
+  Shared opens it once, also when Boost swaps the next post in without a load, and stops it when the page is left, so
+  the post left behind no longer sends 5 s and 60 s while the next one is read. Blog has no script of its own that
+  calls `OpenVibeViews.open` (the owner's rule, 12-25). Unlisted, members-only and private posts, drafts and previews
+  carry no ref and show nothing. On a phone the banner's long date and its tag already fill the line, so the banner's
+  number stands beside Read more. A suspended blog's post, which only staff can open, counts nothing either.
+  `server/render/views.js`, `server/render/layout.js`; `test/views-everywhere.test.js`.
+- **The home's next page is art cards** like its first. `/?page=2` was a blog's plain post list, so the script that adds
+  the next page in place found no card, added nothing and removed the Next page link; a tab's next page also lost its
+  tab. It is now the index's cards alone, with its tabs and filter. `test/devblog-index.test.js`.
 - **An unpublish during a scheduled publish no longer leaves a published draft** (the owner, 12-24). A job the worker
   has already claimed can't be cancelled, and it runs. An unpublish or a cancel of the schedule sent while that
   publish was running read the post as still scheduled and set it back to a draft, while Search and the feeds had it
@@ -39,6 +65,15 @@
   after an owner renamed it, so a rerun makes no numbered copy. A post the previous release put on a deleted post's
   address keeps it (a retitle stays there) and may go back to it. `server/domain/posts.js`, `server/seed.js`;
   `test/slug-history.test.js`, `test/slug-media.test.js`, `test/seed-ops.test.js`.
+- **A due scheduled publish checks who scheduled it** (plan card 34, SRC-04). Before the job publishes, the person
+  who scheduled it must still be able to publish that post on that blog, by their membership at that moment (a
+  sign-in role such as staff can't be proven then and doesn't count). Removed, made an author of someone else's post,
+  or the blog suspended: the post stays non-public, and after the job's retries it is a draft again with
+  `blog.schedule.failed`. The same holds for a person whose account was erased since, and for a job a service made
+  for a person (X-OV-Origin ai; `blog_schedule_requesters.acting_subject`, migration 0025). Scheduling a publish now
+  needs that same membership (a sign-in role alone gets 403 `schedule.publisher_forbidden` instead of a job that
+  would fail), and setting the same time again over a job that would be refused makes a new job of one's own. A job
+  with no person on record runs as before. `server/domain/posts.js`; `test/schedule-authority.test.js`.
 - **A post's parts follow a light theme** (plan 133, UI note #2628). Under Bright, Daylight or any light theme the
   devblog parts' floor, prose panel, links, headings and quotes take the theme's colours instead of the dark slab;
   dark themes look as before. `public/css/blog.css`; `test/devblog-light-panels-chrome.test.js`.

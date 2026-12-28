@@ -13,6 +13,7 @@
 const { serviceAuth } = require('openvibe-contracts');
 const { createAiClient, AiRunError } = require('openvibe-publishing/ai');
 const { ApiError } = require('../http/errors');
+const { dailyDraftDispatch } = require('./draft-dispatch');
 
 const clean = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -21,7 +22,7 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         tokenUrl: `${config.networkInternalUrl}/oauth/token`, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
         audience: 'openvibe.ai', scope: 'ai.run.create ai.run.read', fetchImpl,
     }) : null;
-    const ai = createAiClient({ baseUrl: config.aiUrl, tokenClient, fetch: fetchImpl });
+    const ai = createAiClient({ baseUrl: config.aiUrl, tokenClient, fetch: fetchImpl, timeoutMs: 2 * 60 * 60 * 1000 });
 
     /** The numbered sources, clipped to the workflow's schema (source_type is required, 2–64 chars). */
     function sourcesOf(list) {
@@ -40,7 +41,7 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
      * One AI run, no post written: Patch notes composes the post itself (title, list, sign-off). Returns the raw
      * answer and the workflow record for the authorship of the post it creates.
      */
-    async function rawDraft(viewer, blog, input = {}, { traceparent, beforeDispatch } = {}) {
+    async function rawDraft(viewer, blog, input = {}, { traceparent, beforeDispatch, automaticKey } = {}) {
         if (!viewer || !viewer.subject) throw new ApiError(401, 'subject.required', 'Sign in to ask for an AI draft');
         if (!await access.canWrite(store, viewer, blog, 'create')) throw new ApiError(403, 'blog.forbidden', 'You cannot write on this blog');
         const topic = clean(input.topic, 300);
@@ -50,15 +51,15 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         const audience = clean(input.audience, 300);
         const sources = sourcesOf(input.sources);
         let admitted = false;
-        const writer = beforeDispatch ? createAiClient({ baseUrl: config.aiUrl, tokenClient, fetch: async (url, options) => {
-            // The SDK acquires OAuth credentials before invoking fetch. GETs and an internal 401 retry
-            // belong to the same draft request and must not reserve another attempt.
+        const dispatch = automaticKey ? dailyDraftDispatch({ store, blogId: blog.id, workKey: automaticKey, beforeDispatch, fetchImpl }) : async (url, options) => {
             if (options.method === 'POST' && !admitted) {
-                await beforeDispatch();
+                if (beforeDispatch) await beforeDispatch();
                 admitted = true;
             }
             return fetchImpl(url, options);
-        } }) : ai;
+        };
+        // Resting retries stay in AI's original run. Publishing keeps polling it.
+        const writer = createAiClient({ baseUrl: config.aiUrl, tokenClient, fetch: dispatch, timeoutMs: 2 * 60 * 60 * 1000 });
         try {
             const r = await writer.run('blog.draft_post', { topic, ...(brief ? { brief } : {}), ...(tone ? { tone } : {}), ...(audience ? { audience } : {}), ...(sources.length ? { sources } : {}) }, {
                 // OpenVibe's own writing, asked for by no one: the Blog's request, as a desk's digest is. Named as the owner's own
@@ -72,7 +73,8 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         }
     }
 
-    async function draft(viewer, blog, input = {}, { traceparent } = {}) {
+    /** created(post): runs in the transaction that writes the post, so what it marks commits with the post or not at all. */
+    async function draft(viewer, blog, input = {}, { traceparent, created } = {}) {
         if (!viewer || !viewer.subject) throw new ApiError(401, 'subject.required', 'Sign in to ask for an AI draft');
         if (!await access.canWrite(store, viewer, blog, 'create')) throw new ApiError(403, 'blog.forbidden', 'You cannot write on this blog');
         const topic = clean(input.topic, 300);
@@ -100,18 +102,22 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         }));
         // The member acts (their blog, their draft); the text is the AI's (authorship mode 'ai').
         const aiViewer = { kind: 'service', service: 'svc:ai', origin: 'ai', subject: viewer.subject };
-        return await posts.create(aiViewer, blog, {
-            title: clean(out.title, 200) || topic,
-            summary: clean(out.dek, 400) || null,
-            body,
-            tags: Array.isArray(out.tags) ? out.tags.map((t) => clean(t, 50)).filter(Boolean).slice(0, 5) : undefined,
-            citations,
-            authorship: { workflow: r.workflow, stubProvider: r.synthetic },
-            message: `AI draft (blog.draft_post, run ${r.runId}) requested by ${viewer.subject}`,
-            // The devblog look, as the asker chose it (a bot's journal: layout 'devblog', its art and hue, its name on
-            // each part); posts.create checks them.
-            ...Object.fromEntries(['layout', 'art', 'site', 'sections'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
-        }, { traceparent });
+        return await store.tx(async () => {
+            const made = await posts.create(aiViewer, blog, {
+                title: clean(out.title, 200) || topic,
+                summary: clean(out.dek, 400) || null,
+                body,
+                tags: Array.isArray(out.tags) ? out.tags.map((t) => clean(t, 50)).filter(Boolean).slice(0, 5) : undefined,
+                citations,
+                authorship: { workflow: r.workflow, stubProvider: r.synthetic },
+                message: `AI draft (blog.draft_post, run ${r.runId}) requested by ${viewer.subject}`,
+                // The devblog look, as the asker chose it (a bot's journal: layout 'devblog', its art and hue, its name on
+                // each part); posts.create checks them.
+                ...Object.fromEntries(['layout', 'art', 'site', 'sections'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
+            }, { traceparent });
+            if (created) await created(made.post);
+            return made;
+        });
     }
 
     /**

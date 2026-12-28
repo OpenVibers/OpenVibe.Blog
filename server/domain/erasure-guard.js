@@ -35,6 +35,7 @@ async function settle(t, subjects, now = Date.now()) {
         await t.exec('INSERT INTO blog_erased_subjects (erased_key, erased_at) VALUES ($1, $2) ON CONFLICT (erased_key) DO NOTHING', [erasedKey(s), now]);
     }
     return (await t.exec('UPDATE blog_schedule_requesters SET scheduled_by = NULL WHERE scheduled_by = ANY($1::text[])', [people]))
+        + (await t.exec('UPDATE blog_schedule_requesters SET acting_subject = NULL WHERE acting_subject = ANY($1::text[])', [people]))
         + (await t.exec('UPDATE blog_publication_receipts SET published_by = NULL WHERE published_by = ANY($1::text[])', [people]));
 }
 
