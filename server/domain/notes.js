@@ -138,18 +138,26 @@ function createNotes({ store, access, aiDrafts, clock = { now: () => Date.now() 
     async function draft(viewer, blog, { topic, ids: only, recent = [] } = {}) {
         await mayWrite(viewer, blog);
         if (!aiDrafts || !aiDrafts.enabled) throw new ApiError(503, 'ai.not_configured', 'Drafting with AI is not available on this blog right now');
-        let free = await db.prepare(`SELECT id FROM blog_notes WHERE blog_id = ? AND ${FREE} ORDER BY created_at ASC, seq ASC LIMIT 50`).all(blog.id, freeSince());
-        if (Array.isArray(only) && only.length) { const want = new Set(only.map(String)); free = free.filter((r) => want.has(r.id)); }
-        if (!free.length) {
-            if (await db.prepare("SELECT 1 AS x FROM blog_notes WHERE blog_id = ? AND used_post_id LIKE 'pending:%' AND used_at >= ? LIMIT 1").get(blog.id, freeSince())) throw drafting();
-            throw new ApiError(422, 'notes.nothing_to_write', 'Feed the blog first: there are no unused notes to write from');
-        }
-        // Claim them in one statement before the AI is paid: a request at the same time claims none of these, and drafts
-        // only from what it claimed.
+        const picked = Array.isArray(only) && only.length;
+        const live = () => db.prepare("SELECT 1 AS x FROM blog_notes WHERE blog_id = ? AND used_post_id LIKE 'pending:%' AND used_at >= ? LIMIT 1").get(blog.id, freeSince());
+        // Claim them before the AI is paid, one claim at a time per blog (its row FOR UPDATE, across processes too). A
+        // draft from what is waiting is one at a time on the blog: a repeat while one is being written is 409, so a
+        // double-click never takes the next 50 notes (12-27). Chosen ids draft only those that nobody holds.
         const claim = `${PENDING}${crypto.randomUUID()}`;
-        const marks = free.map(() => '?').join(', ');
-        const claimed = await db.prepare(`UPDATE blog_notes SET used_post_id = ?, used_at = ? WHERE blog_id = ? AND id IN (${marks}) AND ${FREE} RETURNING *`)
-            .all(claim, clock.now(), blog.id, ...free.map((r) => r.id), freeSince());
+        const { free, claimed } = await store.tx(async () => {
+            await db.prepare('SELECT id FROM blogs WHERE id = ? FOR UPDATE').get(blog.id);
+            if (!picked && await live()) throw drafting();
+            let free = await db.prepare(`SELECT id FROM blog_notes WHERE blog_id = ? AND ${FREE} ORDER BY created_at ASC, seq ASC LIMIT 50`).all(blog.id, freeSince());
+            if (picked) { const want = new Set(only.map(String)); free = free.filter((r) => want.has(r.id)); }
+            if (!free.length) {
+                if (await live()) throw drafting();
+                throw new ApiError(422, 'notes.nothing_to_write', 'Feed the blog first: there are no unused notes to write from');
+            }
+            const marks = free.map(() => '?').join(', ');
+            const claimed = await db.prepare(`UPDATE blog_notes SET used_post_id = ?, used_at = ? WHERE blog_id = ? AND id IN (${marks}) AND ${FREE} RETURNING *`)
+                .all(claim, clock.now(), blog.id, ...free.map((r) => r.id), freeSince());
+            return { free, claimed };
+        });
         if (!claimed.length) throw drafting();
         const order = new Map(free.map((r, i) => [r.id, i]));
         const rows = claimed.sort((a, b) => order.get(a.id) - order.get(b.id)).map(view);

@@ -65,6 +65,31 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         assert.ok(all.every((n) => n.used_post_id === r.json().post.id), 'the notes name the post');
     });
 
+    await check('a repeat while 50 of 51 notes are being written is 409, and note 51 stays queued for the next draft', async () => {
+        clock.advance(61000);
+        const kept = [];
+        for (const n of [20, 20, 11]) kept.push(...await feed(Array.from({ length: n }, (_, i) => `Batch note ${kept.length + i + 1}`)));
+        assert.strictEqual(kept.length, 51);
+        const before = { asked: asked.length, posts: await posts() };
+        holdNext = 1;
+        const first = draft();
+        await waitHeld(1);
+        const second = await draft();
+        assert.strictEqual(second.status, 409, second.text);
+        assert.strictEqual(second.json().code, 'notes.drafting');
+        assert.strictEqual(asked.length - before.asked, 1, 'the repeat asked for no second run');
+        assert.deepStrictEqual((await unused()).map((n) => n.id), [kept[50].id], 'note 51 is still waiting');
+        held.shift()();
+        const r = await first;
+        assert.strictEqual(r.status, 201, r.text);
+        assert.deepStrictEqual(r.json().used, kept.slice(0, 50).map((n) => n.id));
+        assert.strictEqual(await posts() - before.posts, 1, 'one draft');
+        assert.deepStrictEqual((await unused()).map((n) => n.id), [kept[50].id], 'note 51 is still unused after the first draft');
+        const next = await draft();
+        assert.strictEqual(next.status, 201, next.text);
+        assert.deepStrictEqual(next.json().used, [kept[50].id], 'the next draft writes from note 51');
+    });
+
     await check('a run that fails gives the notes back for the next try', async () => {
         clock.advance(61000);
         const kept = await feed(['Treads hold on gravel']);

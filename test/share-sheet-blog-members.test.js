@@ -46,8 +46,11 @@ const { boot, check, done } = require('./helpers/boot');
                 const put = await share(id, { as: sam, method: 'PUT', json: { audience } });
                 assert.strictEqual(put.status, 404, put.text);
             }
-            const give = await share(`${id}/transfer`, { as: sam, method: 'POST', json: { to: '@rita' } });
+            // The real route is /api/v1/post/:id/share/transfer (server/app.js).
+            const give = await t.get(`/api/v1/post/${id}/share/transfer`, { as: sam, method: 'POST', headers: { 'x-requested-with': 'ov-share' }, json: { to: 'rita' } });
             assert.strictEqual(give.status, 404, give.text);
+            assert.strictEqual(give.json().code, 'share.not_found', 'the guard refused it, not a missing route');
+            assert.strictEqual((await t.ctx.store.db.prepare('SELECT COUNT(*) AS n FROM share_transfers WHERE resource_id = ?').get(id)).n * 1, 0, 'no transfer was offered');
             assert.strictEqual((await row(id)).audience, 'private', 'the audience did not move');
         }
         assert.strictEqual((await t.ctx.store.db.prepare('SELECT state FROM blog_posts WHERE id = ?').get(draft.id)).state, 'draft');
