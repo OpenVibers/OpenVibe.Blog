@@ -194,7 +194,8 @@ function createApi(ctx) {
 
     // Every answer below that hands out a post's words says no to AI training (noai, noimageai in X-Robots-Tag beside the
     // noindex) when one person of one of its posts said no, the same answer as the post's page and feeds
-    // (domain/ai-training.js signal). It only narrows: who may read what stays as it was.
+    // (domain/ai-training.js signal). In a list, each entry whose post said no carries train: false, as the single post
+    // does (domain/ai-training.js mark); the others look as they did. It only narrows: who may read what stays as it was.
     router.get('/blogs/:handle/posts', run(async (req, res) => {
         const blog = await mustBlog(req);
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
@@ -204,12 +205,10 @@ function createApi(ctx) {
             if (req.viewer.kind === 'service' && !checkCapability(req.viewer.claims, 'blog.post.read').allowed) throw new ApiError(403, 'capability.denied', 'blog.post.read not granted');
             if (!await isMember(blog, req.viewer)) throw new ApiError(403, 'blog.forbidden', 'Only the blog’s members can list its drafts');
             const page = (await posts.listForDashboard(blog, req.viewer)).slice(offset, offset + limit);
-            await aiTraining.signal(res, page);
-            return { posts: await Promise.all(page.map(async (p) => await postDto(p, { full: false }))) };
+            return { posts: (await aiTraining.mark(res, await Promise.all(page.map(async (p) => await postDto(p, { full: false }))), page)).entries };
         }
         const { total, posts: rows } = await posts.listPublished({ blogId: blog.id, ...(await access.listingScope(store, req.viewer, blog)), limit, offset });
-        await aiTraining.signal(res, rows);
-        return { total, posts: await Promise.all(rows.map(async (p) => await postDto(p))) };
+        return { total, posts: (await aiTraining.mark(res, await Promise.all(rows.map(async (p) => await postDto(p))), rows)).entries };
     }));
 
     router.get('/devblogs', run(async (req, res) => {
@@ -226,12 +225,12 @@ function createApi(ctx) {
             if (lead) {
                 // A lead whose post cannot be found here is a doubt, and a doubt says no.
                 const leadPost = lead.post_id ? await posts.get(lead.post_id) : null;
-                await aiTraining.signal(res, leadPost ? [leadPost] : null);
-                return { total: 1, posts: [{ id: null, title: lead.title, summary: lead.teaser, figure: lead.hero_image_url ? { url: lead.hero_image_url } : null, url: lead.url, blog: 'openvibe', date: lead.date, art: lead.art || null, site: lead.site || null }], next: null };
+                const entry = { id: null, title: lead.title, summary: lead.teaser, figure: lead.hero_image_url ? { url: lead.hero_image_url } : null, url: lead.url, blog: 'openvibe', date: lead.date, art: lead.art || null, site: lead.site || null };
+                return { total: 1, posts: (await aiTraining.mark(res, [entry], [leadPost])).entries, next: null };
             }
         }
-        await aiTraining.signal(res, items.map((i) => i.post));
-        return { total: result.total, posts: items.map(i => ({ id: i.post.id, title: i.rev.fields.title, summary: i.rev.fields.summary, figure: i.art, url: publication.abs(i.url), blog: i.blog.handle })), next: offset + limit < result.total ? offset + limit : null };
+        const entries = items.map(i => ({ id: i.post.id, title: i.rev.fields.title, summary: i.rev.fields.summary, figure: i.art, url: publication.abs(i.url), blog: i.blog.handle }));
+        return { total: result.total, posts: (await aiTraining.mark(res, entries, items.map((i) => i.post))).entries, next: offset + limit < result.total ? offset + limit : null };
     }));
 
     // The network changelog (server/changelog.js): what shipped on every OpenVibe site, newest first, and
@@ -255,10 +254,13 @@ function createApi(ctx) {
             if (!p || !blog || p.state !== 'published' || p.visibility !== 'public' || blog.status !== 'active' || !p.published_revision) return null;
             const rev = await store.revisions.get(p.id, p.published_revision);
             if (!rev) return null;
-            return { id: p.id, title: rev.fields.title || null, url: publication.abs(publication.postPath(blog, p)), published_at: p.published_at || null, entries: row.entries };
+            return { post: p, entry: { id: p.id, title: rev.fields.title || null, url: publication.abs(publication.postPath(blog, p)), published_at: p.published_at || null, entries: row.entries } };
         };
         const page = await ctx.changelog.page({ service, limit: req.query.limit, before: req.query.before, kind, area, q });
-        const recent = (await Promise.all((await ctx.changelog.recentPosts(5)).map(postOf))).filter(Boolean);
+        const found = (await Promise.all((await ctx.changelog.recentPosts(5)).map(postOf))).filter(Boolean);
+        // The posts' titles are their writers' words: a post whose person said no to AI training says train: false, and
+        // the answer says noai, noimageai (domain/ai-training.js mark). The changelog's entries are commits, not posts.
+        const recent = (await aiTraining.mark(res, found.map((f) => f.entry), found.map((f) => f.post))).entries;
         return {
             service, entries: page.entries, next: page.next, facets: page.facets, vocabulary: page.vocabulary,
             latest_post: recent[0] || null, posts: recent,
@@ -281,9 +283,15 @@ function createApi(ctx) {
         res.set('Cache-Control', 'public, max-age=300');
         const service = req.query.service == null || req.query.service === '' ? null : String(req.query.service);
         if (service && !/^[a-z][a-z0-9-]{1,39}$/.test(service)) throw new ApiError(400, 'changelog.service_invalid', 'service is a site id (live, chat, blog, …)');
-        if (service) return { service, devblog: await ctx.changelog.newestDevblog(service) };
+        // Each lead's title, teaser and art are its post's: the same answer as that post (domain/ai-training.js mark), and
+        // a lead whose post cannot be found here is a doubt, which says no.
+        const marked = async (leads) => (await aiTraining.mark(res, leads, await Promise.all(leads.map(async (l) => (l.post_id ? await posts.get(l.post_id) : null))))).entries;
+        if (service) {
+            const lead = await ctx.changelog.newestDevblog(service);
+            return { service, devblog: lead ? (await marked([lead]))[0] : null };
+        }
         const services = (await ctx.changelog.sites()).slice(0, 20).map((s) => s.service);
-        return { devblogs: await ctx.changelog.newestDevblogs(services) };
+        return { devblogs: await marked(await ctx.changelog.newestDevblogs(services)) };
     }));
 
     // Draft with AI: OpenVibe.AI's blog.draft_post writes a draft (AI-authored, noindex until reviewed).
@@ -341,7 +349,7 @@ function createApi(ctx) {
         res.removeHeader('X-Robots-Tag');
         // The same answer as the public feed (http/public.js): one person of one item, or an owner, who said no makes it say no.
         await aiTraining.signal(res, items.map((i) => i.post), { blog });
-        return seo.jsonFeed({ title: blog.title, link: publication.abs(publication.blogPath(blog)), feedUrl: publication.abs(reading.urls.feed(blog, 'json')), description: blog.description || undefined }, items);
+        return await aiTraining.markJsonFeed(seo.jsonFeed({ title: blog.title, link: publication.abs(publication.blogPath(blog)), feedUrl: publication.abs(reading.urls.feed(blog, 'json')), description: blog.description || undefined }, items), items);
     }));
 
     // ── Posts ───────────────────────────────────────────────
@@ -354,13 +362,14 @@ function createApi(ctx) {
         if (await access.canWrite(store, req.viewer, blog, 'edit', post) || access.isStaff(req.viewer)) {
             // The head this answer shows (a draft's people too): its writers' answer goes with it.
             const head = await posts.head(post);
-            await aiTraining.signal(res, [post], { shown: head ? new Map([[post.id, head]]) : undefined });
-            const dto = await postDto(post, { full: true, revision: head });
+            const yes = await aiTraining.signal(res, [post], { shown: head ? new Map([[post.id, head]]) : undefined });
+            // train: false when one of its people said no (the lists' entries say the same); a yes leaves the answer as it was.
+            const dto = { ...await postDto(post, { full: true, revision: head }), ...(yes ? {} : { train: false }) };
             return asBlocks ? { post: dto, blocks: dto.blocks } : { post: dto };
         }
         const d = await access.canReadPost(store, req.viewer, blog, post, entitlements, ctx.sharing);
         // The published revision (the teaser's title and summary are its words too).
-        if (d.allowed || d.status === 403) await aiTraining.signal(res, [post]);
+        const yes = d.allowed || d.status === 403 ? await aiTraining.signal(res, [post]) : true;
         // Members only: the teaser (title, the author's summary) and the join link, never the body.
         if (!d.allowed && d.status === 403) throw new ApiError(403, 'post.members_only', 'Members only', { teaser: await reading.teaser(blog, post, { reason: d.vip || null }) });
         if (!d.allowed) throw new ApiError(d.status, 'post.not_found', 'No such post');
@@ -368,7 +377,7 @@ function createApi(ctx) {
             const rev = await posts.revision(post, post.published_revision);
             return { blocks: rev ? blockRender.bodyBlocks(rev.content) : null };
         }
-        return { post: await postDto(post) };
+        return { post: { ...await postDto(post), ...(yes ? {} : { train: false }) } };
     }));
 
     const write = (method, path, capGuard, limit, fn, status = 200) => router[method](path, capGuard, limit, jsonBody, run(async (req) => {

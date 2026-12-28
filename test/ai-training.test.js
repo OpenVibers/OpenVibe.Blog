@@ -199,6 +199,88 @@ const saysNo = (r) => /noai/.test(String(r.headers.get('x-robots-tag') || '')) &
             }
         });
 
+        await check('the lists say it per entry: train: false on a post whose person said no, the others as before, none left out', async () => {
+            const robots = (r) => String(r.headers.get('x-robots-tag') || '');
+            const db = t.ctx.store.db;
+            // The single post: erin's says train: false, carol's has no such field.
+            const one = (await t.get(`/api/v1/posts/${erinSpeaks.id}`)).json().post;
+            assert.strictEqual(one.train, false);
+            assert.ok(!('train' in (await t.get(`/api/v1/posts/${carolAlone.id}`)).json().post), 'a yes looks as before');
+            assert.strictEqual((await t.get(`/api/v1/posts/${erinSpeaks.id}`, { as: erin })).json().post.train, false, 'her own read too');
+            // A blog's list: carol's own post as before, the one dave (who said no) edited says train: false; both listed.
+            const list = await t.get('/api/v1/blogs/carol/posts');
+            const bySlug = new Map(list.json().posts.map((p) => [p.slug, p]));
+            assert.ok(!('train' in bySlug.get('carol-alone')), JSON.stringify(bySlug.get('carol-alone')));
+            assert.strictEqual(bySlug.get('two-hands').train, false);
+            assert.strictEqual(bySlug.get('with-a-guest').train, false, 'erin wrote a section');
+            assert.ok(saysNo(list), robots(list));
+            const drafts = (await t.get('/api/v1/blogs/erin/posts?all=1', { as: erin })).json().posts;
+            assert.strictEqual(drafts.find((p) => p.id === erinSpeaks.id).train, false, 'the drafts list');
+
+            // The changelog's posts: erin's and carol's patch notes both listed, erin's says no.
+            for (const [k, p] of [[1, erinSpeaks], [2, carolAlone]]) {
+                await db.query(`INSERT INTO changelog_posts (post_id, blog_id, entries, reason, created_at) SELECT id, blog_id, 1, 'batch', $2 FROM blog_posts WHERE id = $1`, [p.id, k]);
+            }
+            const lead = t.official;
+            const made = await t.get('/api/v1/blogs/openvibe/posts', { as: lead, json: { title: 'Live this week', body: `Live this week. ${LONG}` } });
+            assert.strictEqual((await t.get(`/api/v1/posts/${made.json().post.id}/publish`, { as: lead, json: {} })).status, 200);
+            const liveWeek = made.json().post;
+            await db.query(`INSERT INTO changelog_entries (service, repo, sha, subject, committed_at, deployed_at, release, post_id)
+                VALUES ('live', 'OpenVibers/OpenVibe.Live', $1, 'Fix the chat', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 'r1', $2)`, ['a'.repeat(40), liveWeek.id]);
+            const changelog = await t.get('/api/v1/changelog');
+            assert.strictEqual(changelog.status, 200, changelog.text);
+            const cl = new Map(changelog.json().posts.map((p) => [p.id, p]));
+            assert.strictEqual(cl.get(erinSpeaks.id).train, false, changelog.text);
+            assert.deepStrictEqual(Object.keys(cl.get(carolAlone.id)).sort(), ['entries', 'id', 'published_at', 'title', 'url'], 'a yes looks as before');
+            assert.ok(saysNo(changelog), robots(changelog));
+            assert.ok(changelog.json().entries.every((e) => !('train' in e)), 'the entries are commits');
+
+            // The devblog leads: as before while the lead says yes, train: false once they say no, and back again.
+            const before = await t.get('/api/v1/changelog/devblog?service=live');
+            assert.strictEqual(before.json().devblog.post_id, liveWeek.id, before.text);
+            assert.ok(!('train' in before.json().devblog));
+            assert.doesNotMatch(robots(before), /noai/);
+            assert.strictEqual((await deliver('evt_ai_lead_3', { subject_id: lead.subject, revision: 3, use_for_training: false })).json.outcome, 'applied');
+            const after = await t.get('/api/v1/changelog/devblog?service=live');
+            assert.strictEqual(after.json().devblog.title, 'Live this week');
+            assert.strictEqual(after.json().devblog.train, false);
+            assert.ok(saysNo(after), robots(after));
+            const all = await t.get('/api/v1/changelog/devblog');
+            const row = all.json().devblogs.find((d) => d.post_id === liveWeek.id);
+            assert.strictEqual(row && row.train, false, all.text);
+            assert.ok(saysNo(all), robots(all));
+            const devblogs = (await t.get('/api/v1/devblogs')).json().posts;
+            assert.ok(devblogs.length && devblogs.every((p) => p.train === false), JSON.stringify(devblogs));
+            assert.strictEqual((await deliver('evt_ai_lead_4', { subject_id: lead.subject, revision: 4, use_for_training: true })).json.outcome, 'applied');
+            const again = await t.get('/api/v1/changelog/devblog?service=live');
+            assert.ok(!('train' in again.json().devblog));
+            assert.doesNotMatch(robots(again), /noai/);
+
+            // The one feed: erin's post is in it and the answer says no; carol's newest alone does not.
+            const feed = await t.get('/api/v1/feed/public');
+            assert.strictEqual(feed.status, 200, feed.text);
+            assert.ok(feed.json().items.some((i) => i.id === erinSpeaks.id), 'nothing left out');
+            assert.ok(saysNo(feed), robots(feed));
+            const carolNew = await publish(carol, 'carol', 'Carol again');
+            // The test clock can give two posts the same time: carol's is made the newest one.
+            await db.query('UPDATE blog_posts SET published_at = (SELECT MAX(published_at) FROM blog_posts) + 1000 WHERE id = $1', [carolNew.id]);
+            const newest = await t.get('/api/v1/feed/public?limit=1');
+            assert.deepStrictEqual(newest.json().items.map((i) => i.id), [carolNew.id]);
+            assert.doesNotMatch(robots(newest), /noai/);
+
+            // The JSON feeds: the item whose person said no carries _openvibe.train false, carol's own items as before.
+            for (const path of ['/@carol/feed.json', '/api/v1/blogs/carol/feed']) {
+                const res = await t.get(path);
+                assert.strictEqual(res.status, 200, path);
+                const items = res.json().items;
+                const of = (slug) => items.find((i) => String(i.url).endsWith(`/${slug}`));
+                assert.deepStrictEqual(of('two-hands')._openvibe, { train: false }, `${path}: ${res.text}`);
+                assert.strictEqual(of('carol-alone')._openvibe, undefined, path);
+                assert.strictEqual(of('carol-again')._openvibe, undefined, path);
+                assert.ok(saysNo(res), `${path}: ${robots(res)}`);
+            }
+        });
+
         await check('Network not answering says no for a person Blog knows nothing about', async () => {
             await publish(frank, 'frank', 'Frank arrives');
             t.network.aiTraining.down = true;
