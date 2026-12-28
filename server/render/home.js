@@ -194,9 +194,11 @@ ${raw(foldBlock({
 }
 
 /** Structured data for the home: the site, the newest posts as an ItemList, and the questions shown. */
-function homeJsonLd({ base, items }) {
-    const out = [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.Blog', url: `${base}/` }];
-    if (items.length) out.push({ '@context': 'https://schema.org', '@type': 'ItemList', name: 'Latest posts on OpenVibe.Blog', numberOfItems: items.length, itemListElement: items.map((x, i) => ({ '@type': 'ListItem', position: i + 1, name: x.rev.fields.title, url: `${base}${x.url}` })) });
+function homeJsonLd({ base, items, listName = '' }) {
+    // The site says it is part of OpenVibe, and the list is named with the heading the page shows above it (the owner,
+    // 12-27: pages say what they belong to, and nothing in the data that the page does not show).
+    const out = [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.Blog', url: `${base}/`, publisher: { '@type': 'Organization', name: 'OpenVibe', url: 'https://openvibe.network' } }];
+    if (items.length) out.push({ '@context': 'https://schema.org', '@type': 'ItemList', name: listName || 'Latest posts', numberOfItems: items.length, itemListElement: items.map((x, i) => ({ '@type': 'ListItem', position: i + 1, name: x.rev.fields.title, url: `${base}${x.url}` })) });
     out.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: FAQ.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
     return out;
 }
