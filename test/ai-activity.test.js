@@ -452,6 +452,47 @@ const LONG = Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ');
         assert.strictEqual(await countable(), false, 'deleted');
     });
 
+    await check('the receipt lookup answers from one moment: a Share change committed between its post and share reads is not mixed in', async () => {
+        const post = await mkDraft('Lookup two');
+        await publish(post.id);
+        const eventId = (await receipt(post.id)).event_id;
+        const net = t.network.serviceToken('network', ['blog.ai_activity.verify']);
+        const countable = async () => {
+            const r = await t.get(`/internal/ai-activity/receipts/${encodeURIComponent(eventId)}`, { as: net });
+            assert.strictEqual(r.status, 200, r.text.slice(0, 200));
+            return r.json().countable;
+        };
+        // Before: the post reads public but its share row is Specific people, so it is not countable.
+        await db.prepare("UPDATE shares SET audience = 'people' WHERE service = 'blog' AND kind = 'post' AND resource_id = ?").run(post.id);
+        assert.strictEqual(await countable(), false, 'before: shared with specific people');
+        // After: one commit opens the share to Everyone and takes the post down, so it is not countable either. It lands
+        // right after the lookup has read the post row, before it reads the share row. A lookup without one snapshot
+        // reads the post from before and the share from after, and answers true. On PostgreSQL the commit lands at
+        // once on its own connection. On PGlite's single connection a write from outside an open transaction queues
+        // behind it, so it is awaited here only when the lookup holds no transaction.
+        const realPrepare = db.prepare;
+        let landed = null;
+        db.prepare = (text) => {
+            if (!landed && /SELECT audience FROM shares/.test(text)) {
+                landed = db.detached(() => db.tx(async (tx) => {
+                    await tx.exec("UPDATE shares SET audience = 'public' WHERE service = 'blog' AND kind = 'post' AND resource_id = $1", [post.id]);
+                    await tx.exec("UPDATE blog_posts SET state = 'draft' WHERE id = $1", [post.id]);
+                }));
+                if (!db.inTransaction()) {
+                    return { get: async (...a) => { await landed; return await realPrepare(text).get(...a); } };
+                }
+            }
+            return realPrepare(text);
+        };
+        let answer;
+        try { answer = await countable(); } finally { db.prepare = realPrepare; }
+        assert.ok(landed, 'the share change ran between the reads');
+        await landed;
+        assert.strictEqual(answer, false, 'neither moment was countable, so the lookup must not say countable');
+        assert.strictEqual((await shareRow(post.id)).audience, 'public', 'the share change did commit');
+        assert.strictEqual(await countable(), false, 'after: taken down');
+    });
+
     await t.close();
     aiSrv.close();
     console.log('ai-activity (blog): off by default (BLOG_AI_ACTIVITY), one producer when on; manual/scheduled/pipeline/editor/Share counts commit with the change; refused receipts retry; Network-only receipt lookup');

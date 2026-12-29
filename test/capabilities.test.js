@@ -31,6 +31,8 @@ const GRANTED = { cap: ['blog.post.read'], sub: 'svc:openvibe.network' };
         // ai.activity receipt recheck (item 172), and a proposal is always one of the guarded ids.
         assert.deepStrictEqual([...PROPOSED], ['blog.ai_activity.verify'], 'only the receipt recheck waits for a Contracts release');
         for (const id of PROPOSED) assert.ok(Object.values(CAPABILITIES).includes(id), `${id} is a guarded id`);
+        // The day a Contracts bump releases a proposed id, it leaves PROPOSED (server/auth/capabilities.js) in that bump.
+        for (const id of PROPOSED) assert.ok(!capabilities.get(id), `${id} is released by the installed openvibe-contracts: take it out of PROPOSED`);
     });
 
     await check('a proposed capability is decided by the same rule until Contracts releases it', async () => {

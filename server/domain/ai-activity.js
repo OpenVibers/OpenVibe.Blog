@@ -100,6 +100,13 @@ async function emitActivity(outbox, store, { before = null, after = null, blogSt
 async function receiptCountable({ store, publication }, eventId) {
     const id = typeof eventId === 'string' ? eventId : '';
     if (!id || id.length > 200) return false;
+    // One snapshot for every read below (post, blog, share row, revision, the gate's review): under READ COMMITTED each
+    // statement sees its own moment, so a Share change committed between the post check and the share check could mix
+    // two states into a "countable" neither of them was. Read-only, so it takes no lock and writes nothing.
+    return await store.db.tx(async () => await countableNow({ store, publication }, id), { isolation: 'repeatable read', readOnly: true });
+}
+
+async function countableNow({ store, publication }, id) {
     const row = await store.db.prepare(
         `SELECT p.* FROM ai_activity_receipts r JOIN blog_posts p ON p.id = r.post_id
           WHERE r.event_id = ? AND r.event_id <> ''`,
