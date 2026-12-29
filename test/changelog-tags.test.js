@@ -47,8 +47,13 @@ const { tagsFrom, parseLoose, createChangelogTagger } = require('../server/chang
             'chore: deps',
             '0.376.0: Complete the Feed contract',
             'Tidy the docs',
+            // 12-29: shipped, but behind an operator's switch: nobody has it yet
+            "Live player: the shared player's buttons over Live's picture, behind LIVE_SHARED_PLAYER (off by default) (#2120)",
+            'Media plane step 3b: the RobotStreamer passthrough goes on while Live restarts (still off) (#2128)',
+            'Media plane step 2: a WebRTC recording goes on while Live restarts (#2123)',
+            'New overlay (switched off for now)',
         ]) assert.strictEqual(tags.isHousekeeping(s), true, s);
-        for (const s of ['Recent tools in the launcher', 'Make sign-in faster']) {
+        for (const s of ['Recent tools in the launcher', 'Make sign-in faster', 'A ping for replies, off by default', 'The chat stays behind the video']) {
             assert.strictEqual(tags.isHousekeeping(s), false, s);
             const initial = tags.initial(s);
             assert.strictEqual(initial.kind, null, `${s} waits for the model`);
