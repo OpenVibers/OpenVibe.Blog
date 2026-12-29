@@ -129,6 +129,8 @@ const entry = (service, sha, subject, body = null) => ({
 
     await check('a one-off change is user-facing only when it names something a reader uses', async () => {
         assert.strictEqual(intentOf({ service: 'network', repo: 'OpenVibers/OpenVibe.Network', subject: 'The site switcher follows the account (#430)' }).kind, 'feature');
+        assert.strictEqual(intentOf({ service: 'live', repo: 'OpenVibers/OpenVibe.Live', subject: 'The site switcher follows the account, behind LIVE_NEW_SWITCHER (#431)' }).kind, 'internal', 'shipped switched off: nobody has it yet');
+        assert.strictEqual(intentOf({ service: 'live', repo: 'OpenVibers/OpenVibe.Live', subject: 'The site switcher follows the account (still off) (#432)' }).kind, 'internal');
         assert.strictEqual(intentOf({ service: 'bench', repo: 'OpenVibers/OpenVibe.Bench', subject: 'Generation: a token cap per showcase kind (#17)' }).kind, 'internal');
         assert.strictEqual(intentOf({ service: 'codes', repo: 'OpenVibers/OpenVibe.Codes', subject: 'engine/: the agent engine, ported from the portal (C1) (#159)' }).kind, 'internal');
         assert.strictEqual(intentOf({ service: 'blog', repo: 'OpenVibers/OpenVibe.Blog', subject: 'Patch notes v2: commits become stories, and a person publishes them (#131)', major: 1 }).kind, 'internal', 'a large diff is not a feature');

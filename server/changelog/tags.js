@@ -84,10 +84,12 @@ function plainOf(subject, n = 240) {
 // default") is news.
 const SWITCHED_OFF = /\bbehind\s+(?:the\s+)?(?:switch\s+)?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\((?:still|switched)\s+off(?:\s+for\s+now)?\)|^Media plane step \d+[a-z]?\s*:/;
 
+const shipsSwitchedOff = (subject) => SWITCHED_OFF.test(String(subject || ''));
+
 /** Library pins, merges, repairs of main's checks, test/docs/CI-only work and what ships switched off: internal without asking a model. */
 function isHousekeeping(subject) {
     const s = String(subject || '').replace(/^\s*(?:\[[^\]]{1,40}\]\s*)+/, '').trim();
-    return SWITCHED_OFF.test(s)
+    return shipsSwitchedOff(s)
         || /^Merge (?:branch|pull request|remote|tag)\b/i.test(s)
         || /^main (?:is|was) red\b/i.test(s)   // a repair of our own checks: nothing changed for a visitor
         || /^Revert "?Merge\b/i.test(s)
@@ -150,4 +152,4 @@ function vocabulary() {
     return { kinds: [...KINDS], areas: AREAS.map((a) => ({ ...a })) };
 }
 
-module.exports = { KINDS, AREAS, AREA_IDS, AREA_LABELS, vocabulary, isKind, isArea, prOf, plainOf, isHousekeeping, subjectKind, subjectAreas, initial, fallbackTag, normalizeTag };
+module.exports = { KINDS, AREAS, AREA_IDS, AREA_LABELS, vocabulary, isKind, isArea, prOf, plainOf, isHousekeeping, shipsSwitchedOff, subjectKind, subjectAreas, initial, fallbackTag, normalizeTag };
