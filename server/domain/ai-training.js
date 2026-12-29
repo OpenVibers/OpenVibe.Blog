@@ -12,10 +12,11 @@
  * revision up to the one readers see (an editor's revision is theirs), and each section byline that is a Network
  * account. A post says no when ONE of them said no, when its author's account is gone (an erased author is 'deleted',
  * which Network answers off), and on every doubt: Network not answering, a token that cannot be minted, a lookup here
- * that failed. Nothing is stored: the answer is asked right before each page, feed or llms-full is written.
+ * that failed. Nothing is stored: the answer is asked right before each page, feed, API answer or llms-full is written.
  */
 const { createAiTraining } = require('openvibe-sdk/ai-training');
 const { serviceAuth } = require('openvibe-contracts');
+const { noTraining } = require('openvibe-shared/agent-layer');
 const blocks = require('../render/blocks');
 
 const USER = /^usr_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -101,8 +102,45 @@ function createPostTraining({ store, config, fetchImpl = globalThis.fetch, log =
         return [...answers.values()].every(Boolean) && people;
     }
 
+    /**
+     * One answer for every address that hands out a post's words (http/api.js: a post, a blog's list, the devblogs, a
+     * JSON feed): pageTrain, and when it is not a yes, noai, noimageai in X-Robots-Tag beside what it says already (a
+     * noindex stays). `posts` null is a doubt (a post that could not be found): a no. → the answer.
+     */
+    async function signal(res, posts, opts = {}) {
+        const yes = Array.isArray(posts) ? await pageTrain(posts, opts) : false;
+        if (!yes) noTraining(res);
+        return yes;
+    }
+
+    /**
+     * The same answer for each entry of a list (http/api.js: the changelog's posts, the devblogs, a blog's list, the one
+     * feed; the JSON feeds): entries[i] hands out posts[i]'s words, and a null post is a doubt (one that could not be
+     * found): a no. An entry whose post may not be used for AI training gets train: false, as the single post's answer
+     * does; every other entry is left exactly as it was. One such entry makes the answer (res, when given) say noai,
+     * noimageai beside what it says already. No entry is ever left out. → { entries, yes } (yes: no entry said no).
+     */
+    async function mark(res, entries, posts, opts = {}) {
+        const allowed = await allowedPosts(posts.filter(Boolean), opts);
+        const no = posts.map((p) => !p || allowed.get(p.id) !== true);
+        const yes = !no.some(Boolean);
+        if (!yes && res) noTraining(res);
+        return { entries: entries.map((e, k) => (no[k] ? { ...e, train: false } : e)), yes };
+    }
+
+    /**
+     * A JSON Feed (openvibe-publishing seo.jsonFeed of reading.feedItems `items`): an item whose post said no carries
+     * _openvibe: { train: false }, JSON Feed's own place for a field of a site's; every other item stays as it was. The
+     * feed's header is the route's (signal). → the feed.
+     */
+    async function markJsonFeed(feed, items) {
+        const byId = new Map(items.map((i) => [String(i.id), i.post]));
+        const { entries } = await mark(null, feed.items || [], (feed.items || []).map((it) => byId.get(String(it.id)) || null));
+        return { ...feed, items: entries.map(({ train, ...it }) => (train === false ? { ...it, _openvibe: { train: false } } : it)) };
+    }
+
     return {
-        allowedPosts, pageTrain, peopleOf,
+        allowedPosts, pageTrain, peopleOf, signal, mark, markJsonFeed,
         /** A verified network.ai_training.changed@1 (the account-data consumer's onEvent). */
         onEvent: (event) => ai.onEvent(event),
         reader: ai,

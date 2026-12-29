@@ -401,6 +401,7 @@ function openapi() {
                     tags: arrayOf(str()), categories: arrayOf(str()),
                     series: nullable('object', { properties: { id: str(), slug: str(), title: str(), position: nullable('integer') } }),
                     allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' },
+                    train: { type: 'boolean', enum: [false], description: 'Only on a post one of whose people said no to AI training (or Network cannot tell); the answer then says noai, noimageai too. Lists carry it on each such entry.' },
                     indexability: nullable('object', { properties: { indexable: { type: 'boolean' }, robots: nullable('string'), reasons: arrayOf(str()) } }),
                     entitlement_key: nullable('string'), body: nullable('string'), authorship: nullable('object'),
                     review: nullable('object'), scheduled: arrayOf({ type: 'object' }), attachments: arrayOf({ type: 'object' }),

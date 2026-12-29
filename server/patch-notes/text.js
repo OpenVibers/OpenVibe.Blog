@@ -47,6 +47,7 @@ function normaliseSubject(entryOrSubject, entry = {}) {
 }
 
 const WORKSTREAM_TRAILER = /^\s*Workstream\s*:\s*(.+?)\s*$/im;
+const { shipsSwitchedOff } = require('../changelog/tags');
 const PLAYER_TRAILER = /^\s*Player-facing\s*:\s*(yes|no)\s*$/im;
 
 /** { intent, kind } for one entry. `intent` is the workstream key; `kind` is feature | fix | chore | internal. */
@@ -78,6 +79,8 @@ function intentOf(entry) {
         const face = /^\s*Player-facing\s*:\s*yes/im.test(body);
         return { intent: known, kind: face ? 'feature' : 'fix', explicit: true };
     }
+    // Shipped behind an operator's switch: nobody has it yet, so no story and no post says they do (12-29).
+    if (shipsSwitchedOff(entry.subject)) return { intent: 'other', kind: 'internal' };
     const subject = normaliseSubject(entry);
     if (DOCS.test(subject)) return { intent: 'docs', kind: 'chore' };
     if (CHORE.test(subject)) return { intent: 'chore', kind: 'chore' };

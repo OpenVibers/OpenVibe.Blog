@@ -501,7 +501,7 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
 
     /**
      * One site's newest devblog post, for the Rich Content §9 home card and the day's row in
-     * /updates: { service, title, teaser, date, url, hero_image_url } or null. Devblog posts live
+     * /updates: { service, post_id, title, teaser, date, url, hero_image_url } or null. Devblog posts live
      * on the official blog, tagged with the service and categorized Devblog; the hero block's art
      * is the card image. `reading` extracts the art and the URL from the revision.
      */
@@ -519,7 +519,7 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
             const it = row ? (await reading.listItems([row]))[0] || null : null;
             if (!it || !it.rev) return null;
             const at = it.post.published_at || it.post.first_published_at || null;
-            return { service: null, title: it.rev.fields.title || null, teaser: it.rev.fields.summary || null, date: at ? new Date(at).toISOString() : null,
+            return { service: null, post_id: it.post.id, title: it.rev.fields.title || null, teaser: it.rev.fields.summary || null, date: at ? new Date(at).toISOString() : null,
                 url: `${String(config.baseUrl || '').replace(/\/+$/, '')}${it.url}`, hero_image_url: it.art ? it.art.url : null, art: it.rev.fields.art || null, site: it.rev.fields.site || null };
         }
         const tag = await store.taxonomy.bySlug('tag', String(service));
@@ -539,6 +539,7 @@ function createChangelog({ config, store, blogs, posts, reading = null, tagger =
         const when = item.post.published_at || item.post.first_published_at || null;
         return {
             service: String(service),
+            post_id: item.post.id,
             title: item.rev.fields.title || null,
             teaser: item.rev.fields.summary || null,
             date: when ? new Date(when).toISOString() : null,
