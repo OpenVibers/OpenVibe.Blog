@@ -146,6 +146,12 @@ function load(env = process.env) {
             secrets: String(env.BLOG_EVENTS_SECRET || '').split(',').map((x) => x.trim()).filter(Boolean),
         },
 
+        // AI at work (item 172, server/domain/ai-activity.js): the anonymous internal ai.activity event for a post
+        // that first becomes public AI work. Off unless BLOG_AI_ACTIVITY=on: until Events grants Blog the declared
+        // ai.activity type (Events#523), Events refuses it for good (403) and the post's one count is lost, so nothing
+        // is queued or receipted while this is off. Turn it on only once that grant is deployed.
+        aiActivity: { enabled: env.BLOG_AI_ACTIVITY === 'on' },
+
         // Scheduled publication worker.
         worker: {
             enabled: env.BLOG_WORKER !== 'off',

@@ -1,0 +1,19 @@
+{
+  "id": "blog.ai_activity.verify",
+  "version": "1.0",
+  "owner": "blog",
+  "status": "active",
+  "visibility": "internal",
+  "description": "Network's recheck of a Blog ai.activity receipt before it counts the event (item 172): GET /internal/ai-activity/receipts/:eventId on loopback answers { countable } alone, never a post id, title or blog. Only Network's own service token holding this capability gets an answer; an unknown event id answers the same false as a hidden, unlisted, unpublished, deleted or unavailable post or an inactive blog.",
+  "permissions": [
+    "blog:read"
+  ],
+  "resourceConstraints": [
+    "none"
+  ],
+  "quotaClass": "blog-read",
+  "events": [],
+  "implementedBy": [
+    "GET /internal/ai-activity/receipts/:eventId"
+  ]
+}

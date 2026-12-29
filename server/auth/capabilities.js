@@ -26,14 +26,16 @@ const CAPABILITIES = Object.freeze({
     POST_DELETE: 'blog.post.delete',
     REVIEW_AI_EDITOR: 'blog.review.ai_editor',
     FEED_READ: 'blog.feed.read',
+    // Network's scoped recheck of an ai.activity receipt before it counts the event (item 172, app.js).
+    AI_ACTIVITY_VERIFY: 'blog.ai_activity.verify',
 });
 
 // The ids above as a local fallback while openvibe-contracts does not define one yet (the same
 // rule the library uses: the exact id, or a `prefix.*` grant covering it). An id the library knows
 // always goes through the library, so the day a release lands nothing changes here.
 // openvibe-contracts v0.338.0 (2026-11-08) released the last one, blog.review.ai_editor, so the
-// local fallback is empty and every id above is decided by the library.
-const PROPOSED = new Set();
+// local fallback was empty until blog.ai_activity.verify (item 172), which waits for its Contracts release.
+const PROPOSED = new Set(['blog.ai_activity.verify']);
 
 /** → { allowed, code, reason } like capabilities.check(). */
 function checkCapability(claims, capabilityId) {
