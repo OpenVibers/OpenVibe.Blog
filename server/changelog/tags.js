@@ -78,10 +78,17 @@ function plainOf(subject, n = 240) {
     return clean(s, n) || clean(subject, n) || 'A change';
 }
 
-/** Library pins, merges, repairs of main's checks and test/docs/CI-only work: internal without asking a model. */
+// A change that ships behind an operator's switch changes nothing for anybody yet: its title names the switch or says it is
+// still off. The release that turns it on is the news. (12-29: Live's home said streams go on through a restart, hours before
+// that was switched on.) The same rule as Live's public/js/deploy-news.js. A setting people have themselves ("off by
+// default") is news.
+const SWITCHED_OFF = /\bbehind\s+(?:the\s+)?(?:switch\s+)?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\((?:still|switched)\s+off(?:\s+for\s+now)?\)|^Media plane step \d+[a-z]?\s*:/;
+
+/** Library pins, merges, repairs of main's checks, test/docs/CI-only work and what ships switched off: internal without asking a model. */
 function isHousekeeping(subject) {
     const s = String(subject || '').replace(/^\s*(?:\[[^\]]{1,40}\]\s*)+/, '').trim();
-    return /^Merge (?:branch|pull request|remote|tag)\b/i.test(s)
+    return SWITCHED_OFF.test(s)
+        || /^Merge (?:branch|pull request|remote|tag)\b/i.test(s)
         || /^main (?:is|was) red\b/i.test(s)   // a repair of our own checks: nothing changed for a visitor
         || /^Revert "?Merge\b/i.test(s)
         || /^openvibe-[a-z0-9-]+\s+v?\d+\.\d+\.\d+/i.test(s)
