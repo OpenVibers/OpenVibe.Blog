@@ -52,6 +52,7 @@ const { tagsFrom, parseLoose, createChangelogTagger } = require('../server/chang
             'Media plane step 3b: the RobotStreamer passthrough goes on while Live restarts (still off) (#2128)',
             'Media plane step 2: a WebRTC recording goes on while Live restarts (#2123)',
             'New overlay (switched off for now)',
+            '--help (#2132)',
         ]) assert.strictEqual(tags.isHousekeeping(s), true, s);
         for (const s of ['Recent tools in the launcher', 'Make sign-in faster', 'A ping for replies, off by default', 'The chat stays behind the video']) {
             assert.strictEqual(tags.isHousekeeping(s), false, s);
