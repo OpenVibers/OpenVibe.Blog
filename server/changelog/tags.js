@@ -90,6 +90,7 @@ const shipsSwitchedOff = (subject) => SWITCHED_OFF.test(String(subject || ''));
 function isHousekeeping(subject) {
     const s = String(subject || '').replace(/^\s*(?:\[[^\]]{1,40}\]\s*)+/, '').trim();
     return shipsSwitchedOff(s)
+        || /^--?[a-z]/i.test(s)   // a command's flag for a title says nothing to anybody (12-29)
         || /^Merge (?:branch|pull request|remote|tag)\b/i.test(s)
         || /^main (?:is|was) red\b/i.test(s)   // a repair of our own checks: nothing changed for a visitor
         || /^Revert "?Merge\b/i.test(s)
