@@ -49,8 +49,9 @@ const split = (html) => ({ head: html.slice(0, html.indexOf('</head>')), body: h
         assert.ok(/<link rel="stylesheet" href="\/css\/blog\.css\?v=[0-9a-f]+">/.test(head), 'the blog stylesheet');
         assert.ok(/<meta name="ov-boost" content="blog@[^"]+">/.test(head), 'the boost marker');
         assert.ok(body.includes('<div id="navbar-mount"><nav class="openvibe-navbar" aria-label="Site"'), 'the server navbar mount');
-        assert.ok(body.includes('data-ov-nav-link="true" href="/desks">AI desks</a>'), 'the blog places are in server HTML');
-        assert.ok(body.includes('data-ov-nav-link="true" href="/auth/login?next=%2Fwrite">Sign in to write</a>'), 'the signed-out writer gate is in server HTML');
+        // Since Shared 4.579.0 (#1413) each printed link also carries its own inline colour, after the href.
+        assert.ok(/<a data-ov-nav-link="true" href="\/desks"(?: [^>]*)?>AI desks<\/a>/.test(body), 'the blog places are in server HTML');
+        assert.ok(/<a data-ov-nav-link="true" href="\/auth\/login\?next=%2Fwrite"(?: [^>]*)?>Sign in to write<\/a>/.test(body), 'the signed-out writer gate is in server HTML');
         assert.ok(body.includes('id="ov-footer"'), 'the server-rendered footer');
         assert.ok(body.includes('OpenVibeFooter.init(window.__OV_PAGE.footer)'), 'the footer is initialised');
         // ...and the public post's open (render/views.js) beside it, for the shared views client.
