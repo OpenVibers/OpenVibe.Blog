@@ -18,7 +18,7 @@ const http = require('http');
 const h = require('openvibe-shared/browser-harness');
 const { BUILTIN_THEMES } = require('openvibe-shared/builtin-themes');
 const pages = require('../server/render/pages');
-if (process.env.OV_SKIP_BROWSER === '1' || !h.findChrome()) { console.log('post-time-targets-chrome: skipped (no Chrome; set CHROME_BIN)'); process.exit(0); }
+require('./helpers/chrome').needChrome('post-time-targets-chrome'); // OV_SKIP_BROWSER=1 skips, OV_REQUIRE_BROWSER=1 needs a Chrome
 
 const HOUR = 3600000;
 const now = Date.now();

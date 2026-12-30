@@ -7,21 +7,14 @@
  * phone (a tap) and on a computer (a click); and the save bar does not move when the field loses the focus. On a phone
  * the save bar is one row (#459), and an empty media block asks for its media instead of calling it missing (#457).
  *
+ * Skipped (exit 0) without Chrome, or with OV_SKIP_BROWSER=1; OV_REQUIRE_BROWSER=1 makes a missing Chrome an error.
+ *
  *   node test/editor-save-tap-chrome.test.js
  */
 const assert = require('assert');
-const fs = require('fs');
+const c = require('./helpers/chrome');
+c.needChrome('editor-save-tap-chrome');
 const { boot, check, done } = require('./helpers/boot');
-
-let playwright = null;
-try { playwright = require('playwright'); } catch {
-    try { playwright = require(process.env.PLAYWRIGHT_MODULE || '/home/workstation/openvibe/work/OpenVibe.Games/node_modules/playwright'); } catch { playwright = null; }
-}
-const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
-if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)) {
-    console.log('editor-save-tap-chrome: skipped (no Chrome; set CHROME_BIN)');
-    process.exit(0);
-}
 
 (async () => {
     const t = await boot();
@@ -30,171 +23,170 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
     const fixture = { mediaId: 'med_01J8ZQ4X3M000000000000000A', url: t.base + '/fixture-image.svg', provider: 'commons',
         title: 'Workbench', alt: 'A synthetic workbench', caption: 'Workshop', credit: 'Fixture, CC BY-SA' };
     t.media.objects.set(fixture.mediaId, 'ready');
-    const localOnly = async (ctx) => ctx.route('**/*', (route) => {
-        const url = new URL(route.request().url());
-        if (url.origin !== new URL(t.base).origin) return route.abort();
-        if (url.pathname === '/write/find-images') return route.fulfill({ json: { items: [fixture] } });
-        if (url.pathname === '/fixture-image.svg') return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32"/>' });
-        return route.continue();
-    });
-    const browser = await playwright.chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+    const browser = await c.start(); // reaches nothing but this machine
+    // The editor of the post, signed in as eve, with the picture search and its image answered here.
+    const editor = async (opts, query = '') => {
+        const p = await c.open(browser, t.base, { ...opts, token: t.network.userToken(eve) });
+        await c.route(p, '/write/find-images', () => ({ json: { items: [fixture] } }));
+        await c.route(p, '/fixture-image.svg', () => ({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32"/>' }));
+        await p.goto(`${t.base}/write/posts/${postId}${query}`);
+        return p;
+    };
+    // The saved page has loaded (its URL alone changes before its fields are there).
+    const savedHere = (p) => c.until(p, "/[?&]saved=/.test(location.search) && document.readyState === 'complete'", { why: 'the page came back saved' });
+    const bodyValue = (p) => p.evaluate("document.querySelector('#body').value");
+    const PICTURE = { css: '[data-ov-choice]', text: 'Picture' };
+    const textOf = (p, sel) => p.evaluate(`(document.querySelector(${JSON.stringify(sel)}) || {}).innerText || ''`);
+    const eventuallyText = (p, sel, re) => c.until(p, `${re}.test((document.querySelector(${JSON.stringify(sel)}) || {}).innerText || '')`, { why: `${sel} says ${re}` });
+
+    let postId;
     try {
         const home = await t.get('/write', { as: eve });
         await t.get('/write/start', { as: eve, form: { _csrf: csrfOf(home.text), handle: 'eve', title: 'Eve' } });
         const form = await t.get('/write/@eve/new', { as: eve });
         const made = await t.get('/write/@eve/new', { as: eve, form: { _csrf: csrfOf(form.text), title: 'First title', body: 'Hello there.' } });
-        const postId = /\/write\/posts\/(pst_[0-9A-Z]+)/.exec(made.headers.get('location') || '')[1];
+        postId = /\/write\/posts\/(pst_[0-9A-Z]+)/.exec(made.headers.get('location') || '')[1];
 
+        // A phone width is a touch screen with a phone's viewport (openvibe-shared/browser-harness openPage).
         const sizes = [
-            ['a phone, by a tap', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
-            ['a computer, by a click', { viewport: { width: 1280, height: 900 } }],
+            ['a phone, by a tap', { width: 390, height: 844, touch: true }],
+            ['a computer, by a click', { width: 1280, height: 900, touch: false }],
         ];
         for (const [label, opts] of sizes) {
             await check(`Save changes saves the edit on ${label}, and the save bar holds still when the title loses the focus`, async () => {
-                const ctx = await browser.newContext(opts);
-                await localOnly(ctx);
-                await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
-                const page = await ctx.newPage();
-                await page.goto(`${t.base}/write/posts/${postId}`, { waitUntil: 'load' });
-                const save = page.locator('.ed-save .ed-primary');
-                const title = page.locator('input[name="title"]').first();
-                await title.fill(`Edited on ${label}`);
-                const typing = await save.boundingBox();
-                await page.evaluate(() => document.activeElement && document.activeElement.blur());
-                const after = await save.boundingBox();
-                assert.strictEqual(Math.round(after.y), Math.round(typing.y), `the save bar moved ${Math.round(after.y - typing.y)} px when the field lost the focus`);
-                await title.focus();
-                if (opts.hasTouch) await save.tap(); else await save.click();
-                await page.waitForURL(/[?&]saved=/, { timeout: 10000 });
-                const r = await t.get(`/write/posts/${postId}`, { as: eve });
-                assert.ok(r.text.includes(`Edited on ${label}`), 'the edit was saved');
-                await ctx.close();
+                const p = await editor(opts);
+                try {
+                    const save = '.ed-save .ed-primary';
+                    await c.type(p, 'input[name="title"]', `Edited on ${label}`, { touch: opts.touch });
+                    const typing = await c.box(p, save);
+                    await p.evaluate('document.activeElement && document.activeElement.blur()');
+                    const after = await c.box(p, save);
+                    assert.strictEqual(Math.round(after.y), Math.round(typing.y), `the save bar moved ${Math.round(after.y - typing.y)} px when the field lost the focus`);
+                    await p.evaluate("document.querySelector('input[name=\"title\"]').focus()");
+                    await c.press(p, save, { touch: opts.touch });
+                    await savedHere(p);
+                    const r = await t.get(`/write/posts/${postId}`, { as: eve });
+                    assert.ok(r.text.includes(`Edited on ${label}`), 'the edit was saved');
+                } finally { await p.close(); }
             });
         }
 
         for (const [label, opts] of sizes) for (const skin of ['paper', 'vibe']) {
-            const ctx = await browser.newContext({ ...opts, colorScheme: skin === 'paper' ? 'light' : 'dark' });
-            await localOnly(ctx);
-            await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
+            const p = await editor({ ...opts, scheme: skin === 'paper' ? 'light' : 'dark' }, `?ov-try=${skin}`);
             try {
-                const page = await ctx.newPage();
-                await page.goto(`${t.base}/write/posts/${postId}?ov-try=${skin}`, { waitUntil: 'load' });
-                const body = page.locator('#body');
                 await check(`the writing area stays clear on ${label}, ${skin}`, async () => {
-                    const geometry = await body.evaluate((el) => {
+                    const geometry = await p.evaluate(`(() => {
+                        const el = document.querySelector('#body');
                         el.focus({ preventScroll: true });
                         window.scrollTo(0, scrollY + el.getBoundingClientRect().top - innerHeight + 120);
                         const text = el.getBoundingClientRect(), save = document.querySelector('.ed-save').getBoundingClientRect();
-                        return { textTop: text.top, textBottom: text.bottom, saveTop: save.top, width: document.documentElement.scrollWidth };
-                    });
-                    assert.ok(geometry.textTop < opts.viewport.height && geometry.textBottom > opts.viewport.height, 'writing straddles viewport edge');
+                        const root = document.documentElement;
+                        return { textTop: text.top, textBottom: text.bottom, saveTop: save.top, width: root.scrollWidth, room: root.clientWidth };
+                    })()`);
+                    assert.ok(geometry.textTop < opts.height && geometry.textBottom > opts.height, 'writing straddles viewport edge');
                     assert.ok(geometry.saveTop >= geometry.textBottom, 'Save must not sit on top of the writing');
-                    assert.strictEqual(geometry.width, opts.viewport.width);
+                    // No sideways scroll: the page is as wide as the room beside a desktop scrollbar (a phone's overlays).
+                    assert.ok(geometry.room <= opts.width && geometry.room >= opts.width - 20, `the page has the window's width (${geometry.room} of ${opts.width} px)`);
+                    assert.strictEqual(geometry.width, geometry.room, 'no sideways scroll');
                 });
                 await check(`choosing a Commons picture previews that image before save on ${label}, ${skin}`, async () => {
-                    assert.strictEqual(await page.locator('html').getAttribute('data-ov-trying'), skin);
-                    await body.fill('Normal body edit.\n/picture');
-                    await page.locator('[data-ov-choice]').filter({ hasText: 'Picture' }).first().click();
-                    assert.match(await page.locator('[data-ov-preview]').innerText(), /Find a picture or paste a Media id/);
-                    await page.locator('[data-ov-search]').click();
-                    await page.locator('[data-ov-searchform] input').fill('workbench');
-                    await page.locator('[data-ov-searchgo]').click();
-                    const pick = page.locator('[data-ov-pick]').first();
-                    if (opts.hasTouch) await pick.tap(); else { await pick.focus(); await page.keyboard.press('Enter'); }
-                    assert.strictEqual((await body.inputValue()).split(fixture.mediaId).length, 2, 'one editable figure');
-                    const picture = page.locator('[data-ov-preview] img');
-                    assert.strictEqual(await picture.count(), 1, 'selected result is visible in preview, not just a search thumbnail');
-                    await picture.evaluate(img => img.decode());
-                    assert.strictEqual(await picture.getAttribute('src'), fixture.url);
-                    assert.strictEqual(await picture.getAttribute('alt'), fixture.alt);
-                    assert.match(await page.locator('[data-ov-preview]').innerText(), /Workshop.*Fixture, CC BY-SA/s);
-                    await page.getByRole('button', { name: 'Close preview' }).click();
-                    assert.strictEqual(await body.evaluate(el => el === document.activeElement), true);
-                    const save = page.locator('.ed-save .ed-primary');
-                    if (opts.hasTouch) await save.tap(); else await save.click();
-                    await page.waitForURL(/[?&]saved=/, { timeout: 10000 });
-                    assert.match(await body.inputValue(), /Normal body edit/);
+                    assert.strictEqual(await p.evaluate("document.documentElement.getAttribute('data-ov-trying')"), skin);
+                    await c.type(p, '#body', 'Normal body edit.\n/picture', { touch: opts.touch });
+                    await c.click(p, PICTURE);
+                    await eventuallyText(p, '[data-ov-preview]', /Find a picture or paste a Media id/);
+                    await c.click(p, '[data-ov-search]');
+                    await c.type(p, '[data-ov-searchform] input', 'workbench');
+                    await c.click(p, '[data-ov-searchgo]');
+                    if (opts.touch) await c.tap(p, '[data-ov-pick]');
+                    else {
+                        await c.until(p, "document.querySelector('[data-ov-pick]')", { why: 'a search result' });
+                        await p.evaluate("document.querySelector('[data-ov-pick]').focus()");
+                        await c.key(p, 'Enter');
+                    }
+                    assert.strictEqual((await bodyValue(p)).split(fixture.mediaId).length, 2, 'one editable figure');
+                    const count = await p.evaluate("document.querySelectorAll('[data-ov-preview] img').length");
+                    assert.strictEqual(count, 1, 'selected result is visible in preview, not just a search thumbnail');
+                    const picture = await p.evaluate(`(async () => { const img = document.querySelector('[data-ov-preview] img');
+                        await img.decode(); return { src: img.getAttribute('src'), alt: img.getAttribute('alt') }; })()`);
+                    assert.strictEqual(picture.src, fixture.url);
+                    assert.strictEqual(picture.alt, fixture.alt);
+                    assert.match(await textOf(p, '[data-ov-preview]'), /Workshop.*Fixture, CC BY-SA/s);
+                    await c.click(p, 'button[aria-label="Close preview"]');
+                    assert.strictEqual(await p.evaluate("document.querySelector('#body') === document.activeElement"), true);
+                    await c.press(p, '.ed-save .ed-primary', { touch: opts.touch });
+                    await savedHere(p);
+                    assert.match(await bodyValue(p), /Normal body edit/);
                     const saved = await t.get(`/write/posts/${postId}/preview`, { as: eve });
                     assert.strictEqual(saved.status, 200);
                     assert.ok(saved.text.includes('/o/' + fixture.mediaId), 'saved preview resolves the chosen Media object');
                 });
-            } finally { await ctx.close(); }
+            } finally { await p.close(); }
         }
 
         for (const [label, opts] of sizes) {
             await check(`Enter on a button of an empty Picture form does what the button says, and leaves the draft alone, on ${label}`, async () => {
-                const ctx = await browser.newContext(opts);
-                await localOnly(ctx);
-                await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
-                const page = await ctx.newPage();
-                await page.goto(`${t.base}/write/posts/${postId}`, { waitUntil: 'load' });
-                const body = page.locator('#body');
-                await body.fill('Kept as typed.\n/picture');
-                await page.locator('[data-ov-choice]').filter({ hasText: 'Picture' }).first().click();
-                const before = await body.inputValue();
-                await page.locator('[data-ov-search]').focus();
-                await page.keyboard.press('Enter');
-                assert.strictEqual(await body.inputValue(), before, 'Enter on Find a picture changes nothing in the draft');
-                assert.doesNotMatch(await body.inputValue(), /:::figure/, 'no empty figure was inserted');
-                await page.locator('[data-ov-searchform] input[name="q"]').waitFor({ timeout: 5000 });
-                // Enter in a field of the form still inserts the block, as before.
-                await page.locator('[data-ov-close]').click();
-                await body.fill('Kept as typed.\n/picture');
-                await page.locator('[data-ov-choice]').filter({ hasText: 'Picture' }).first().click();
-                await page.locator('[data-ov-form] input[name="src"]').fill(fixture.mediaId);
-                await page.keyboard.press('Enter');
-                assert.strictEqual((await body.inputValue()).split(fixture.mediaId).length, 2, 'Enter in the Media id field inserts one figure');
-                assert.strictEqual(await page.locator('[data-ov-form]').count(), 0, 'and closes the form');
-                await ctx.close();
+                const p = await editor(opts);
+                try {
+                    await c.type(p, '#body', 'Kept as typed.\n/picture', { touch: opts.touch });
+                    await c.click(p, PICTURE);
+                    const before = await bodyValue(p);
+                    await c.until(p, "document.querySelector('[data-ov-search]')", { why: 'Find a picture' });
+                    await p.evaluate("document.querySelector('[data-ov-search]').focus()");
+                    await c.key(p, 'Enter');
+                    assert.strictEqual(await bodyValue(p), before, 'Enter on Find a picture changes nothing in the draft');
+                    assert.doesNotMatch(await bodyValue(p), /:::figure/, 'no empty figure was inserted');
+                    await c.until(p, "document.querySelector('[data-ov-searchform] input[name=\"q\"]')", { timeout: 5000, why: 'the search opened' });
+                    // Enter in a field of the form still inserts the block, as before.
+                    await c.click(p, '[data-ov-close]');
+                    await c.type(p, '#body', 'Kept as typed.\n/picture', { touch: opts.touch });
+                    await c.click(p, PICTURE);
+                    await c.type(p, '[data-ov-form] input[name="src"]', fixture.mediaId);
+                    await c.key(p, 'Enter');
+                    assert.strictEqual((await bodyValue(p)).split(fixture.mediaId).length, 2, 'Enter in the Media id field inserts one figure');
+                    assert.strictEqual(await p.evaluate("document.querySelectorAll('[data-ov-form]').length"), 0, 'and closes the form');
+                } finally { await p.close(); }
             });
         }
 
         await check('on a phone the save bar is one row, and an empty Picture block asks for a picture (UI notes #459, #457)', async () => {
-            const ctx = await browser.newContext(sizes[0][1]);
-            await localOnly(ctx);
-            await ctx.addCookies([{ name: 'ov_token', value: t.network.userToken(eve), url: t.base }]);
-            const page = await ctx.newPage();
-            // The page's timers run on a clock the test moves on, so "later" needs no sleep.
-            await page.clock.install();
-            await page.goto(`${t.base}/write/posts/${postId}`, { waitUntil: 'load' });
-            const note = await page.locator('.ed-save-note').boundingBox();
-            const button = await page.locator('.ed-save .ed-primary').boundingBox();
-            assert.ok(Math.abs((note.y + note.height / 2) - (button.y + button.height / 2)) < 4, `the note and the button share one row (note y ${Math.round(note.y)}, button y ${Math.round(button.y)})`);
-            assert.ok(button.height >= 44, 'the button stays a full tap target');
-            assert.strictEqual(await page.evaluate(() => document.documentElement.scrollWidth), 390, 'no sideways scroll');
-            const body = page.locator('textarea[name="body"]');
-            await body.click();
-            await page.keyboard.press('End');
-            await page.keyboard.type('\n/picture');
-            await page.clock.runFor(200);
-            const choice = page.locator('[data-ov-choice]', { hasText: 'Picture' }).first();
-            await choice.waitFor({ timeout: 5000 });
-            await choice.click();
-            const preview = page.locator('[data-ov-preview]');
-            await page.clock.runFor(700);
-            const words = (await preview.textContent()) || '';
-            assert.match(words, /Find a picture or paste a Media id/, words);
-            assert.doesNotMatch(words, /no longer available/, 'nothing is missing yet: nothing was picked');
-            // Clear a populated field while its earlier preview is still on the wire.
-            let started, release;
-            const sent = new Promise(resolve => { started = resolve; });
-            const gated = new Promise(resolve => { release = resolve; });
-            await page.route('**/write/preview', async route => {
-                started();
-                await gated;
-                await route.fulfill({ json: { html: '<p>This media is no longer available.</p>' } });
-            });
-            const source = page.locator('[data-ov-form] input[name="src"]');
-            await source.fill(fixture.mediaId);
-            await page.clock.runFor(400);
-            await sent;
-            await source.fill('');
-            const arrived = page.waitForResponse(r => new URL(r.url()).pathname === '/write/preview');
-            release();
-            await (await arrived).finished();
-            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-            assert.match(await preview.innerText(), /Find a picture or paste a Media id/, 'a late answer cannot turn a cleared picture into an error');
-            await ctx.close();
+            const p = await editor(sizes[0][1]);
+            try {
+                const note = await c.box(p, '.ed-save-note');
+                const button = await c.box(p, '.ed-save .ed-primary');
+                assert.ok(Math.abs((note.y + note.height / 2) - (button.y + button.height / 2)) < 4, `the note and the button share one row (note y ${Math.round(note.y)}, button y ${Math.round(button.y)})`);
+                assert.ok(button.height >= 44, 'the button stays a full tap target');
+                assert.strictEqual(await p.evaluate('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+                await c.tap(p, 'textarea[name="body"]');
+                await c.key(p, 'End');
+                await c.key(p, 'Enter');
+                await c.insert(p, '/picture');
+                await c.tap(p, PICTURE, { timeout: 5000 });
+                const preview = '[data-ov-preview]';
+                // "Later" is when the page has gone quiet: longer than the preview's 350 ms wait, nothing on the wire.
+                await eventuallyText(p, preview, /Find a picture or paste a Media id/);
+                await p.settle({ quietMs: 700, minMs: 0 });
+                const words = await textOf(p, preview);
+                assert.match(words, /Find a picture or paste a Media id/, words);
+                assert.doesNotMatch(words, /no longer available/, 'nothing is missing yet: nothing was picked');
+                // Clear a populated field while its earlier preview is still on the wire.
+                let started, release;
+                const sent = new Promise(resolve => { started = resolve; });
+                const gated = new Promise(resolve => { release = resolve; });
+                await c.route(p, '/write/preview', async ({ networkId }) => {
+                    started(networkId);
+                    await gated;
+                    return { json: { html: '<p>This media is no longer available.</p>' } };
+                });
+                const source = '[data-ov-form] input[name="src"]';
+                await c.type(p, source, fixture.mediaId, { touch: true });
+                const wire = await Promise.race([sent, new Promise((_, no) => setTimeout(() => no(new Error('no preview was asked for')), 5000))]);
+                await c.type(p, source, '', { touch: true });
+                const arrived = c.finished(p, wire);
+                release();
+                await arrived;
+                await p.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+                assert.match(await textOf(p, preview), /Find a picture or paste a Media id/, 'a late answer cannot turn a cleared picture into an error');
+            } finally { await p.close(); }
         });
     } finally {
         await browser.close();
