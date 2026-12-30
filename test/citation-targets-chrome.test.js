@@ -2,7 +2,7 @@
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const h = require('openvibe-shared/browser-harness');
 const { articleBody } = require('../server/desks/render');
-if (process.env.OV_SKIP_BROWSER === '1' || !h.findChrome()) { console.log('citation-targets-chrome: skipped (no Chrome; set CHROME_BIN)'); process.exit(0); }
+require('./helpers/chrome').needChrome('citation-targets-chrome'); // OV_SKIP_BROWSER=1 skips, OV_REQUIRE_BROWSER=1 needs a Chrome
 (async () => {
     const desk = { key: 'food', title: 'Food recall desk', about: 'Recalls' };
     const post = { title: 'Recalls', dek: 'A digest', published_at: 1700000000000, sources: Array.from({ length: 10 }, (_, i) => ({ url: `https://example.org/${i + 1}`, title: String(i + 1), source_key: 'food' })),

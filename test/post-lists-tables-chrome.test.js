@@ -7,7 +7,7 @@
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const h = require('openvibe-shared/browser-harness');
 const pages = require('../server/render/pages');
-if (process.env.OV_SKIP_BROWSER === '1' || !h.findChrome()) { console.log('post-lists-tables-chrome: skipped (no Chrome; set CHROME_BIN)'); process.exit(0); }
+require('./helpers/chrome').needChrome('post-lists-tables-chrome'); // OV_SKIP_BROWSER=1 skips, OV_REQUIRE_BROWSER=1 needs a Chrome
 
 const body = ['- **First point.** The detail follows.', '- Home internet connection: **High**, documented', '', '| Finding | Risk | Evidence |', '|---|---|---|',
     '| Community inference prompt confidentiality | Moderate-High | Documented |', '| Unauthorized GPU enrollment | Unconfirmed | No supporting evidence found |'].join('\n');

@@ -123,6 +123,11 @@ revisions and 412, feeds/canonical/Search convergence, slug 301s, VIP privacy ac
 feeds/sitemap/Search, broken Media assets vs outage, no-JS editing, capabilities, the seed and
 discovery files, and contracts. `ov test` runs the same.
 
+Browser tests (`*-chrome.test.js`) drive a real Chrome through `openvibe-shared/browser-harness` and
+[test/helpers/chrome.js](test/helpers/chrome.js) (real mouse, finger and key input; `eventually()`, never a fixed wait).
+Without Chrome they skip; `OV_SKIP_BROWSER=1` skips on purpose and `OV_REQUIRE_BROWSER=1` (set in CI) makes a missing
+Chrome an error. No test loads anything from a home folder ([test/no-developer-home-paths.test.js](test/no-developer-home-paths.test.js)).
+
 ## Conventions
 
 - CommonJS, 4-space indent, single quotes, semicolons; domain logic in `server/domain/`, HTTP in

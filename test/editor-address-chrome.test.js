@@ -7,10 +7,7 @@ const path = require('node:path');
 const chrome = require('openvibe-shared/browser-harness');
 const { boot, check, done } = require('./helpers/boot');
 
-if (process.env.OV_SKIP_BROWSER === '1' || !chrome.findChrome()) {
-    console.log('editor-address-chrome: skipped (no Chrome; set CHROME_BIN)');
-    process.exit(0);
-}
+require('./helpers/chrome').needChrome('editor-address-chrome'); // OV_SKIP_BROWSER=1 skips, OV_REQUIRE_BROWSER=1 needs a Chrome
 
 (async () => {
     const t = await boot();

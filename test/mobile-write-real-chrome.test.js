@@ -7,10 +7,7 @@ const { boot } = require('./helpers/boot');
 const { seedOfficialPost } = require('../server/seed');
 const { homeBody } = require('../server/render/home');
 
-if (process.env.OV_SKIP_BROWSER === '1' || !browser.findChrome()) {
-    console.log('mobile-write-real-chrome: skipped (no Chrome)');
-    process.exit(0);
-}
+require('./helpers/chrome').needChrome('mobile-write-real-chrome'); // OV_SKIP_BROWSER=1 skips, OV_REQUIRE_BROWSER=1 needs a Chrome
 
 (async () => {
     const signedOutHome = homeBody({ blog: { title: 'OpenVibe Blog' }, items: [], feeds: [] });

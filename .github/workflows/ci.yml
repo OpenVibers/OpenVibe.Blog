@@ -11,7 +11,8 @@ jobs:
       contracts-service: blog
       # ADR-035: PostgreSQL 18 + PgBouncer (transaction mode) + Valkey 9 containers (openvibe-sdk
       # scripts/test-services.sh). npm test runs every file on PGlite; test:pg runs them all through PgBouncer.
-      test: 'eval "$(node_modules/openvibe-sdk/scripts/test-services.sh up)" && npm test && npm run test:pg'
+      # The runner has Google Chrome, so every browser test must run: OV_REQUIRE_BROWSER=1 fails one that finds none.
+      test: 'eval "$(node_modules/openvibe-sdk/scripts/test-services.sh up)" && export OV_REQUIRE_BROWSER=1 && npm test && npm run test:pg'
   # Secret scan (gitleaks) and dependency audit, shared by every OpenVibers repo (Track Q).
   security:
     uses: OpenVibers/OpenVibe.Shared/.github/workflows/security.yml@0584043496d2b737dc667380b1bf2f700aaafcda

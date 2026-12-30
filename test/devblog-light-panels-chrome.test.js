@@ -6,7 +6,7 @@ const assert = require('assert'), fs = require('fs'), os = require('os'), path =
 const h = require('openvibe-shared/browser-harness');
 const { BUILTIN_THEMES, deriveTokens } = require('openvibe-shared/builtin-themes');
 const pages = require('../server/render/pages');
-if (process.env.OV_SKIP_BROWSER === '1' || !h.findChrome()) { console.log('devblog-light-panels-chrome: skipped (no Chrome; set CHROME_BIN)'); process.exit(0); }
+require('./helpers/chrome').needChrome('devblog-light-panels-chrome'); // OV_SKIP_BROWSER=1 skips, OV_REQUIRE_BROWSER=1 needs a Chrome
 
 const content = 'Signing in used to mean signing in again.\n\n## One sign-in, three sites\n\nActor, AI and Network share a sign-in. [Read the guide](https://openvibe.network/help).\n\n'
     + '### What changed\n\nOne cookie, three sites.\n\n> **From the report, part 9**\n>\n> The second sign-in is gone.\n\n## Home on a desktop\n\nThe feed takes the whole row. Use `ov login` once.\n';
