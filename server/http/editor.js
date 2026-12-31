@@ -20,6 +20,7 @@ const { ids } = require('openvibe-contracts');
 const { escapeHtml: esc } = require('openvibe-publishing/ssr');
 const { renderPage } = require('../render/layout');
 const editor = require('../render/editor');
+const titleRevisions = require('../domain/title-revisions');
 const blockRender = require('../render/blocks');
 const { csrfToken, checkCsrf } = require('../auth/forms');
 const { asApiError } = require('./errors');
@@ -58,7 +59,7 @@ function editorReturnPath(req) {
 }
 
 /** The editor pages a person can be sent back to (the GET routes below). */
-const EDITOR_PAGE = /^\/(?:keys|voice|@[^/]+(?:\/new|\/settings)?|posts\/[^/]+(?:\/revisions|\/preview)?)?\/?$/i;
+const EDITOR_PAGE = /^\/(?:keys|voice|@[^/]+(?:\/new|\/settings|\/title-revisions)?|posts\/[^/]+(?:\/revisions|\/preview)?)?\/?$/i;
 
 /**
  * The editor page(s) a form posted to `subPath` sits on (server/render/editor.js), the first being
@@ -71,6 +72,7 @@ function formPages(subPath) {
     if ((m = /^\/posts\/([^/]+)\/cover\/?$/i.exec(subPath))) return [{ path: `/posts/${m[1]}` }, { studio: true, tab: 'covers' }];
     if ((m = /^\/posts\/([^/]+)/i.exec(subPath))) return [{ path: `/posts/${m[1]}` }];
     if ((m = /^\/@([^/]+)\/(?:new|ai-draft|devblog)\/?$/i.exec(subPath))) return [{ path: `/@${m[1]}/new` }];
+    if ((m = /^\/@([^/]+)\/title-revisions\/(?:prepare|approve)\/?$/i.exec(subPath))) return [{ path: `/@${m[1]}/title-revisions` }];
     if ((m = /^\/@([^/]+)\/(?:settings|members)(?:\/|$)/i.exec(subPath))) return [{ path: `/@${m[1]}/settings` }];
     if ((m = /^\/@([^/]+)\/sharing\/?$/i.exec(subPath))) return [{ path: `/@${m[1]}`, tab: 'settings' }];
     if ((m = /^\/@([^/]+)\/notes(?:\/|$)/i.exec(subPath))) return [{ path: `/@${m[1]}`, tab: 'feed' }];
@@ -145,6 +147,8 @@ function createEditorRoutes(ctx) {
     router.post('/@:handle/ai-draft', B('blog.post.ai_draft'));
     router.post('/@:handle/new', B('blog.post.create'));
     router.post('/@:handle/settings', B('blog.blog.configure'));
+    router.post('/@:handle/title-revisions/prepare', B('blog.post.update'));
+    router.post('/@:handle/title-revisions/approve', B('blog.post.publish'));
     router.post('/@:handle/sharing', B('blog.blog.configure'));
     router.post(['/@:handle/members', '/@:handle/members/remove'], B('blog.member.manage'));
     router.post(['/posts/:id', '/posts/:id/revert'], B('blog.post.update'));
@@ -249,6 +253,29 @@ function createEditorRoutes(ctx) {
         // post editor's Cover card decides).
         const coverStyles = blog.kind === 'official' && ctx.covers && ctx.covers.enabled && await access.canWrite(store, req.viewer, blog, 'edit') ? COVER_STYLES : null;
         page(req, res, blog.title, editor.blogDashboard({ blog, notesHtml, posts: list, heads, covers, coverStyles, tab: String(req.query.tab || ''), show: String(req.query.show || ''), role: await access.effectiveRole(store, req.viewer, blog) || 'staff', csrf: csrf(req), message: flashOf(req), publicUrl: publication.blogPath(blog), defaultAudience }));
+    }));
+
+    const titleOwner = async req => {
+        const blog = await blogFor(req);
+        return blog && blog.kind === 'official' && blog.status === 'active' && await access.effectiveRole(store, req.viewer, blog) === 'owner' ? blog : null;
+    };
+    const titleChoices = body => [].concat(body?.selected || []).slice(0, titleRevisions.LIMIT).flatMap(value => {
+        const [id, revision, ...rest] = String(value).split(':');
+        if (!id || !isRevision(revision) || rest.length) return [];
+        return [{ id, revision: Number(revision), title: one(body[`title_${id}`]) }];
+    });
+    router.get('/@:handle/title-revisions', wrap(async (req, res) => {
+        const blog = await titleOwner(req);
+        if (!blog) return notFound(req, res);
+        page(req, res, 'Review titles', editor.titleRevisionsPage({ blog, rows: await titleRevisions.list(ctx, blog), csrf: csrf(req), message: flashOf(req) }));
+    }));
+    for (const action of ['prepare', 'approve']) router.post(`/@:handle/title-revisions/${action}`, wrap(async (req, res) => {
+        const blog = await titleOwner(req);
+        if (!blog) return notFound(req, res);
+        const out = await titleRevisions[action](ctx, req.viewer, blog, titleChoices(req.body));
+        const n = action === 'prepare' ? out.saved : out.approved;
+        const message = `${n} ${action === 'prepare' ? 'draft titles saved' : 'draft titles approved'}. ${out.skipped} skipped. Nothing published.`;
+        res.redirect(303, `/write/@${blog.handle}/title-revisions?saved=${encodeURIComponent(message)}`);
     }));
 
     router.get('/@:handle/new', wrap(async (req, res) => {

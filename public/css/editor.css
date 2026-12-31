@@ -166,3 +166,10 @@ html[data-ov-motion="off"] .st-panel { animation: none; }
   .st-tab small { position: absolute; top: 4px; left: calc(50% + 10px); min-width: 16px; padding: 0 4px; font-size: .66rem; line-height: 16px; }
 }
 
+
+/* Title-only archive review: full touch targets, even for long titles on phones. */
+.ed-tool.title-review-link, .title-revisions .ed-tool, .title-revisions .ed-check,
+.title-revisions .ed-primary { min-height: 44px; }
+.title-revisions li { min-width: 0; overflow-wrap: anywhere; }
+.title-revisions input[type="text"] { display: block; width: 100%; box-sizing: border-box; min-height: 44px; }
+.title-revisions .ed-check input { flex: none; }
