@@ -962,7 +962,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             for (const job of summary.failed) {
                 await store.tx(async () => {
                     const post = await q.byId.get(job.entityId);
-                    if (post && post.state === 'scheduled') await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ?").run(store.now(), post.id);
+                    if (post && post.state === 'scheduled') await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ? AND state = 'scheduled'").run(store.now(), post.id);
                     await outbox.emit({
                         event_type: 'blog.schedule.failed', actor: { type: 'service', id: 'blog' }, visibility: 'internal', priority: 'important',
                         subject: { type: 'post', id: job.entityId, ...(job.revision ? { revision: job.revision } : {}) },
