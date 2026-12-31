@@ -912,7 +912,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     if (job.status !== 'cancelled') await store.scheduler.cancel(job.id);
                     ({ job, created } = await store.scheduler.schedule({ ...spec, key: `${post.id}:${action}:${t}:${spec.revision ?? '-'}:after:${job.id}` }));
                 }
-                const cur = await q.byId.get(post.id);
+                // A concurrent editor publish may hold this row. Wait for it before deciding the new state.
+                const cur = await lockedPost(post.id);
                 if (action === 'publish' && (cur.state === 'draft' || cur.state === 'unpublished')) {
                     await db.prepare("UPDATE blog_posts SET state = 'scheduled', updated_at = ? WHERE id = ?").run(store.now(), post.id);
                 }
