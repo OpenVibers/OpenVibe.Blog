@@ -288,6 +288,10 @@ html[data-theme-mode=light] .ovdb-sec-panel blockquote strong:only-child { color
 /* The words under a recording sit in the player's own card: no second box behind them. */
 .ovdb-sec-panel .ov-audio .ov-audio-words { background: none; }
 .bh-artcards.ovdb-grid { margin-top: 8px; }
+/* The home's cards are blocks of the shared fold (render/home.js): the place one takes before it was ever seen at this
+   width (12-30, the real home: 400 to 520 px tall at 390 and 768 px, 470 to 560 px at 1280). Later visits keep the real one. */
+.bh-artcards > [data-ov-fold] { --ov-fold-guess: 450px; }
+@media (min-width: 1000px) { .bh-artcards > [data-ov-fold] { --ov-fold-guess: 510px; } }
 .bh-tabs { gap: 8px; }
 .bh-tabs a { border-radius: 3px; border-color: transparent; background: color-mix(in srgb, var(--bg-secondary, #121826) 80%, #000); color: var(--text-secondary, #96a7c2); font: 900 15px/1 'OV Brand', 'Nunito', system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
 .bh-tabs a:hover { color: var(--text-primary); border-color: transparent; background: color-mix(in srgb, var(--bg-secondary, #121826) 60%, #000); }

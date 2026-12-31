@@ -5,6 +5,9 @@
  * reader without script or a failed fetch still moves to the same page.
  */
 (function () {
+    // The home's cards are blocks of the shared fold (render/home.js). A tab or a filter Boost swaps in without a load
+    // brings new blocks that nothing watches: they open at once, as everything does on a page that is not folded.
+    document.addEventListener('ov:boost:load', function () { if (window.OVFold) window.OVFold.openAll(); });
     var next = document.querySelector('.bh-next');
     var grid = document.querySelector('.bh-artcards');
     if (!next || !grid || !('IntersectionObserver' in window) || !window.fetch) return;

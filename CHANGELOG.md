@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The home opens faster on a phone.** The home's post cards are blocks of openvibe-shared's fold (docs/fold.md): on a
+  fresh visit a card far below the first screen keeps its place and is drawn when the reader comes near it. They were
+  most of the home's blocked time at 390 px with the processor 4x slower; no card is on the first screen at 390, 768 or
+  1280 px. Every card, title and link stays in the HTML; a reload, an #anchor, Tab, Ctrl+F and printing open them all.
+  `server/render/home.js`, `public/js/blog-index.js`, `public/css/blog.css`; `test/home-fold-chrome.test.js`.
 - **Drafts are written once, also after a restart.** A week's devblog that a restart or deploy interrupted is written by
   the next tick or the owner's retry once its 30-minute reservation is over, instead of answering "already being
   written" for good; a run that comes back late makes no second post. "Write a draft from the notes" claims the notes
