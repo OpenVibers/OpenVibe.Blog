@@ -97,7 +97,7 @@ function blogDashboard({ blog, posts, heads, role, csrf, message, publicUrl, def
     const head = h`<header class="ed-head st-head">
 <a class="ed-back" href="/write">${icon('arrow-left', 14)} All your blogs</a>
 <div class="ed-titlebar"><h1 class="ed-heading">${blog.title}</h1>
-<nav class="ed-tools" aria-label="This blog"><a class="ed-tool" href="${publicUrl}">${icon('eye', 15)}<span>View</span></a>${writer ? h`<a class="ed-tool st-new" href="${base}/new">${icon('plus', 15)}<span>New post</span></a>` : ''}</nav></div>
+<nav class="ed-tools" aria-label="This blog"><a class="ed-tool" href="${publicUrl}">${icon('eye', 15)}<span>View</span></a>${writer ? h`<a class="ed-tool st-new" href="${base}/new">${icon('plus', 15)}<span>New post</span></a>` : ''}${role === 'owner' && blog.kind === 'official' ? h`<a class="ed-tool title-review-link" href="${base}/title-revisions">Review titles</a>` : ''}</nav></div>
 <p class="ed-status"><span>@${blog.handle}</span><span>Your role: ${role}</span>${writer ? h`<span>New posts: ${audienceWords[defaultAudience] || 'Everyone'}</span>` : ''}</p>
 </header>`;
 
@@ -135,6 +135,19 @@ ${shown.length ? h`<ul class="st-posts">${shown.map((p) => {
 ${flash(message)}
 ${nav}
 <section class="st-panel" aria-label="${(tabs.find(([id]) => id === current) || [])[1] || 'Posts'}">${panel}</section></div>`);
+}
+
+function titleRevisionsPage({ blog, rows, csrf, message }) {
+    const base = `/write/@${blog.handle}/title-revisions`;
+    const pending = rows.filter(row => row.draft);
+    const ready = rows.filter(row => !row.waiting);
+    return String(h`<link rel="stylesheet" href="${asset('css/editor.css')}"><div class="st-page title-revisions"><a class="ed-back" href="/write/@${blog.handle}">Back to the blog</a><h1>Review titles</h1>
+${flash(message)}<p>Newest published automatic posts, up to 40. A new title is a draft revision; the published address and text stay as they are. Approval does not publish.</p>
+<h2>Prepare draft titles</h2>
+${ready.length ? h`<form method="post" action="${base}/prepare">${csrfField(csrf)}<ul class="st-posts">${ready.map(row => h`<li><label class="ed-check"><input type="checkbox" name="selected" value="${row.id}:${row.revision}"><span>${row.title}</span></label><label>Proposed title <input name="title_${row.id}" value="${row.proposed || ''}" maxlength="60" type="text"></label></li>`)}</ul><button class="ed-primary">Save selected drafts</button></form>` : h`<p>No posts ready for a new draft.</p>`}
+<h2>Approve draft titles</h2>
+${pending.length ? h`<form method="post" action="${base}/approve">${csrfField(csrf)}<ul class="st-posts">${pending.map(row => h`<li><label class="ed-check"><input type="checkbox" name="selected" value="${row.id}:${row.draft}"><span>${row.title} → ${row.proposed}</span></label><a class="ed-tool" href="/write/posts/${row.id}/preview?revision=${row.draft}">Read revision ${row.draft}</a></li>`)}</ul><button class="ed-primary">Approve selected drafts</button></form><form method="post" action="${base}/approve">${csrfField(csrf)}${pending.map(row => h`<input type="hidden" name="selected" value="${row.id}:${row.draft}">`)}<button class="ed-primary">Approve all ${pending.length} listed drafts</button></form>` : h`<p>No title drafts waiting for approval.</p>`}
+${rows.some(row => row.waiting && !row.draft) ? h`<h2>Left alone</h2><ul>${rows.filter(row => row.waiting && !row.draft).map(row => h`<li>${row.title} — ${row.reviewed ? 'Already reviewed' : 'Another revision waits'}</li>`)}</ul>` : ''}</div>`);
 }
 
 function select(name, options, current) {
@@ -402,7 +415,7 @@ ${m.role !== 'owner' || blog.kind === 'official' ? h`<form method="post" action=
 <button type="submit">Add member</button></form></section>`);
 }
 
-module.exports = { keysPage, keyMade, home, blogDashboard, studioViewQuery, notesPanel, postForm, aiDraftForm, editPage, revisionsPage, settingsPage, gateSummary, patchNotesPanel, voicePage };
+module.exports = { titleRevisionsPage, keysPage, keyMade, home, blogDashboard, studioViewQuery, notesPanel, postForm, aiDraftForm, editPage, revisionsPage, settingsPage, gateSummary, patchNotesPanel, voicePage };
 
 /** The reviewer's panel for a Patch notes draft: the story map, the blockers, the warnings and the checklist. */
 function patchNotesPanel({ post, draft, csrf }) {
