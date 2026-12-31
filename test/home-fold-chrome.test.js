@@ -9,6 +9,7 @@
 //   node test/home-fold-chrome.test.js
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const vm = require('node:vm');
 const h = require('openvibe-shared/browser-harness');
 const { boot } = require('./helpers/boot');
 const chrome = require('./helpers/chrome');
@@ -28,14 +29,59 @@ const STATE = `(() => {
 })()`;
 const WATCH = `(() => { window.__cls = 0;
     new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: 'layout-shift', buffered: true }); })()`;
-// Every frame of a swipe: a folded card that is on the screen.
+// Every frame of a swipe: a folded card that is on the screen, as frame:card@scrollY. The frame is the count: a card
+// still folded while the page stands at one place is one frame each tick, not one place.
 const SAMPLE = `(() => { window.__seen = []; window.__frames = 0; window.__sampling = true;
     const tick = () => { if (!window.__sampling) return; window.__frames++;
-        for (const b of document.querySelectorAll('.bh-artcards > [data-ov-fold]:not([data-ov-open])')) { const r = b.getBoundingClientRect(); if (r.height && r.top < innerHeight && r.bottom > 0) window.__seen.push(b.dataset.ovFold + '@' + Math.round(scrollY)); }
+        for (const b of document.querySelectorAll('.bh-artcards > [data-ov-fold]:not([data-ov-open])')) { const r = b.getBoundingClientRect(); if (r.height && r.top < innerHeight && r.bottom > 0) window.__seen.push(window.__frames + ':' + b.dataset.ovFold + '@' + Math.round(scrollY)); }
         requestAnimationFrame(tick); };
     requestAnimationFrame(tick); })()`;
-const framesWith = (swipe) => new Set(swipe.seen.map((x) => x.split('@')[1])).size;
+const framesWith = (swipe) => new Set(swipe.seen.map((x) => x.split(':')[0])).size;
+const swipeOk = (swipe) => framesWith(swipe) <= 2;
 const allOpen = (s) => s.cards.length > 0 && s.cards.every((c) => c.open && c.shown);
+
+// folded-frame-count: SAMPLE itself, run in a page of stubs with a frame clock this test moves on, counted by the
+// framesWith and swipeOk the swipes below use. A card folded on the screen while the page stands still at y=1200 is
+// one frame per tick (1/2/3 ticks: accept/accept/reject); two folded cards in one tick are one frame.
+const sampled = (ticks) => {
+    let frame = null;
+    const win = { innerHeight: 844, scrollY: 0, requestAnimationFrame: (f) => { frame = f; } };
+    const card = (name) => ({ dataset: { ovFold: name }, open: false, top: 300, getBoundingClientRect() { return { height: 400, top: this.top, bottom: this.top + 400 }; } });
+    const cards = {};
+    win.document = { querySelectorAll: (sel) => {
+        assert.equal(sel, '.bh-artcards > [data-ov-fold]:not([data-ov-open])');
+        return Object.values(cards).filter((c) => !c.open);
+    } };
+    win.window = win;
+    vm.runInNewContext(SAMPLE, win);
+    for (const { y, folded = [] } of ticks) {
+        win.scrollY = y;
+        for (const c of Object.values(cards)) c.open = true;
+        for (const name of folded) (cards[name] = cards[name] || card(name)).open = false;
+        const f = frame; frame = null; f();
+    }
+    win.__sampling = false;
+    return { seen: win.__seen, frames: win.__frames, y: win.scrollY };
+};
+{
+    const still = (n) => Array.from({ length: n }, () => ({ y: 1200, folded: ['post-7'] }));
+    for (const [n, ok] of [[1, true], [2, true], [3, false]]) {
+        const s = sampled(still(n));
+        assert.equal(framesWith(s), n, `folded-frame-count: post-7 folded at y=1200 for ${n} ticks is ${n} frames (${s.seen})`);
+        assert.equal(swipeOk(s), ok, `folded-frame-count: ${n} ticks is ${ok ? 'accepted' : 'rejected'}`);
+    }
+    const ending = sampled([...still(3), { y: 1200 }, { y: 1200 }]);
+    assert.equal(ending.frames, 5);
+    assert.equal(framesWith(ending), 3, `folded-frame-count: 5 frames ending open, folded in 3 (${ending.seen})`);
+    assert.equal(swipeOk(ending), false, 'folded-frame-count: 3 frames with a folded card are rejected');
+    const two = sampled([{ y: 1200, folded: ['post-7', 'post-8'] }]);
+    assert.equal(two.seen.length, 2);
+    assert.equal(framesWith(two), 1, `folded-frame-count: two cards in one tick are one frame (${two.seen})`);
+    const moving = sampled([{ y: 1000, folded: ['post-7'] }, { y: 1400 }, { y: 1800, folded: ['post-9'] }]);
+    assert.equal(framesWith(moving), 2);
+    assert.equal(swipeOk(moving), true, 'folded-frame-count: 2 frames in a moving swipe are accepted');
+    console.log('home-fold-chrome folded-frame-count: ok');
+}
 
 (async () => {
     const t = await boot();
@@ -117,7 +163,7 @@ const allOpen = (s) => s.cards.length > 0 && s.cards.every((c) => c.open && c.sh
                 for (const c of s.cards.filter((x) => x.top < s.vh)) assert.ok(c.open && c.shown, `${where}: ${c.name} on the screen is open`);
                 assert.equal(s.wide, false, `${where}: no sideways scroll`);
                 assert.ok(swipe.frames >= 5 && swipe.y > 1000, `${where}: the swipe ran (${swipe.frames} frames, at ${swipe.y})`);
-                assert.ok(framesWith(swipe) <= 2, `${where}: a hard swipe shows a folded card in two frames at most: ${swipe.seen}`);
+                assert.ok(swipeOk(swipe), `${where}: a hard swipe shows a folded card in two frames at most: ${swipe.seen}`);
                 assert.ok(allOpen(after), `${where}: every card passed is open`);
                 assert.equal(after.wide, false, `${where}: no sideways scroll once open`);
 
@@ -132,7 +178,7 @@ const allOpen = (s) => s.cards.length > 0 && s.cards.every((c) => c.open && c.sh
                 const kept = (next.kept || {})[`w${width}`] || {};
                 assert.ok(next.folding && Object.keys(kept).filter((k) => k.startsWith('post-')).length >= 8, `${where}: the cards' places are kept (${Object.keys(kept)})`);
                 for (const c of next.cards.filter((x) => !x.open && kept[x.name])) assert.ok(Math.abs(c.bottom - c.top - kept[c.name][0]) <= 1, `${where}: folded again, ${c.name} takes its place (${Math.round(c.bottom - c.top)}, ${kept[c.name][0]})`);
-                assert.ok(framesWith(swipe2) <= 2, `${where}: the next visit's swipe shows no folded card either: ${swipe2.seen}`);
+                assert.ok(swipeOk(swipe2), `${where}: the next visit's swipe shows no folded card either: ${swipe2.seen}`);
                 await p.send('Page.reload');
                 await h.eventually(async () => assert.equal(await p.evaluate('document.readyState'), 'complete'), { timeout: 15000 });
                 assert.ok(allOpen(await p.evaluate(STATE)), `${where}: a reload is not folded`);
