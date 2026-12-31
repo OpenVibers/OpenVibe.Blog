@@ -94,18 +94,30 @@ function asPost(item) {
 // A list item as the shared devblog banner or card, carrying its views (render/views.js).
 const heroOf = (item) => views.devblogHero(devblog.hero(asPost(item)), item.post, item.author);
 const cardOf = (item) => views.devblogCard(devblog.card(asPost(item)), item.post, item.author);
-/** The index's newest post, tabs, filter and cards. The pager keeps real page links; a script adds the next page. */
-function indexList({ base = '/', tab = 'latest', q = '', items, pager, empty = 'Nothing published here yet.', bannerAbove = false }) {
+/**
+ * fold (the home's first page): each card is a block of openvibe-shared's fold (docs/fold.md; the head line comes with
+ * shell.page). On a phone the cards cost the home most of its blocked time (12-30, CPU 4x, 390 px: 426 ms blocked, 233 ms
+ * with the cards taken away; their hand-drawn art alone 114 ms) and none is on the first screen at 390, 768 or 1280 px:
+ * they start below the banner and the list's head. A folded card keeps its place and is drawn when it comes near; its
+ * every word and link stays in the HTML. The root names the home's one path, so a page Boost swaps in elsewhere never folds.
+ * Its place before it was ever seen at a width is in blog.css (12-30, the real home: 400 to 520 px tall at 390 and 768 px,
+ * 470 to 560 px at 1280); later visits keep the real one.
+ */
+const foldCard = (li, i) => li.replace(/^<li class="ovdb-card"[^>]*/, (tag) => `${tag} data-ov-fold="post-${i + 1}"`);
+/** The index's newest post, tabs, filter and cards. The pager keeps real page links; a script adds the next page.
+ *  fold: the home's first page, whose cards are blocks of the fold (foldCard). */
+function indexList({ base = '/', tab = 'latest', q = '', items, pager, empty = 'Nothing published here yet.', bannerAbove = false, fold = false }) {
     // The first page's newest post is the featured banner (above the page's pitch on the home, bannerAbove); every
     // other page is cards alone, so a reader who loads the next page in place never misses that page's first post.
     const first = !pager || pager.page === 1;
     const feature = first && !bannerAbove ? items[0] : null;
     const rest = first ? items.slice(1) : items;
+    const folds = fold && first && rest.length > 0;
     return String(h`${indexTabs({ base, tab, q })}${nameFilter({ base, tab, q })}
 ${feature ? raw(`<div class="bh-banner">${heroOf(feature)}</div>`) : (first && !items.length ? h`<p class="empty">${q ? `No post matches “${q}”.` : empty}</p>` : '')}
-${rest.length ? raw(`<ol class="ovdb ovdb-grid bh-artcards">${rest.map(cardOf).join('')}</ol>`) : ''}
+${rest.length ? raw(folds ? `<ol class="ovdb ovdb-grid bh-artcards" data-ov-fold-root="/">${rest.map(cardOf).map(foldCard).join('')}</ol>` : `<ol class="ovdb ovdb-grid bh-artcards">${rest.map(cardOf).join('')}</ol>`) : ''}
 ${raw(ssr.paginationHtml(pager))}
-${pager && pager.next ? h`<p class="bh-more"><a class="bh-next" href="${pager.next.href}">Next page</a></p><script src="/js/blog-index.js" defer></script>` : ''}`);
+${pager && pager.next ? h`<p class="bh-more"><a class="bh-next" href="${pager.next.href}">Next page</a></p>` : ''}${pager && pager.next || folds ? raw('<script src="/js/blog-index.js" defer></script>') : ''}`);
 }
 
 function postCard(item) {
@@ -142,7 +154,7 @@ function homeBody(o) {
 ${blog.description ? h`<p class="sc-lede">${blog.description}</p>` : ''}
 ${feeds.length ? h`<p class="feeds">Follow: ${feeds.map((f, i) => h`${i ? ' · ' : ''}<a href="${f.href}" type="${f.mime}">${f.label}</a>`)}</p>` : ''}
 <p class="feeds">Post from your bot or AI agent: <a href="/docs/api">the Blog API guide</a> and <a href="/write/keys">a key for it</a>.</p>
-${raw(indexList({ base: index.base || '/', tab: index.tab || 'latest', q: index.q || '', items, pager, bannerAbove: Boolean(lead) }))}
+${raw(indexList({ base: index.base || '/', tab: index.tab || 'latest', q: index.q || '', items, pager, bannerAbove: Boolean(lead), fold: true }))}
 <p class="bh-more bh-all"><a href="/@${blog.handle}">Every post, newest first</a></p></section>
 ${pitch}
 ${week.length ? raw(foldBlock({
