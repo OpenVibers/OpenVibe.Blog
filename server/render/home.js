@@ -100,6 +100,8 @@ const cardOf = (item) => views.devblogCard(devblog.card(asPost(item)), item.post
  * with the cards taken away; their hand-drawn art alone 114 ms) and none is on the first screen at 390, 768 or 1280 px:
  * they start below the banner and the list's head. A folded card keeps its place and is drawn when it comes near; its
  * every word and link stays in the HTML. The root names the home's one path, so a page Boost swaps in elsewhere never folds.
+ * Its place before it was ever seen at a width is in blog.css (12-30, the real home: 400 to 520 px tall at 390 and 768 px,
+ * 470 to 560 px at 1280); later visits keep the real one.
  */
 const foldCard = (li, i) => li.replace(/^<li class="ovdb-card"[^>]*/, (tag) => `${tag} data-ov-fold="post-${i + 1}"`);
 /** The index's newest post, tabs, filter and cards. The pager keeps real page links; a script adds the next page.

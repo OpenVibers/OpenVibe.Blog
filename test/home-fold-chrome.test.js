@@ -77,6 +77,15 @@ const allOpen = (s) => s.cards.length > 0 && s.cards.every((c) => c.open && c.sh
         await new Promise((ok) => plain.listen(0, '127.0.0.1', ok));
         const folded = `${t.base}/`, unfolded = `http://127.0.0.1:${plain.address().port}/`;
         b = await chrome.start();
+        // Both pages are measured against a warm server. Its first requests are slow (12-30: each shared file 0.5 to 1.4 s,
+        // then 20 to 50 ms), so the page measured first was drawn in pieces as its files came, and the hero shifted as the
+        // late ones landed: 0.076 at 390 px with the CI runner's fonts (DejaVu), for the unfolded page measured first as for
+        // the folded one, and 0 for either measured second. That shift was the cold server's, not the fold's. One visit to
+        // each first, in contexts of their own (no place kept, no cache shared).
+        for (const url of [folded, unfolded]) {
+            const w = await h.openPage(b, await b.newContext(), { width: 390, height: 844, block: ['https://*'] });
+            try { await w.goto(url, { maxMs: 20000 }); } finally { await w.close(); }
+        }
 
         for (const width of [390, 768, 1280]) {
             const where = `${width}px`, height = width < 700 ? 844 : 900;

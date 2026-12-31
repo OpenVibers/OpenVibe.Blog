@@ -288,8 +288,7 @@ html[data-theme-mode=light] .ovdb-sec-panel blockquote strong:only-child { color
 /* The words under a recording sit in the player's own card: no second box behind them. */
 .ovdb-sec-panel .ov-audio .ov-audio-words { background: none; }
 .bh-artcards.ovdb-grid { margin-top: 8px; }
-/* The home's cards are blocks of the shared fold (render/home.js): the place one takes before it was ever seen at this
-   width (12-30, the real home: 400 to 520 px tall at 390 and 768 px, 470 to 560 px at 1280). Later visits keep the real one. */
+/* The home's cards, blocks of the fold: their place before first seen at a width (render/home.js). */
 .bh-artcards > [data-ov-fold] { --ov-fold-guess: 450px; }
 @media (min-width: 1000px) { .bh-artcards > [data-ov-fold] { --ov-fold-guess: 510px; } }
 .bh-tabs { gap: 8px; }
