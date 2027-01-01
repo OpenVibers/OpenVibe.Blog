@@ -238,21 +238,23 @@ async function createApp(opts = {}) {
     // address as the id, so a post came twice beside its publish event.
     {
         // One post of the list whose person said no to AI training makes the answer say noai, noimageai, the same as the
-        // post and the blog's feeds (domain/ai-training.js signal). No post is left out. The shared list keeps only its
-        // own item fields, so the answer is the header for now. One source per request: list() is given no response.
+        // post and the blog's feeds, and that post's own item carries train: false (domain/ai-training.js mark), as the
+        // API's lists do. No post is left out. The shared list keeps only its own item fields today, so the header is
+        // still the only signal on the wire until Shared passes train through and Network's reader takes it per item;
+        // the mark is given either way, so neither waits on this site. One source per request: list() is given no response.
         const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
         app.get(FEED_PATH, (req, res, next) => createFeedSource({ site: 'blog', siteName: 'Blog', origin: publication.abs('/'), list: async ({ limit }) => {
             const rows = await posts.listPublicFeed(limit);
             // Never re-read the live taxonomy after selecting public rows; that could mix two saves.
             const items = await reading.listItems(rows, { includeTerms: false });
-            await aiTraining.signal(res, items.map((i) => i.post));
-            return items.map((i) => ({
+            const entries = items.map((i) => ({
                 id: i.post.id, type: 'post', kind: 'update', title: i.rev.fields.title, text: i.rev.fields.summary || '',
                 url: publication.abs(i.url), picture: (i.art && i.art.url) || null,
                 actor: i.author ? { subject: i.post.author_subject, name: i.author.name } : null,
                 ...(i.post.feed_topics.length ? { topics: i.post.feed_topics } : {}),
                 at: new Date(Number(i.post.first_published_at || i.post.published_at)).toISOString(),
             }));
+            return (await aiTraining.mark(res, entries, items.map((i) => i.post))).entries;
         } })(req, res).catch(next));
     }
 
