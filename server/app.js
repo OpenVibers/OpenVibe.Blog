@@ -254,7 +254,9 @@ async function createApp(opts = {}) {
                 ...(i.post.feed_topics.length ? { topics: i.post.feed_topics } : {}),
                 at: new Date(Number(i.post.first_published_at || i.post.published_at)).toISOString(),
             }));
-            return (await aiTraining.mark(res, entries, items.map((i) => i.post))).entries;
+            // The people of the revision each card was read from (shown), not of whatever is published by now: a
+            // republish between listItems and here must not drop a guest byline the served card still holds.
+            return (await aiTraining.mark(res, entries, items.map((i) => i.post), { shown: new Map(items.map((i) => [i.post.id, i.rev])) })).entries;
         } })(req, res).catch(next));
     }
 
