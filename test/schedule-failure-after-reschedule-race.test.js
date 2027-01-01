@@ -25,9 +25,17 @@ async function main() {
     const read = (handle, id) => handle.prepare('SELECT * FROM blog_posts WHERE id = ?').get(id);
     // The person cancels (state would go to draft) and schedules again (new pending job, state
     // scheduled again): the net committed row is scheduled at the newer time, with the new job pending.
-    const reschedule = () => {
-        editor.prepare("UPDATE blog_posts SET state = 'scheduled', updated_at = ? WHERE id = ?").run(20, 'race');
-        editor.prepare("INSERT INTO blog_schedule_jobs VALUES ('new-job', 'race', 'pending')").run();
+    // Both writes are awaited: a write the transaction does not await runs on the pool after it has
+    // ended (openvibe-sdk/db), so it would not be the committed change the stale failure must see.
+    const reschedule = async () => {
+        await editor.prepare("UPDATE blog_posts SET state = 'scheduled', updated_at = ? WHERE id = ?").run(20, 'race');
+        await editor.prepare("INSERT INTO blog_schedule_jobs VALUES ('new-job', 'race', 'pending')").run();
+    };
+    // Before the stale failure goes on: the reschedule has committed, row and new job both.
+    const rescheduled = async () => {
+        const row = await read(db, 'race');
+        const job = await db.prepare('SELECT status FROM blog_schedule_jobs WHERE id = ?').get('new-job');
+        assert.deepEqual([row.state, Number(row.updated_at), job && job.status], ['scheduled', 20, 'pending'], 'the cancel and new schedule committed before the stale failure resumes');
     };
 
     let failedJob = { id: 'old-job', entityId: 'race', action: 'publish', revision: null, runAt: null, attempts: 5, lastError: 'fixture refusal' };
@@ -67,6 +75,7 @@ async function main() {
             try {
                 await Promise.race([ready, failed]);
                 await editor.tx(reschedule); // cancel + schedule again commits first
+                await rescheduled();
             } finally {
                 proceed();
                 await failed;
@@ -74,7 +83,8 @@ async function main() {
         } else {
             const old = await read(db, 'race');
             assert.equal(old.state, 'scheduled');
-            reschedule();
+            await reschedule();
+            await rescheduled();
             heldRead = async () => old;
             await posts.runScheduled('fixture');
         }
