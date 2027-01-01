@@ -962,8 +962,14 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             });
             for (const job of summary.failed) {
                 await store.tx(async () => {
-                    const post = await q.byId.get(job.entityId);
-                    if (post && post.state === 'scheduled') await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ? AND state = 'scheduled'").run(store.now(), post.id);
+                    // Locked like every other state change: a cancel and a new schedule either committed before this
+                    // read or wait for it (their schedule then re-reads the row and sets 'scheduled' itself). State
+                    // alone cannot tell a stale reset from a live one: cancelled and scheduled again, the post is
+                    // 'scheduled' again for the new job, and drafting it would show a draft that publishes anyway.
+                    // Reset only when the failed job is still the current one: no other job pending or running.
+                    const post = await lockedPost(job.entityId);
+                    const superseded = post && await db.prepare(`SELECT id FROM ${JOBS} WHERE entity_id = ? AND status IN ('pending', 'running') AND id <> ? LIMIT 1`).get(post.id, String(job.id));
+                    if (post && post.state === 'scheduled' && !superseded) await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ? AND state = 'scheduled'").run(store.now(), post.id);
                     await outbox.emit({
                         event_type: 'blog.schedule.failed', actor: { type: 'service', id: 'blog' }, visibility: 'internal', priority: 'important',
                         subject: { type: 'post', id: job.entityId, ...(job.revision ? { revision: job.revision } : {}) },
