@@ -4,8 +4,8 @@
 // card, title and link is there, the list is the fold's root for / only, each card a block, and nothing above the cards
 // is one. In real Chrome at 390 (touch), 768 and 1280: a fresh visit folds the cards far below and opens what is on the
 // screen; a hard swipe to the bottom shows a folded card in two frames at most; the page shifts no more at the load
-// than the same page unfolded and never scrolls sideways; the next visit keeps the cards' places; a reload, an #anchor,
-// Tab and a tab Boost swaps in open everything.
+// than the same page unfolded (scrollbars hidden) and never scrolls sideways; the next visit keeps the cards' places;
+// a reload, an #anchor, Tab and a tab Boost swaps in open everything.
 //   node test/home-fold-chrome.test.js
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -138,6 +138,11 @@ const sampled = (ticks) => {
             const tab = async () => {
                 const p = await h.openPage(b, await b.newContext(), { width, height, block: ['https://*'] });
                 if (width < 700) await p.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+                // Scrollbars take no room, as on a phone. A page the browser draws before the rest of its HTML has come
+                // (a loaded machine: the CI runner, 01-01) is shorter than the window, so its scrollbar comes later and moves
+                // the whole column 5 px: 0.006 at 1280 on whichever page was drawn early, the folded one there (0 unfolded).
+                // That shift is the early draw's, not the fold's; the fold's own still shows on every load.
+                await p.send('Emulation.setScrollbarsHidden', { hidden: true });
                 await p.send('Page.addScriptToEvaluateOnNewDocument', { source: WATCH });
                 return p;
             };
