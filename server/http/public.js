@@ -598,7 +598,8 @@ function createPublicRoutes(ctx) {
             }),
             // After body (properties run in order): the article's JSON-LD names the terms the body linked.
             jsonLd: preview ? [] : [withMentions(reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt }), termLinks), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
-            styles: ['kit.css'],
+            // Code's look only on a post that has code; openvibe-shared's navbar brings its script by the same mark.
+            get styles() { return /<(?:figure|code) class="ovc/.test(String(this.body)) ? ['kit.css', 'ov-code.css'] : ['kit.css']; },
         }, { cacheable });
     }
 

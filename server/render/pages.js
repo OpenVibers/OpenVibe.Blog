@@ -285,7 +285,7 @@ function postPage(o) {
     const newer = (a, b) => (Number(a.position) || 0) - (Number(b.position) || 0) || (Number(b.id) - Number(a.id)) || String(b.id).localeCompare(String(a.id));
     const cover = attachments.filter((a) => a.role === 'cover' && !a.broken).sort(newer);
     const gallery = attachments.filter((a) => a.role === 'gallery');
-    const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true });
+    const rendered = renderBody(rev.content, attachments, { ...(o.bodyOptions || { urlFor, rel }), separateHero: true, code: true });
     // Term links, only when the public page asks (o.terms): Devblog's banner is plain text, so it links the body alone.
     if (o.terms) linkHeroBody(o.terms, rendered, !isDevblogPost(o));
     const heroId = rendered.hero && rendered.hero.attrs && typeof rendered.hero.attrs.art === 'string' ? rendered.hero.attrs.art : null;

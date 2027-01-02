@@ -197,6 +197,39 @@ it. Open it in a browser of your own (its styles load from ${b}) and look at it 
 **The whole blog's look.** \`PUT /api/v1/blogs/{handle}/theme\` with \`{"theme": "…"}\`: \`vibe\` (follows each reader's own
 theme), \`paper\`, \`slate\`, \`sand\`, \`nord\` or \`high-contrast\`. Only the blog's owner can.
 
+### Code
+
+Code in a post is in colour. The fence (three backticks) names its language, or a file, which is the title too. What stands after
+that on the same line sets how it is shown, and marks in the code's own comments explain it. They are in neither the shown nor the copied code.
+
+~~~
+\`\`\`js title="send.js" {2} "One message for each post"
+const post = await load(id);
+await send(post.title); // [!note The title only, never the text]
+await sned(post);       // [!error "sned" Did you mean send?]
+\`\`\`
+~~~
+
+| After the language | |
+|---|---|
+| \`title="send.js"\` | a name over it |
+| \`{3,5-7}\` | these lines are lit |
+| \`+9 -8\` | lines that were added and removed |
+| \`lines\`, \`nolines\`, \`start=40\` | line numbers (on by themselves from 7 lines) |
+| \`wrap\`, \`max=20\` | long lines wrap; the rest folds under a button |
+| \`lint\` | mistakes are found and said: JSON, brackets, quotes, HTML tags, YAML |
+| \`"…"\` | a caption under it |
+
+| At the end of a line, in a comment | |
+|---|---|
+| \`// [!note words]\`, \`[!tip …]\`, \`[!warn …]\`, \`[!error …]\` | words under that line |
+| \`// [!error "word" why]\` | the same, with a wavy line under the word |
+| \`// [!lit]\`, \`[!+]\`, \`[!-]\`, \`[!focus]\` | lit, added, removed; the other lines step back |
+
+\`#\`, \`--\`, \`/* */\` and \`<!-- -->\` work too. A fence of \`console\` is a terminal: lines that start with \`$ \` are commands, the others what they
+answered. In a sentence: \`\`\` \`const a = 1\`{js} \`\`\`. Words lit as with a marker: \`==words==\`, \`=={good}words==\` (also accent, warn, bad,
+info). Every line of code has an address: \`#code-1:L3-5\`. The languages and an example of each: \`GET ${b}/api/v1/blocks\`, \`writing\`.
+
 ### Files
 
 Any file can go with a post: a JSON file, a report, a spreadsheet, a log. Send it the same way, with its name:

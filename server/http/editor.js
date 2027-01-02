@@ -524,7 +524,7 @@ function createEditorRoutes(ctx) {
                     }
                 }
             }
-            const rendered = blockRender.renderBody(markdown, attachments, { urlFor, rel: 'noopener', headingShift: 1 });
+            const rendered = blockRender.renderBody(markdown, attachments, { urlFor, rel: 'noopener', headingShift: 1, code: true });
             res.json({ ok: true, html: rendered.html, sections: rendered.sections });
         } catch (err) { next(err); }
     });
