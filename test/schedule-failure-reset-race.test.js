@@ -30,7 +30,8 @@ async function main() {
         store: {
             db: {
                 prepare(sql) {
-                    if (sql === 'SELECT * FROM blog_posts WHERE id = ?') return { get: id => heldRead(id) };
+                    if (sql === 'SELECT * FROM blog_posts WHERE id = ?' || sql === 'SELECT * FROM blog_posts WHERE id = ? FOR UPDATE') return { get: id => heldRead(id) };
+                    if (/FROM unused/.test(sql)) return { get: () => null, all: () => [], run: unused };
                     if (/^UPDATE blog_posts SET state = 'draft', updated_at = \? WHERE id = \?/.test(sql)) return db.prepare(sql);
                     return { get: unused, all: unused, run: unused };
                 },
