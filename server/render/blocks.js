@@ -115,6 +115,8 @@ function heroOf(tree) {
  *     person,           (subject) → { name, url }   (a section's byline)
  *     patchNotes,       (from, to) → [ { site, commits } ]   (the folded list)
  *     headingShift,     how far the Markdown headings move
+ *     code,             true on a page: code in colour with its title, notes and marks (openvibe-shared/ov-code); feeds and JSON
+ *                       keep the plain pre > code
  *   })
  */
 function renderBody(content, attachments = [], options = {}) {
@@ -138,7 +140,8 @@ function renderBody(content, attachments = [], options = {}) {
     };
 
     // A media line in the prose is an attachment of the post: the same figure the Markdown path drew.
-    const renderText = (value, opts) => {
+    const renderText = (value, given) => {
+        const opts = { ...given, code: options.code === true };
         const parts = String(value).split(new RegExp(MEDIA_LINE.source, 'm'));
         if (parts.length === 1) return renderProse(value, opts);
         let out = '';

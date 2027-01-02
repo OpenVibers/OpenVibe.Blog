@@ -416,7 +416,7 @@ function createEditorRoutes(ctx) {
         const b = formInput(req.body);
         const styleId = String(b.style || 'any');
         const head = await posts.head(post);
-        const pics = (await posts.attachments(post)).filter((a) => a.role !== 'cover' && !a.broken);
+        const pics = (await posts.attachments(post)).filter((a) => a.role !== 'cover' && a.role !== 'file' && !a.broken);
         const r = await ctx.covers.make(req.viewer, post, { title: head.fields.title, dek: head.fields.summary || '', site: head.fields.site || '',
             shot: pics.length ? { mediaId: pics[0].mediaId } : null, styleId: COVER_STYLES.some((x) => x.id === styleId) ? styleId : 'any' });
         const said = r && r.mediaId ? (r.art === 'ai' ? `New cover made${r.style ? ` (${r.style})` : ''}.` : 'The art had writing in it, so OpenVibe drew its own background. Try another style.') : 'No new cover was made.';
@@ -524,7 +524,7 @@ function createEditorRoutes(ctx) {
                     }
                 }
             }
-            const rendered = blockRender.renderBody(markdown, attachments, { urlFor, rel: 'noopener', headingShift: 1 });
+            const rendered = blockRender.renderBody(markdown, attachments, { urlFor, rel: 'noopener', headingShift: 1, code: true });
             res.json({ ok: true, html: rendered.html, sections: rendered.sections });
         } catch (err) { next(err); }
     });

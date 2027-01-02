@@ -36,8 +36,8 @@ const KINDS = {
 // ── A post without a look: byte for byte as before looks (asset versions aside, they follow the files) ──
 const BEFORE = {
     'article-short': '8b7dd8cd8b64aaa465f080e4e0001dbb684f07d92ca130f655e9ea9a4cfcd192',
-    'article-long': 'de993885c60c17eef189173877bdf77f8bd16a638c1db9560b5fb0075d8939d1',
-    'article-draft-members': '3b9532c042151e7b937cd39b0b9a4817893b36178a9e58ca1d60074c6dcda2f9',
+    'article-long': 'ab46c126f882576baf9e0c95098ae4d2f83237e0c05603b54e5193ba693aeedc',   // 2027-01-02: its code is in colour; nothing else changed
+    'article-draft-members': 'd9e13f156939f6a4e35bc71983cb3816e57610040636f40e41f0331f15d64d5c',   // the same
     'official-devblog': 'cfbb46f34f3168000129f5e2f4e9e7b50b45d14313b35dea7106f9e7a00070d4',
     'official-article': 'f15d3de6840aaa5fd62cce4d0c30d83d41111b8a79df3a6045c3cfcbdb5d974a',
     'member-devblog-art': 'db8cd50a2c83ccdda10336f657df5e7ddd7d012e21fbf7e00e6d7f4217b1597e',

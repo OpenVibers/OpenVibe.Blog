@@ -365,3 +365,5 @@ html[data-theme-mode=light] .ovdb-sec-panel blockquote strong:only-child { color
 .bl-views-chip:has(> :empty) { display: none; }
 .ovdb-hero-go > .bl-views-chip { margin-left: 10px; vertical-align: middle; }
 :is(.meta, .byline) > .bl-views:not(:empty)::before { content: '·'; margin-left: .3em; }
+/* In a line of words the count is words: no plate, which ov-small-actions.css gives every count on a surface of its own. */
+:is(.meta, .byline) > .bl-views.ov-view-count.ov-view-count.ov-view-count.ov-view-count { min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; }

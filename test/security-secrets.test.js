@@ -109,7 +109,7 @@ const PROBES = ['/api/health', '/api/ready', '/api/nope', '/nope/nope', '/.env',
     await check('every write route, broken and well-formed, anonymous and as the author: no sentinel in the answer', async () => {
         const writers = { anonymous: null, author: people.author };
         for (const writes of [{ body: '{"broken": ', headers: { 'content-type': 'application/json' } }, { body: wellFormed }]) {
-            for (let i = 0; i < 36; i++) pool.push(await newPost(`Crawl Fixture ${i}`));
+            for (let i = 0; i < 40; i++) pool.push(await newPost(`Crawl Fixture ${i}`));
             own.clear();
             const report = await walk(t, { writes, identities: writers, secrets: SECRETS, fixtures: { params: writeIds } });
             clean(report);
