@@ -253,7 +253,10 @@ const shelfFiles = (attachments) => attachments.filter((a) => a && a.role === 'f
 function shelfHtml(files, urlFor, where) {
     if (!files.length) return '';
     return String(h`<section class="look-shelf" data-look-shelf="${where}" data-files="${files.map((a) => a.mediaId).join(' ')}" aria-label="Files"><h2>Files <span>${files.length}</span></h2>
-<ul>${files.map((a) => h`<li data-media-id="${a.mediaId}"><a href="${urlFor(a.mediaId) || '#'}">${a.caption || a.alt || a.mediaId}</a></li>`)}</ul></section>`);
+<ul>${files.map((a) => (a.opening
+        // Not open to this post's readers yet (domain/file-visibility.js): its name and why, no link to nothing.
+        ? h`<li data-media-id="${a.mediaId}" data-file-state="${a.opening}"><span class="look-shelf-wait">${a.caption || a.alt || a.mediaId} <small role="status">${a.opening === 'closed' ? 'Not available' : 'On its way'}</small></span></li>`
+        : h`<li data-media-id="${a.mediaId}"><a href="${urlFor(a.mediaId) || '#'}">${a.caption || a.alt || a.mediaId}</a></li>`))}</ul></section>`);
 }
 /** The report's facts: what a reader wants to know before the text. */
 function lookFacts({ post, rev, minutes, sections, files }) {

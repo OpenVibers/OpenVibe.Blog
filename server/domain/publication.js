@@ -74,7 +74,7 @@ function disclosure(rec, kinds = { person: null, ai_editor: null }) {
 /** Readable by everyone: published and public. The post's Community thread is shown only then. */
 const openToAll = (p) => Boolean(p && p.state === 'published' && p.visibility === 'public');
 
-function createPublication({ store, config, outbox, indexnow, community = null, log = console }) {
+function createPublication({ store, config, outbox, indexnow, community = null, log = console, files = null }) {
     const { db } = store;
     const blogById = db.prepare('SELECT * FROM blogs WHERE id = ?');
     const membersOf = db.prepare('SELECT subject FROM blog_memberships WHERE blog_id = ? ORDER BY subject');
@@ -250,6 +250,16 @@ function createPublication({ store, config, outbox, indexnow, community = null, 
     }
 
     /**
+     * A post's files follow who may read it (domain/file-visibility.js): queued in the change's own transaction when that
+     * changes, so a publish never waits for Media and a post taken back never leaves its files open.
+     */
+    async function queueFiles(before, postOrId) {
+        if (!files) return;
+        const post = typeof postOrId === 'string' ? await db.prepare('SELECT id, state, visibility FROM blog_posts WHERE id = ?').get(postOrId) : postOrId;
+        if (post && (!before || files.visibilityFor(before) !== files.visibilityFor(post))) await files.queuePost(post.id);
+    }
+
+    /**
      * Emit the product event for a transition (blog.post.published|updated|unpublished|deleted),
      * and re-sync Search. Inside the caller's transaction, after the row changed.
      */
@@ -278,6 +288,7 @@ function createPublication({ store, config, outbox, indexnow, community = null, 
         // AI at work (item 172): inside the caller's transaction, so the receipt commits with the change.
         if (activity) await recordActivity(before, post, blog, { quiet });
         if (community && before && openToAll(before) !== openToAll(after)) db.afterCommit(() => { syncThread(post.id); });
+        await queueFiles(before, post);
         const indexChanged = await syncIndex(blog, post, { traceparent });
         // A review can make a published page indexable without changing its publication state.
         // A withdrawal may nominate only the URL that was formerly eligible, not a new private path.
@@ -297,7 +308,7 @@ function createPublication({ store, config, outbox, indexnow, community = null, 
         POLICY, OWNER, GATE_VISIBILITY,
         blogPath, postPath, postUrl, abs, feedId,
         gateFacts, needsReview, canPublish, approvedReview, disclosure,
-        decide, visibleRevision, documentFor, syncIndex, beforeChange, afterChange, recordActivity, authorshipOf, reviewOf, reviewsOf, termsOf,
+        decide, visibleRevision, documentFor, syncIndex, beforeChange, afterChange, recordActivity, queueFiles, authorshipOf, reviewOf, reviewsOf, termsOf,
     };
 }
 

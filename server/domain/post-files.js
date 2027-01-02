@@ -7,12 +7,13 @@
  * What the reader finds (e-mail addresses, IPs, phone and card numbers) is said as what, how many and where, never a
  * value. Such a file is refused until its writer says what to do: cover=1 keeps the original private and attaches a
  * copy with them covered; allow_personal=1 takes it as it is. Keys and tokens are refused always, and so are programs.
- * A file of a post nobody else can read yet stays private in Media.
+ * A file of a post nobody else can read yet stays private in Media, and opens and closes with the post after that.
  * A picture sent here is the same as one sent to /images: made ready for the web, without what a camera wrote into it.
  */
 const files = require('openvibe-shared/files');
 const { ApiError } = require('../http/errors');
 const { attr } = require('./post-images');
+const { visibilityFor } = require('./file-visibility');
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const SIZES = ['card', 'open', 'chip'];
@@ -35,11 +36,8 @@ function said(findings) {
 const nameOf = (s) => String(s == null ? '' : s).split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f"{}<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
 const yes = (v) => v === true || v === '1' || v === 'true' || v === 'on';
 
-function createPostFiles({ posts, access, store, upload = null, images = null, reader = files }) {
+function createPostFiles({ posts, access, store, upload = null, images = null, reader = files, visibility: follow = null }) {
     const on = Boolean(upload);
-
-    /** Kept where a reader of the post may read it: public only while everyone may read the post. */
-    const visibilityFor = (post) => (post.state === 'published' && (post.visibility === 'public' || post.visibility === 'unlisted') ? 'public' : 'private');
 
     async function keep(bytes, model, name, post, visibility, metadata) {
         const obj = await upload(bytes, { mimeType: model.mime || 'application/octet-stream', filename: name, visibility, metadata: { kind: 'post-file', post: post.id, ...metadata } });
@@ -86,6 +84,8 @@ function createPostFiles({ posts, access, store, upload = null, images = null, r
         }
         const mediaId = await keep(kept, view, file, post, visibility, original ? { role: 'covered', original } : {});
         const attachment = await posts.attach(viewer, post, { mediaId, role: 'file', alt: heading || file, caption: under || null }, { read: true });
+        // From here the file follows its post (domain/file-visibility.js), also when the post changed while it was kept.
+        if (follow) await follow.kept(mediaId, visibility);
         const attrs = [`src="${mediaId}"`, shown !== 'card' ? `size="${shown}"` : '', heading ? `title="${heading}"` : '', under ? `caption="${under}"` : ''].filter(Boolean).join(' ');
         return {
             file: { media_id: mediaId, name: file, kind: view.kind, mime: view.mime, bytes: kept.length, title: view.title || null, facts: view.facts || [],

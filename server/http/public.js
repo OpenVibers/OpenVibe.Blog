@@ -45,7 +45,7 @@ const cursorOf = (req) => {
 };
 
 function createPublicRoutes(ctx) {
-    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing, aiTraining, terms } = ctx;
+    const { config, store, blogs, posts, publication, reading, people, community, media, access, entitlements, viewers, limits, desks, sharing, aiTraining, terms, fileVisibility } = ctx;
     const changelog = ctx.changelog || null;
     const homeData = ctx.home || createHome({ store });
     const router = express.Router();
@@ -510,7 +510,10 @@ function createPublicRoutes(ctx) {
         const decision = preview ? await publication.decide(blog, post, rev, { state: 'draft' }) : await publication.decide(blog, post, rev);
         const person = await people.one(post.author_subject);
         const { tags, categories } = await reading.termsView(post, blog);
-        const attachments = await store.attachments.list(post.id);
+        // A file Media has not opened yet for this post's readers says so instead of linking to nothing (domain/file-visibility.js).
+        const listed = await store.attachments.list(post.id);
+        const fileStates = fileVisibility && !preview ? await fileVisibility.stateOf(post, listed.filter((a) => a.role === 'file').map((a) => a.mediaId)) : new Map();
+        const attachments = listed.map((a) => (a.role === 'file' && fileStates.has(a.mediaId) ? { ...a, opening: fileStates.get(a.mediaId) } : a));
         const citations = await store.citations.forRevision(post.id, rev.number);
         const rec = publication.authorshipOf(rev);
         const kinds = await publication.reviewsOf(post, rev);
@@ -600,7 +603,7 @@ function createPublicRoutes(ctx) {
             jsonLd: preview ? [] : [withMentions(reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt }), termLinks), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
             // Code's look only on a post that has code; openvibe-shared's navbar brings its script by the same mark.
             get styles() { return /<(?:figure|code) class="ovc/.test(String(this.body)) ? ['kit.css', 'ov-code.css'] : ['kit.css']; },
-        }, { cacheable });
+        }, { cacheable: cacheable && !fileStates.size });
     }
 
     /**
