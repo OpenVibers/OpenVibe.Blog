@@ -252,11 +252,14 @@ ${pick('', 'Usual', "The blog's own")}${Object.entries(looks.PRESETS).map(([k, p
  * (HTML form="post-form" ties them to it), so the page works without JavaScript.
  * (12-10, the owner: "this interface is garbage and needs a complete overhaul redesign".)
  */
-function postForm({ blog, post, head, terms, series, csrf, message, action, baseUrl = 'https://openvibe.blog', defaultVisibility = 'public', split = false }) {
+function postForm({ blog, post, head, terms, series, csrf, message, action, baseUrl = 'https://openvibe.blog', defaultVisibility = 'public', split = false, ask = false }) {
     const f = head ? head.fields : {};
     const vis = post ? post.visibility : defaultVisibility;
     const owned = split ? ' form="post-form"' : '';
     const own = raw(owned);
+    // The text is the network's writing surface (openvibe-shared ov-write, drawn by the form kit, 2027-01-02): the post as it
+    // will look while it is written, its / menu with the blocks of /api/v1/blocks, and Ask Vibe (data-ask) when AI is on.
+    // The textarea stays its source and what the form sends; without script it is the text area it always was.
     const main = h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
 <link rel="stylesheet" href="${asset('css/blocks.css')}"><link rel="stylesheet" href="/shared/ov-code.css">
 <link rel="stylesheet" href="${asset('css/editor.css')}">
@@ -267,15 +270,15 @@ ${head ? h`<input type="hidden" name="expectedRevision" value="${head.number}">`
 <label for="title">Title</label><input id="title" name="title" maxlength="200" required value="${f.title || ''}" class="ed-title-input">
 <label for="summary">Summary <span class="meta">shown in lists, feeds and link previews</span></label><input id="summary" name="summary" maxlength="500" value="${f.summary || ''}">
 <label for="body">Text</label>
-<div class="ov-editor" data-ov-editor data-post="${post ? post.id : ''}" data-csrf="${csrf}" data-preview="/write/preview" data-image="/write/make-image" data-find="/write/find-images">
+<div class="ov-editor" data-ov-editor data-post="${post ? post.id : ''}" data-csrf="${csrf}" data-preview="/write/preview" data-image="/write/make-image" data-find="/write/find-images"${ask ? h` data-ask="/write/@${blog.handle}/ask"` : ''}>
 <div class="ov-editor-bar">
-<button type="button" class="ov-editor-btn" data-ov-insert aria-expanded="false">Insert a block <kbd>/</kbd></button>
+<button type="button" class="ov-editor-btn" data-ov-insert aria-expanded="false">Insert a block</button>
 <button type="button" class="ov-editor-btn" data-ov-outline aria-pressed="false">Outline</button>
-<span class="ov-editor-hint">Markdown. Type “/” at the start of a line for blocks; drag the outline to reorder.</span>
+<span class="ov-editor-hint">A block's form has its preview and pictures.</span>
 </div>
 <div class="ov-editor-panel" data-ov-panel hidden></div>
 <div class="ov-editor-outline" data-ov-outline-panel hidden></div>
-<textarea id="body" name="body" rows="22">${head ? head.content : ''}</textarea>
+<textarea id="body" name="body" rows="22" data-ov="write" data-blocks="/api/v1/blocks" data-preview="/write/preview" placeholder="Write here">${head ? head.content : ''}</textarea>
 </div>
 <script src="${asset('js/blog-editor.js')}" defer></script>
 ${split ? '' : raw(settingsFields())}

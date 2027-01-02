@@ -1,10 +1,12 @@
 'use strict';
 /**
  * The editor's block inserter (stage B1). Progressive enhancement only: the form is a plain textarea
- * that saves without this file. Here it gets
+ * that saves without this file. The form kit draws that textarea as the network's writing surface
+ * (openvibe-shared ov-write: the post as it will look, its own "/" menu, the bar over a selection);
+ * this file hands it Ask Vibe, and adds what the surface does not do yet:
  *
- *   - a "/" menu: type "/" at the start of a line, or press the toolbar button;
- *   - a form per block, with a live preview rendered by the server's own renderer (/write/preview);
+ *   - "Insert a block": a form per block, with a live preview rendered by the server's own renderer
+ *     (/write/preview); on a plain textarea (the form kit off) "/" at the start of a line opens it too;
  *   - drag to reorder the top-level blocks in the outline;
  *   - picture search through the shared image task (Commons and Openverse, stored in Media);
  *   - "Make an image", the image task through OpenVibe.AI (/write/make-image).
@@ -27,6 +29,7 @@
     var PREVIEW = root.getAttribute('data-preview') || '/write/preview';
     var IMAGE = root.getAttribute('data-image') || '/write/make-image';
     var FIND = root.getAttribute('data-find') || '/write/find-images';
+    var ASK = root.getAttribute('data-ask') || '';
 
     var BLOCKS = [
         { type: 'hero', label: 'Hero banner', hint: 'The post’s title art, kicker and teaser, as a banner at the top.', body: true, bodyDefault: '# Name of the update\nOne or two sentences that say what this is, and why it matters.', fields: [{ n: 'art', l: 'Art (Media id med_…)', ph: 'med_…' }, { n: 'kicker', l: 'Kicker', ph: 'Devblog' }, { n: 'date', l: 'Date', type: 'date' }] },
@@ -50,6 +53,41 @@
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     };
 
+    // ── The writing surface (openvibe-shared ov-write) ───────
+    // Drawn by the form kit, it keeps the textarea as its hidden source. Ask Vibe is the Blog's call (/write/@handle/ask,
+    // OpenVibe.AI on the writer's allowance, its own budget); without data-ask the surface shows no Vibe button.
+    var drawn = function () { return window.OVWrite ? window.OVWrite.get(ta) : null; };
+    if (ASK) {
+        var host = { ask: function (q) {
+            var body = new URLSearchParams({ _csrf: CSRF, text: q.text, how: q.how });
+            return fetch(ASK, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: body.toString() })
+                .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) {
+                    if (!r.ok || !d || typeof d.text !== 'string') throw new Error((d && d.detail) || 'Vibe could not answer.');
+                    return d.text;
+                }); });
+        } };
+        ta.addEventListener('ov-write-ready', function (e) { e.detail.use(host); });
+        if (drawn()) drawn().use(host);
+    }
+    // Where the caret last stood: the surface remembers it, so a block goes in there as a paste of its words, one step of the
+    // surface's history of its own. A surface never written in takes the block at the end.
+    var surface = null;
+    root.addEventListener('focusin', function (e) {
+        if (e.target.isContentEditable && e.target.getAttribute('role') === 'textbox') surface = e.target;
+    });
+    function intoSurface(text) {
+        if (surface && surface.isConnected) {
+            var words = new DataTransfer();
+            words.setData('text/plain', '\n' + text + '\n');
+            surface.dispatchEvent(new ClipboardEvent('paste', { clipboardData: words, bubbles: true, cancelable: true }));
+        } else {
+            var v = ta.value;
+            ta.value = v + (v && !/\n$/.test(v) ? '\n\n' : '') + text + '\n';
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        drawn().focus();
+    }
+
     // ── The textarea ────────────────────────────────────────
     function replaceSelection(text) {
         var s = ta.selectionStart;
@@ -62,6 +100,7 @@
         ta.dispatchEvent(new Event('input', { bubbles: true }));
     }
     function insertBlock(text) {
+        if (drawn()) return intoSurface(text);
         var s = ta.selectionStart;
         var e = ta.selectionEnd;
         var before = ta.value.slice(0, s);
@@ -74,14 +113,14 @@
 
     // ── Building a directive ────────────────────────────────
     function build(spec, values) {
-        var attrs = '';
+        var attrs = [];
         spec.fields.forEach(function (f) {
             var v = values[f.n];
-            if (f.type === 'checkbox') { if (v) attrs += ' ' + f.n; return; }
+            if (f.type === 'checkbox') { if (v) attrs.push(f.n); return; }
             if (v == null || String(v).trim() === '') return;
-            attrs += ' ' + f.n + '="' + String(v).trim().replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+            attrs.push(f.n + '="' + String(v).trim().replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"');
         });
-        var open = ':::' + spec.type + (attrs ? '{' + attrs + '}' : '');
+        var open = ':::' + spec.type + (attrs.length ? '{' + attrs.join(' ') + '}' : '');
         if (!spec.body) return open + ':::';
         var text = String(values._body == null ? (spec.bodyDefault || '') : values._body).replace(/\s+$/, '');
         return open + '\n' + text + '\n:::';
@@ -414,6 +453,7 @@
     var menuTimer = null;
     function maybeMenu() {
         clearTimeout(menuTimer);
+        if (drawn()) return;   // the surface's own "/" menu: one way to do it
         menuTimer = setTimeout(function () {
             var m = slashMatch();
             if (m) { if (!menuOpen || m.q !== menuQuery) showMenu(m.q); }

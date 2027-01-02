@@ -36,6 +36,16 @@ const { boot, check, done } = require('./helpers/boot');
     const savedHere = (p) => c.until(p, "/[?&]saved=/.test(location.search) && document.readyState === 'complete'", { why: 'the page came back saved' });
     const bodyValue = (p) => p.evaluate("document.querySelector('#body').value");
     const PICTURE = { css: '[data-ov-choice]', text: 'Picture' };
+    // The text is the network's writing surface (openvibe-shared ov-write); its textarea is the hidden source. Words are
+    // typed in the surface, and a block's form opens from Insert a block (the surface's own "/" writes a block as text).
+    const SURFACE = '.ov-editor [role="textbox"]';
+    // As c.type did in the textarea: the words typed over everything that was there.
+    const write = async (p, text, finger) => {
+        await c.press(p, SURFACE, { touch: finger });
+        await p.evaluate(`getSelection().selectAllChildren(document.querySelector(${JSON.stringify(SURFACE)}))`);
+        await c.insert(p, text);
+    };
+    const pictureForm = async (p, finger) => { await c.press(p, '[data-ov-insert]', { touch: finger }); await c.press(p, PICTURE, { touch: finger }); };
     const textOf = (p, sel) => p.evaluate(`(document.querySelector(${JSON.stringify(sel)}) || {}).innerText || ''`);
     const eventuallyText = (p, sel, re) => c.until(p, `${re}.test((document.querySelector(${JSON.stringify(sel)}) || {}).innerText || '')`, { why: `${sel} says ${re}` });
 
@@ -76,7 +86,7 @@ const { boot, check, done } = require('./helpers/boot');
             try {
                 await check(`the writing area stays clear on ${label}, ${skin}`, async () => {
                     const geometry = await p.evaluate(`(() => {
-                        const el = document.querySelector('#body');
+                        const el = document.querySelector('.ov-editor .ovw');
                         el.focus({ preventScroll: true });
                         window.scrollTo(0, scrollY + el.getBoundingClientRect().top - innerHeight + 120);
                         const text = el.getBoundingClientRect(), save = document.querySelector('.ed-save').getBoundingClientRect();
@@ -91,8 +101,8 @@ const { boot, check, done } = require('./helpers/boot');
                 });
                 await check(`choosing a Commons picture previews that image before save on ${label}, ${skin}`, async () => {
                     assert.strictEqual(await p.evaluate("document.documentElement.getAttribute('data-ov-trying')"), skin);
-                    await c.type(p, '#body', 'Normal body edit.\n/picture', { touch: opts.touch });
-                    await c.click(p, PICTURE);
+                    await write(p, 'Normal body edit.', opts.touch);
+                    await pictureForm(p, opts.touch);
                     await eventuallyText(p, '[data-ov-preview]', /Find a picture or paste a Media id/);
                     await c.click(p, '[data-ov-search]');
                     await c.type(p, '[data-ov-searchform] input', 'workbench');
@@ -112,7 +122,7 @@ const { boot, check, done } = require('./helpers/boot');
                     assert.strictEqual(picture.alt, fixture.alt);
                     assert.match(await textOf(p, '[data-ov-preview]'), /Workshop.*Fixture, CC BY-SA/s);
                     await c.click(p, 'button[aria-label="Close preview"]');
-                    assert.strictEqual(await p.evaluate("document.querySelector('#body') === document.activeElement"), true);
+                    assert.strictEqual(await p.evaluate(`document.querySelector(${JSON.stringify(SURFACE)}) === document.activeElement`), true, 'the writing has the focus again');
                     await c.press(p, '.ed-save .ed-primary', { touch: opts.touch });
                     await savedHere(p);
                     assert.match(await bodyValue(p), /Normal body edit/);
@@ -127,8 +137,8 @@ const { boot, check, done } = require('./helpers/boot');
             await check(`Enter on a button of an empty Picture form does what the button says, and leaves the draft alone, on ${label}`, async () => {
                 const p = await editor(opts);
                 try {
-                    await c.type(p, '#body', 'Kept as typed.\n/picture', { touch: opts.touch });
-                    await c.click(p, PICTURE);
+                    await write(p, 'Kept as typed.', opts.touch);
+                    await pictureForm(p, opts.touch);
                     const before = await bodyValue(p);
                     await c.until(p, "document.querySelector('[data-ov-search]')", { why: 'Find a picture' });
                     await p.evaluate("document.querySelector('[data-ov-search]').focus()");
@@ -138,8 +148,7 @@ const { boot, check, done } = require('./helpers/boot');
                     await c.until(p, "document.querySelector('[data-ov-searchform] input[name=\"q\"]')", { timeout: 5000, why: 'the search opened' });
                     // Enter in a field of the form still inserts the block, as before.
                     await c.click(p, '[data-ov-close]');
-                    await c.type(p, '#body', 'Kept as typed.\n/picture', { touch: opts.touch });
-                    await c.click(p, PICTURE);
+                    await pictureForm(p, opts.touch);
                     await c.type(p, '[data-ov-form] input[name="src"]', fixture.mediaId);
                     await c.key(p, 'Enter');
                     assert.strictEqual((await bodyValue(p)).split(fixture.mediaId).length, 2, 'Enter in the Media id field inserts one figure');
@@ -156,10 +165,8 @@ const { boot, check, done } = require('./helpers/boot');
                 assert.ok(Math.abs((note.y + note.height / 2) - (button.y + button.height / 2)) < 4, `the note and the button share one row (note y ${Math.round(note.y)}, button y ${Math.round(button.y)})`);
                 assert.ok(button.height >= 44, 'the button stays a full tap target');
                 assert.strictEqual(await p.evaluate('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
-                await c.tap(p, 'textarea[name="body"]');
-                await c.key(p, 'End');
-                await c.key(p, 'Enter');
-                await c.insert(p, '/picture');
+                await c.tap(p, SURFACE);
+                await c.tap(p, '[data-ov-insert]');
                 await c.tap(p, PICTURE, { timeout: 5000 });
                 const preview = '[data-ov-preview]';
                 // "Later" is when the page has gone quiet: longer than the preview's 350 ms wait, nothing on the wire.

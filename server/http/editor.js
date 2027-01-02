@@ -9,6 +9,7 @@
  *   GET  /write/@:handle                     the blog's posts (drafts included)
  *   GET  /write/@:handle/new, POST …/new     a new draft
  *   POST /write/@:handle/ai-draft             a new draft written by OpenVibe.AI (blog.draft_post)
+ *   POST /write/@:handle/ask                  Ask Vibe: selected words shorter or corrected ({ text }), nothing saved
  *   GET  /write/posts/:id, POST …            edit (a new revision; 412 when someone saved first)
  *   POST /write/posts/:id/{publish,schedule,unschedule,unpublish,delete,review,revert}
  *   POST /write/posts/:id/media, …/media/:aid/remove
@@ -149,6 +150,7 @@ function createEditorRoutes(ctx) {
     router.post('/start', B('blog.blog.create'));
     router.post('/@:handle/devblog', B('blog.post.ai_draft'));
     router.post('/@:handle/ai-draft', B('blog.post.ai_draft'));
+    router.post('/@:handle/ask', B('blog.post.ai_edit'));
     router.post('/@:handle/new', B('blog.post.create'));
     router.post('/@:handle/settings', B('blog.blog.configure'));
     router.post('/@:handle/title-revisions/prepare', B('blog.post.update'));
@@ -287,7 +289,7 @@ function createEditorRoutes(ctx) {
         if (!blog || !await access.canWrite(store, req.viewer, blog, 'create')) return notFound(req, res);
         const aiForm = ctx.aiDrafts && ctx.aiDrafts.enabled ? editor.aiDraftForm({ blog, csrf: csrf(req) }) : '';
         const defaultVisibility = sharing ? await sharing.defaultOf(req.viewer.subject, 'post') : 'public';
-        page(req, res, 'New post', `<p><a href="/write/@${esc(blog.handle)}">${glyphs.svg('arrow-left', { size: 14 })} ${esc(blog.title)}</a></p><h1>New post</h1>${aiForm}${editor.postForm({ blog, post: null, head: null, terms: {}, series: null, csrf: csrf(req), action: `/write/@${blog.handle}/new`, defaultVisibility })}`);
+        page(req, res, 'New post', `<p><a href="/write/@${esc(blog.handle)}">${glyphs.svg('arrow-left', { size: 14 })} ${esc(blog.title)}</a></p><h1>New post</h1>${aiForm}${editor.postForm({ blog, post: null, head: null, terms: {}, series: null, csrf: csrf(req), action: `/write/@${blog.handle}/new`, defaultVisibility, ask: Boolean(aiForm) })}`);
     }));
 
     // Feed your blog (12-13, plan §11b B3): keep notes and links; write a draft from what is waiting; remove one.
@@ -442,7 +444,7 @@ function createEditorRoutes(ctx) {
             shortLink: access.isStaff(req.viewer) && ctx.shortLinks ? await ctx.shortLinks.forPost(post.id) : undefined,
             canDelete: await access.canWrite(store, req.viewer, blog, 'delete', post),
             coverStyles: blog.kind === 'official' && ctx.covers && ctx.covers.enabled && await access.canWrite(store, req.viewer, blog, 'edit', post) ? COVER_STYLES : null,
-            form: editor.postForm({ blog, post, head, terms, series: await blogs.seriesById(post.series_id), csrf: csrf(req), message: flashOf(req), action: `/write/posts/${post.id}`, baseUrl: config.baseUrl, split: true }),
+            form: editor.postForm({ blog, post, head, terms, series: await blogs.seriesById(post.series_id), csrf: csrf(req), message: flashOf(req), action: `/write/posts/${post.id}`, baseUrl: config.baseUrl, split: true, ask: Boolean(ctx.aiDrafts && ctx.aiDrafts.enabled) }),
         });
         page(req, res, `Edit: ${head.fields.title}`, body);
     }));
@@ -549,6 +551,21 @@ function createEditorRoutes(ctx) {
             if (!ctx.aiDrafts || !ctx.aiDrafts.imageEnabled) return res.status(503).json({ code: 'ai.not_configured', detail: 'OpenVibe.AI has no image task on this server yet.' });
             const out = await ctx.aiDrafts.image(req.viewer, await blogs.official(), formInput(req.body), { traceparent: req.ov && req.ov.traceparent });
             res.json(out);
+        } catch (err) {
+            const e = asApiError(err);
+            if (e && e.status >= 400 && e.status < 500) return res.status(e.status).json({ code: e.code, detail: e.message });
+            next(err);
+        }
+    });
+
+    // Ask Vibe in the writing surface: the selected words shorter or corrected, answered as { text } for the editor to place.
+    router.post('/@:handle/ask', async (req, res, next) => {
+        try {
+            const blog = await blogFor(req);
+            if (!blog) return res.status(404).json({ code: 'blog.not_found', detail: 'No such blog.' });
+            if (!ctx.aiDrafts || !ctx.aiDrafts.enabled) return res.status(503).json({ code: 'ai.not_configured', detail: 'Vibe is not available on this server yet.' });
+            const b = formInput(req.body);
+            res.json(await ctx.aiDrafts.rewrite(req.viewer, blog, { text: b.text, how: b.how }, { traceparent: req.ov && req.ov.traceparent }));
         } catch (err) {
             const e = asApiError(err);
             if (e && e.status >= 400 && e.status < 500) return res.status(e.status).json({ code: e.code, detail: e.message });

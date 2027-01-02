@@ -179,6 +179,37 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
         }
     }
 
+    /**
+     * Ask Vibe in the writing surface (openvibe-shared ov-write, 2027-01-02): the words a writer selected, shorter or
+     * corrected, through the same blog.draft_post workflow a draft uses, on the writer's own allowance. Nothing is saved
+     * here: the answer takes the selection's place in the editor, where the writer reads it, keeps it or undoes it.
+     * The passage fits the workflow's brief (4000) with the instruction; the answer may not grow past three times it.
+     */
+    const quick = createAiClient({ baseUrl: config.aiUrl, tokenClient, fetch: fetchImpl, timeoutMs: 90 * 1000 });
+    async function rewrite(viewer, blog, input = {}, { traceparent } = {}) {
+        if (!viewer || !viewer.subject) throw new ApiError(401, 'subject.required', 'Sign in to ask Vibe');
+        if (!await access.canWrite(store, viewer, blog, 'create')) throw new ApiError(403, 'blog.forbidden', 'You cannot write on this blog');
+        const how = REWRITE[input.how] ? input.how : null;
+        if (!how) throw new ApiError(422, 'ai_edit.how', 'Ask for shorter or correct');
+        const text = String(input.text == null ? '' : input.text);
+        const words = text.trim();
+        if (!words) throw new ApiError(422, 'ai_edit.text_required', 'Select the words first');
+        if (words.length > REWRITE_MAX) throw new ApiError(422, 'ai_edit.too_long', `Select at most ${REWRITE_MAX} characters`);
+        let r;
+        try {
+            r = await quick.run('blog.draft_post', { topic: REWRITE[how].topic, brief: `${REWRITE[how].brief}\n\n${words}` }, {
+                onBehalfOf: { type: 'user', id: viewer.subject }, target: { service: 'blog', type: 'blog', id: String(blog.id) }, traceparent,
+            });
+        } catch (err) {
+            if (err instanceof AiRunError) throw new ApiError(err.status || 502, err.code, err.message);
+            throw err;
+        }
+        const out = String((r.output && r.output.body_markdown) || '').trim();
+        if (!out || out.length > words.length * 3 + 200) throw new ApiError(422, 'ai_edit.empty', 'Vibe did not answer with the words');
+        // The selection's own edges stay: a passage chosen with its line break keeps it.
+        return { text: /^\s*/.exec(text)[0] + out + /\s*$/.exec(text)[0], runId: r.runId };
+    }
+
     // Publishing 1.6's client handles polling/provenance; add the choices task to this workflow's request.
     const devblogClient = createAiClient({ baseUrl: config.aiUrl, tokenClient, fetch: (url, options) => {
         if (options.method === 'POST' && options.body) {
@@ -190,7 +221,14 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
     async function devblog(viewer, blog, input, options = {}) {
         return devblogClient.run('content.devblog', input, { ...options, onBehalfOf: { type: 'user', id: viewer.subject }, target: { service: 'blog', type: 'blog', id: String(blog.id) } });
     }
-    return { devblog, enabled: ai.enabled, imageEnabled: ai.enabled, draft, rawDraft, image, findImages };
+    return { devblog, enabled: ai.enabled, imageEnabled: ai.enabled, draft, rawDraft, image, findImages, rewrite };
 }
+
+const REWRITE_MAX = 3000;
+const KEEP = 'Keep its meaning, facts, names, links, Markdown and language, and the writer\'s voice. Answer in body_markdown with the passage alone: no title, no preface, no notes.';
+const REWRITE = {
+    shorter: { topic: 'Make this passage shorter', brief: `Rewrite the passage below shorter. ${KEEP}` },
+    correct: { topic: 'Correct this passage', brief: `Correct the spelling, grammar and punctuation of the passage below and change nothing else. ${KEEP}` },
+};
 
 module.exports = { createAiDrafts };

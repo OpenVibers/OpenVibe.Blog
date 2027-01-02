@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **A post looks like itself while it is written.** The editor's text is the network's writing surface (openvibe-shared
+  v4.611.0 ov-write, drawn by the form kit): headings large, bold bold, links as links, lists, quotes, code in colour and
+  blocks framed, the line with the caret showing its marks; a bar over a selection; "/" at a line's start lists the blocks
+  of `/api/v1/blocks`; undo is one history. The textarea stays the source and what the form sends, and without script it is
+  the text area it was. **Ask Vibe** (shorten, correct) is `POST /write/@:handle/ask`: the selected words through
+  OpenVibe.AI's `blog.draft_post` on the writer's own allowance, at most 3000 characters, nothing saved, its own budget
+  (`blog.post.ai_edit`, 10 a minute, 120 an hour), offered only when AI is configured. Insert a block keeps each block's
+  form, preview, Find a picture and Make an image, and puts the block where the caret stood, as one undo step; the Blog's own
+  "/" menu opens only on a plain text area. Its attributes no longer start with a space (`{value="43"}`).
+  `test/editor-write-surface-chrome.test.js`, `test/editor-ask-vibe.test.js`.
 - **Code in a post is in colour.** A fence takes a title, lit, added and removed lines, numbers, wrap, a fold, a check for
   mistakes and a caption after its language; marks in the code's own comments put words under a line or a wavy line under a
   word. A terminal, code in a sentence (`` `const a = 1`{js} ``), words lit as with a marker (`==words==`). Copy gives the clean

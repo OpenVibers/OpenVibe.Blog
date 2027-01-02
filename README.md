@@ -439,6 +439,7 @@ Each grant is `[client, capability, audience]`:
 | Members-only posts through OpenVibe.VIP: the owner, resource and default gate are sent; members read; strangers, signed-out readers and a VIP outage get the teaser and join link, and the body is absent from pages, `.json`, API, feeds, sitemaps, Search and product events; a cached yes ends within the TTL and at once on `vip.membership.changed`. | `test/members-vip.test.js` |
 | A deleted Media object yields an explicit broken-asset state in the page, JSON, feed and editor, and an outage is not a deletion. | `test/slug-media.test.js` |
 | Useful without JavaScript: write, edit, publish, comment and configure with forms only. Form tokens, the 412 message and Community threads referenced, never copied. | `test/nojs-editor.test.js` |
+| The post's text is the network's writing surface (openvibe-shared ov-write): written from nothing at 390 and 1280, dark and light, it looks like the post (headings, bold, links, lists, quotes, blocks), the textarea keeps and sends exactly what was typed, "/" lists the blocks of `/api/v1/blocks`, a block's form goes in at the caret as one undo step, and the 412 message still comes. Ask Vibe (shorter, correct) runs on the writer's allowance, saves nothing and has its own budget. | `test/editor-write-surface-chrome.test.js`, `test/editor-ask-vibe.test.js` |
 | Capability-guarded service tokens, X-OV-Subject membership, AI drafts that need a person's review, and problem+json with request ids. | `test/api-ai.test.js` |
 | The seed post, readiness, release, robots, llms.txt and the sitemap index. | `test/seed-ops.test.js` |
 | The contract proposals are valid against the released schemas and match the code. | `test/contracts.test.js` |
@@ -544,6 +545,7 @@ one budget.
 | Post create (`POST /blogs/:handle/posts`, `/write/@:handle/new`) | 30 / 300 |
 | Post edit and revert (`PATCH /posts/:id`, `/revert`, `/write/posts/:id`) | 30 / 600 |
 | AI draft (`…/posts/ai-draft`, `/write/@:handle/ai-draft`: an OpenVibe.AI run) | 5 / 30 |
+| Ask Vibe in the editor (`/write/@:handle/ask`: selected words shorter or corrected) | 10 / 120 |
 | Publish, schedule, unschedule, unpublish, reviews | 30 / 300 |
 | Delete | 30 / 300 |
 | Media attach and remove | 20 / 200 |
@@ -599,6 +601,6 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 <!-- versions:start -->
 - openvibe-contracts: v0.527.0
 - openvibe-sdk: v0.274.0
-- openvibe-shared: v4.610.0
+- openvibe-shared: v4.611.0
 - openvibe-publishing: v1.22.0
 <!-- versions:end -->
