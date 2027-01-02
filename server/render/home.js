@@ -8,6 +8,7 @@ const ssr = require('openvibe-publishing/ssr');
 const showcase = require('openvibe-shared/showcase');
 const catalog = require('../desks/catalog');
 // The devblog look (openvibe-shared/devblog, 4.348.0): the same banner, cards and title art every site and bot uses.
+const covers = require('../domain/covers');
 const devblog = require('openvibe-shared/devblog');
 
 const { html: h, raw } = ssr;
@@ -87,7 +88,7 @@ function asPost(item) {
         title: fields.title, url, date: post.first_published_at || post.published_at,
         summary: fields.summary || ssr.markdownToText(rev.content, 240),
         category: cat ? { name: cat.name, url: cat.url } : { name: post.series_id || /patch notes/i.test(fields.title || '') ? 'Devblog' : (blog && blog.kind === 'member' ? 'Community' : 'News') },
-        image: art ? art.url : null, site: fields.site || null, art: fields.art || null,
+        image: art ? art.url : null, ...covers.forCard(fields.cover), site: fields.site || null, art: fields.art || null,
         author: author ? { name: author.name, url: author.url } : null,
     };
 }

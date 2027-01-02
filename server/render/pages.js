@@ -34,6 +34,7 @@ function askButton(shareUrl, post, rev) {
 // The devblog look (openvibe-shared/devblog, 4.348.0): a post as its title art and its parts over their pictures.
 const devblog = require('openvibe-shared/devblog');
 const looks = require('../domain/looks');
+const covers = require('../domain/covers');
 
 const { html: h, raw, escapeHtml: esc } = ssr;
 const { markAttr } = require('./name-mark');
@@ -333,7 +334,7 @@ ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
 ${disclosure ? h`<p class="disclosure" role="note">${disclosure.long}</p>` : ''}
 ${raw(side ? side.fold : toc ? contentsFold(toc) : '')}
-${raw(heroHtml || !opening ? '' : (heroArt ? `<figure class="post-hero-art" data-media-id="${esc(heroArt)}"><img src="${esc(urlFor(heroArt))}" alt="" loading="eager" decoding="async"></figure>` : cover.map((a) => figureHtml(a, { urlFor })).join('')))}
+${raw(heroHtml || !opening ? '' : (heroArt ? `<figure class="post-hero-art" data-media-id="${esc(heroArt)}"${covers.figureAttrs(rev.fields.cover)}><img src="${esc(urlFor(heroArt))}" alt="" loading="eager" decoding="async"></figure>` : cover.map((a) => figureHtml(a, { urlFor }).replace(/^<figure/, () => '<figure' + covers.figureAttrs(rev.fields.cover))).join('')))}
 </header>
 <div class="post-body">${raw(body.html)}</div>
 ${raw(shelf && !side ? shelf : '')}${raw(gallery.length ? `<div class="gallery">${gallery.map((a) => figureHtml(a, { urlFor })).join('')}</div>` : '')}
@@ -429,7 +430,7 @@ function devblogPostPage(o, parts) {
     // The devblog preset takes the look's accent as its hue, and its shelf.
     const art = look && look.accent != null ? { ...(fields.art || {}), hue: look.accent } : fields.art || null;
     const shelf = look && look.shelf !== 'none' ? shelfHtml(shelfFiles(o.attachments || []), urlFor, 'end') : '';
-    const card = { title: fields.title, summary: teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art };
+    const card = { title: fields.title, summary: teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, ...covers.forCard(fields.cover), site: fields.site || null, art };
     // Keep the date in the devblog hero's metadata row, but use only our timestamp there.
     const meta = '<p class="ovdb-hero-meta">';
     const header = devblog.postHead({ ...card, date: null, image: leadCover ? null : card.image });
@@ -440,7 +441,7 @@ function devblogPostPage(o, parts) {
 <link rel="stylesheet" href="${asset('css/blocks.css')}">${look ? h`<link rel="stylesheet" href="${asset('css/looks.css')}">` : ''}${raw(audioPlayer([intro && intro.html, ...sections.map((s) => s.html)].join('')))}
 <article class="post post-devblog${look ? ' look look-devblog' : ''}" data-post-id="${post.id}" data-revision="${rev.number}">
 ${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp) + postCount(post, o)) : header)}
-${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}
+${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"${raw(covers.figureAttrs(fields.cover))}><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}
 ${intro && intro.html ? raw(`<section class="ovdb ovdb-sec ovdb-intro" style="--ovdb-h:${card.art && card.art.hue != null ? Number(card.art.hue) : devblog.hueFor(card.site || card.title)}"><div class="ovdb-sec-in"><div class="ovdb-sec-panel">${intro.html}</div></div></section>`) : ''}
 ${raw(sections.map((s) => devblog.section({ heading: s.heading, id: s.id, html: s.html, image: s.image || image, author: sectionAuthor(s) }, card)).join(''))}
 <div class="post-devblog-foot">

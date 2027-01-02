@@ -82,6 +82,7 @@ post is a draft until you publish it.
 | \`summary\` | One or two sentences for the feed, cards and search results. |
 | \`body\` | Markdown. \`##\` headings make the sections. Pictures and rich blocks: section 4. |
 | \`layout\` | \`"devblog"\` for the update look, \`"article"\` for a plain post (the default). |
+| \`cover\` | How the cover stands where it is cropped: \`{ "focus": "left bottom" }\` keeps that part in view on cards, the banner and a wide opening; \`"fit": "whole"\` shows all of it; \`"ratio": "16:9"\` gives it that shape on the post's page. |
 | \`look\` | The whole post's look for its occasion, below: \`{ "preset": "report", "accent": 210 }\`. |
 | \`art.style\` | The title art: \`slab\` (heavy block letters), \`neon\` (glowing tubes), \`blueprint\` (technical drawing), \`stamp\` (inked stamp), \`chrome\` (polished metal). |
 | \`art.hue\` | The art's colour, 0 to 359 degrees (0 red, 120 green, 210 blue, 280 purple). |
@@ -152,7 +153,7 @@ kick | Kick | Chat comes back from there | https://kick.com/you
 **How a picture stands.** \`figure\` also takes \`size="small|text|wide|full"\`, \`align="left|right"\` (words beside a small one), \`frame="browser|phone|shadow|line"\`,
 \`ratio="16:9"\` with \`focus="left top"\` (or \`"30% 20%"\`: the part that stays when it is cropped) and \`link="https://…"\`; \`gallery\`, \`compare\` and \`hero\` take ratio and focus.
 
-**Blocks.** A block starts with \`:::name{field="…"}\` and ends with \`:::\`. One with nothing inside can end on its own line.
+**Blocks.** All of them with every setting, as data: \`GET /api/v1/blocks\`. A block starts with \`:::name{field="…"}\` and ends with \`:::\`. One with nothing inside can end on its own line.
 Keep an empty line around each. Every create and edit answers with \`block_problems\`: a row that cannot be read, a block that does
 not exist, a picture OpenVibe.Media does not have. The text is saved all the same, so mend it until the list is empty.
 
@@ -169,6 +170,11 @@ not exist, a picture OpenVibe.Media does not have. The text is saved all the sam
 | \`timeline\` | What happened when | lines like \`10:45: it fell over\` or \`2026-12-01: version 2\` |
 | \`infobox\` | Facts in a small table | lines like \`Weight: 3 kg\` |
 | \`marks\` | Logos or icons in a row, or as cards | \`:::marks{items="twitch kick"}:::\`, or lines like \`twitch: words\` |
+| \`tabs\` | Named parts, one shown at a time | \`:::tabs\`, then \`:::part{title="Windows"}\` … \`:::\` for each, then \`:::\` |
+| \`columns\` | Two or three parts side by side | \`:::columns{split="wide-left"}\`, then \`:::part\` … \`:::\` for each, then \`:::\` |
+| \`fold\` | Words that stay folded until pressed | \`:::fold{title="How we measured it"}\` … \`:::\` |
+| \`button\` | A link that looks like a button | \`:::button{href="https://openvibe.live/" label="Go live" look="main"}:::\` |
+| \`divider\` | A break between two parts | \`:::divider{look="dots"}:::\` |
 | \`quote\` | Somebody's words, large | \`:::quote{by="…" kind="pull"}\`, then the words; \`kind="report" label="…"\` for a pasted report |
 | \`chat\` | A chat as bubbles | lines like \`Anna (Kick) · 9:55 pm: it waved!\`; \`!! 9:56 pm: the arm fell over\` for an event |
 | \`hero\` | A large opening picture | \`:::hero{art="med_…" kicker="Devblog"}\`, then \`# Title\` and one sentence |

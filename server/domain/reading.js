@@ -152,7 +152,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
             blog: { id: blog.id, handle: blog.handle, title: blog.title, url: publication.abs(blogPath(blog)) },
             title: rev.fields.title,
             summary: rev.fields.summary || null,
-            art: rev.fields.art ?? null, layout: rev.fields.layout ?? null, look: rev.fields.look ?? null, site: rev.fields.site ?? null,
+            art: rev.fields.art ?? null, layout: rev.fields.layout ?? null, look: rev.fields.look ?? null, cover: rev.fields.cover ?? null, site: rev.fields.site ?? null,
             body_markdown: rev.content,
             revision: rev.number,
             state: post.state,

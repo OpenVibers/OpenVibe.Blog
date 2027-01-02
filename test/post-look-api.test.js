@@ -20,8 +20,9 @@ const read = (r, status) => { assert.equal(r.status, status, r.text); return r.j
 
         await check('every hand-letter scene round-trips in writer and published answers', async () => {
             for (const [scene, sc] of Object.entries(SCENES)) {
-                const needed = Object.keys(sc.slots).find(k => sc.slots[k].needed);
-                const want = { layout: 'devblog', site: 'Look test', art: { scene, words: { [needed]: 'Hello world' }, hue: 40 } };
+                // Every line the scene needs (a boarding pass needs three), each within its length.
+                const words = Object.fromEntries(Object.keys(sc.slots).filter(k => sc.slots[k].needed).map(k => [k, 'Hello world'.slice(0, sc.slots[k].max)]));
+                const want = { layout: 'devblog', site: 'Look test', art: { scene, words, hue: 40 } };
                 const made = await create('Look ' + scene, want);
                 assert.deepEqual(look(made.post), want, scene + ' POST');
                 assert.equal(made.post.revision, made.revision);

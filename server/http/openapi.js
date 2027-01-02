@@ -172,6 +172,9 @@ const PRESENTATION = {
             ...Object.fromEntries(Object.entries(looks.CHOICES).map(([k, list]) => [k, nullable('string', { enum: [...list, null] })])),
             contents: nullable('boolean', { description: 'true: a contents list from one section on; false: none' }), numbers: nullable('boolean', { description: 'Numbered sections' }),
         } },
+    cover: { type: ['object', 'null'], description: 'How the cover stands: PATCH changes only what it names, a setting sent as null goes back, null clears it', properties: {
+        focus: nullable('string', { description: 'The part that stays in view where the cover is cropped: left, right, top, bottom, left bottom … or 30% 80%' }),
+        fit: nullable('string', { enum: ['crop', 'whole', null], description: 'whole shows all of it' }), ratio: nullable('string', { description: 'Its shape on the post\'s own page, such as 16:9 or 21:9' }) } },
     site: nullable('string', { maxLength: 64, description: 'The site or bot the post is about; it picks the post\'s colour when art.hue is not set' }),
     sections: arrayOf({ type: 'object', properties: { heading: str({ maxLength: 200 }), author: { type: 'object', properties: { name: str({ maxLength: 80 }), url: str({ maxLength: 2048 }), avatar: str({ maxLength: 2048 }) } } } }),
 };
@@ -242,7 +245,7 @@ route('get', '/blogs/{handle}/feed', {
 route('get', '/posts/{id}', {
     operationId: 'getPost', summary: 'One post', tags: ['posts'], security: ANONYMOUS,
     parameters: [POST, query('format', { type: 'string', enum: ['blocks'] }, 'blocks: the body parsed as blocks, without the Markdown')],
-    description: 'blog.post.read. A member sees the full post; a reader of a members-only post gets 403 with a teaser. art, layout, look and site describe the returned revision (null if unset). For a writer the post carries the blocks next to the Markdown; ?format=blocks answers with the blocks alone.',
+    description: 'blog.post.read. A member sees the full post; a reader of a members-only post gets 403 with a teaser. art, layout, look, cover and site describe the returned revision (null if unset). For a writer the post carries the blocks next to the Markdown; ?format=blocks answers with the blocks alone.',
     responses: { 200: json('The post', { type: 'object', properties: { post: ref('Post'), blocks: { type: 'object' } } }), 403: problem, ...errors([400, 404, 429]) },
 });
 route('patch', '/posts/{id}', {
@@ -349,6 +352,11 @@ route('post', '/posts/{id}/attachments', {
     } }),
     responses: { 201: json('The attachment', { type: 'object', properties: { attachment: { type: 'object' } } }), ...errors() },
 });
+route('get', '/blocks', {
+    operationId: 'listBlocks', summary: 'Every block a post may hold, with its settings and an example', tags: ['posts'], security: [], parameters: [],
+    description: 'What to write into a post\'s body: each block\'s name, what it is for, whether it takes words or rows, its settings (type, choices, default) and an example that works as it stands.',
+    responses: { 200: json('The blocks and the inline elements', { type: 'object', properties: { blocks: arrayOf({ type: 'object', properties: { name: str(), title: str(), about: str(), body: str({ enum: ['none', 'rows', 'words'] }), settings: { type: 'object' }, example: str() } }), inline: { type: 'object' }, guide: str() } }), ...errors([429]) },
+});
 route('get', '/icons', {
     operationId: 'findIcons', summary: 'The icons and logos a post\'s words may hold', tags: ['posts'], security: [], parameters: [query('q', str({ maxLength: 64 }), 'What it is called; empty for every name')],
     description: 'Our own icons (openvibe.design/icons), brands and AI apps. `use` is what to write into the text.',
@@ -424,7 +432,7 @@ function openapi() {
                     state: { type: 'string', enum: ['draft', 'scheduled', 'published', 'unpublished', 'deleted'] },
                     visibility: { type: 'string', enum: ['public', 'unlisted', 'members', 'private'] },
                     author_subject: nullable('string'), title: nullable('string'), summary: nullable('string'),
-                    art: PRESENTATION.art, layout: PRESENTATION.layout, look: PRESENTATION.look, site: PRESENTATION.site,
+                    art: PRESENTATION.art, layout: PRESENTATION.layout, look: PRESENTATION.look, cover: PRESENTATION.cover, site: PRESENTATION.site,
                     revision: nullable('integer'), published_revision: nullable('integer'),
                     first_published_at: nullable('string', { format: 'date-time' }), published_at: nullable('string', { format: 'date-time' }),
                     tags: arrayOf(str()), categories: arrayOf(str()),
