@@ -349,6 +349,12 @@ route('post', '/posts/{id}/attachments', {
     } }),
     responses: { 201: json('The attachment', { type: 'object', properties: { attachment: { type: 'object' } } }), ...errors() },
 });
+route('get', '/icons', {
+    operationId: 'findIcons', summary: 'The icons and logos a post\'s words may hold', tags: ['posts'], security: [], parameters: [query('q', str({ maxLength: 64 }), 'What it is called; empty for every name')],
+    description: 'Our own icons (openvibe.design/icons), brands and AI apps. `use` is what to write into the text.',
+    responses: { 200: json('The icons nearest to q, or every name by set', { type: 'object', properties: { q: str(), icons: arrayOf({ type: 'object', properties: { name: str(), set: str(), title: str(), color: nullable('string'), use: str() } }),
+        sets: { type: 'object' }, settings: { type: 'object' }, use: str(), all: str({ format: 'uri' }) } }), ...errors([429]) },
+});
 route('get', '/posts/{id}/preview', {
     operationId: 'previewPost', summary: 'The post\'s page as it would be read', tags: ['posts'], security: PERSON, parameters: [POST,
         query('revision', { type: 'integer', minimum: 1 }, 'A revision other than the newest')],

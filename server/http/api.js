@@ -33,6 +33,7 @@
  *   POST   /posts/:id/attachments                 blog.post.update      { media_id, role, alt, caption, position }
  *   DELETE /posts/:id/attachments/:aid            blog.post.update
  *   GET    /posts/:id/preview?revision            blog.post.read        its page as HTML, for who may edit it (a draft too)
+ *   GET    /icons?q=                              public                the icons and logos a post's words may hold ([[icon:name]])
  *   POST   /posts/:id/images?alt&caption&role     blog.post.update      the picture's bytes → kept in Media, attached
  */
 const express = require('express');
@@ -144,6 +145,18 @@ function createApi(ctx) {
     async function after(before, postId, req) {
         await effects.after(before, await posts.get(postId), req.ov);
     }
+
+    // The icons and logos a post's words may hold (openvibe-publishing/marks): a writer's bot looks a name up here.
+    router.get('/icons', run(async (req, res) => {
+        const marks = require('openvibe-publishing/marks');
+        const q = String((req.query && req.query.q) || '').trim().slice(0, 64);
+        res.set('Cache-Control', 'public, max-age=3600');
+        const one = (set, name) => { const f = marks.find(set, name); return f ? { name: f.name, set: f.set, title: f.title, color: f.color, use: `[[icon:${f.name}]]` } : null; };
+        if (!q) return { sets: marks.names(), settings: marks.SETTINGS, use: '[[icon:name size=l look=round color=accent]]', all: 'https://openvibe.design/icons' };
+        const got = [marks.find('icon', q), ...marks.near(q).map((n) => marks.find('icon', n))].filter(Boolean);
+        const seen = new Set();
+        return { q, icons: got.filter((f) => !seen.has(f.set + f.name) && seen.add(f.set + f.name)).map((f) => one(f.set, f.name)).filter(Boolean), all: 'https://openvibe.design/icons' };
+    }));
 
     // ── Blogs ───────────────────────────────────────────────
 

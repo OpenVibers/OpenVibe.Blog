@@ -13,6 +13,7 @@
  */
 const blocks = require('openvibe-publishing/blocks');
 const ssr = require('openvibe-publishing/ssr');
+const marks = require('openvibe-publishing/marks');
 const { escapeHtml: esc } = ssr;
 
 // A post may fold a block away: <details><summary>…</summary>…</details>. The package's renderer
@@ -56,7 +57,7 @@ function sectionsOf(tree) {
     const walk = (node) => {
         if (node.type === 'section' && node.attrs && typeof node.attrs.id === 'string') {
             const heading = firstHeading(node);
-            out.push({ id: node.attrs.id, name: heading || node.attrs.id, by: node.attrs.by || null });
+            out.push({ id: node.attrs.id, name: (heading && marks.plain(heading).trim()) || node.attrs.id, by: node.attrs.by || null });
         }
         for (const child of node.children || []) walk(child);
     };
@@ -196,7 +197,7 @@ function renderBody(content, attachments = [], options = {}) {
     return {
         tree, html, heroHtml,
         sections: sectionsOf(tree), hero,
-        heroHeading: separate ? firstHeading(hero) : null,
+        heroHeading: separate ? (firstHeading(hero) && marks.plain(firstHeading(hero)).trim()) || null : null,
         heroProse: separate ? firstProse(hero) : null,
     };
 }
