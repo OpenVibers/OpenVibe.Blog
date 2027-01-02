@@ -258,9 +258,9 @@ function postForm({ blog, post, head, terms, series, csrf, message, action, base
     const owned = split ? ' form="post-form"' : '';
     const own = raw(owned);
     const main = h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}"><link rel="stylesheet" href="/shared/ov-code.css">
 <link rel="stylesheet" href="${asset('css/editor.css')}">
-<script src="${asset('js/publishing-audio.js')}" defer></script>
+<script src="${asset('js/publishing-audio.js')}" defer></script><script src="${asset('js/publishing-code.js')}" defer></script>
 ${flash(message)}
 <form method="post" action="${action}" class="post-form" id="post-form">${csrfField(csrf)}
 ${head ? h`<input type="hidden" name="expectedRevision" value="${head.number}">` : ''}

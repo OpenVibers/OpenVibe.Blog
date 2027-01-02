@@ -35,12 +35,12 @@ const KINDS = {
 
 // ── A post without a look: byte for byte as before looks (asset versions aside, they follow the files) ──
 const BEFORE = {
-    'article-short': '8b7dd8cd8b64aaa465f080e4e0001dbb684f07d92ca130f655e9ea9a4cfcd192',
-    'article-long': 'de993885c60c17eef189173877bdf77f8bd16a638c1db9560b5fb0075d8939d1',
-    'article-draft-members': '3b9532c042151e7b937cd39b0b9a4817893b36178a9e58ca1d60074c6dcda2f9',
-    'official-devblog': 'cfbb46f34f3168000129f5e2f4e9e7b50b45d14313b35dea7106f9e7a00070d4',
-    'official-article': 'f15d3de6840aaa5fd62cce4d0c30d83d41111b8a79df3a6045c3cfcbdb5d974a',
-    'member-devblog-art': 'db8cd50a2c83ccdda10336f657df5e7ddd7d012e21fbf7e00e6d7f4217b1597e',
+    'article-short': 'edc409763e928aa42ad50fd8512a926a7e0e3052eccb5a28bd31441f4958bb06',
+    'article-long': 'ebb7e76f6b963c1e97147ee8f8f53181228a5c05dfc4ec2885970237d98f1b19',   // 2027-01-02: its code is in colour; nothing else changed
+    'article-draft-members': 'd9e13f156939f6a4e35bc71983cb3816e57610040636f40e41f0331f15d64d5c',   // the same
+    'official-devblog': 'a068efea9eef2af02fab22a6f2b3fd0f6ef1c398dbb55dab0c1ad24b6aecb4a5',
+    'official-article': '5ec9369a4027159acdd464dac6d316558eb3f1492c9442577f6d35f1af1d090d',
+    'member-devblog-art': '3f6575b5fbfebc540fff7af1b5074cf4e49577306178b651426fb83568965c09',
 };
 const unversioned = (html) => html.replace(/\?v=[0-9a-f]{10}|\?v=dev/g, '?v=');
 for (const [kind, o] of Object.entries(KINDS)) {
@@ -94,7 +94,7 @@ for (const preset of Object.keys(looks.PRESETS)) {
 {
     const report = page({ preset: 'report', accent: 210 });
     const rail = report.match(/<aside class="toc-rail look-side"[\s\S]*?<\/aside>/)[0];
-    assert.ok(/<dt>Published<\/dt><dd>November 24, 2025<\/dd>[\s\S]*<dt>Files<\/dt><dd>1<\/dd>/.test(rail) && rail.includes('href="#second-part"') && rail.includes('accounts.csv'), 'the report\'s side: facts, contents, files');
+    assert.ok(/<dt>Published<\/dt><dd><time class="ov-ts ov-ts-quiet"[^>]*><span class="ov-ts-w">November 24, 2025<\/span><\/time><\/dd>[\s\S]*<dt>Files<\/dt><dd>1<\/dd>/.test(rail) && rail.includes('href="#second-part"') && rail.includes('accounts.csv'), 'the report\'s side: facts, contents, files');
     const fold = report.match(/<details class="toc-fold look-fold">[\s\S]*?<\/details>/)[0];
     assert.ok(fold.includes('About this report <span>3 sections · 1 file</span>') && fold.includes('accounts.csv') && fold.includes('<dt>Reading</dt>'), 'the same side as one fold');
     assert.ok(report.indexOf('look-fold') < report.indexOf('class="post-body"'), 'the fold stands above the text');

@@ -18,6 +18,7 @@ const hooks = require('openvibe-publishing/index-hooks');
 const authorship = require('openvibe-publishing/authorship');
 const reviewKind = require('./review-kind');
 const { emitActivity } = require('./ai-activity');
+const { wordsOf, bodyText } = require('../render/blocks');
 
 // Blog's editorial policy for the gate: sources are optional on a blog; a very short post is
 // served and listed in feeds but not offered to search engines (reason "thin"). Blog keeps
@@ -74,7 +75,7 @@ function disclosure(rec, kinds = { person: null, ai_editor: null }) {
 /** Readable by everyone: published and public. The post's Community thread is shown only then. */
 const openToAll = (p) => Boolean(p && p.state === 'published' && p.visibility === 'public');
 
-function createPublication({ store, config, outbox, indexnow, community = null, log = console }) {
+function createPublication({ store, config, outbox, indexnow, community = null, log = console, files = null }) {
     const { db } = store;
     const blogById = db.prepare('SELECT * FROM blogs WHERE id = ?');
     const membersOf = db.prepare('SELECT subject FROM blog_memberships WHERE blog_id = ? ORDER BY subject');
@@ -162,8 +163,8 @@ function createPublication({ store, config, outbox, indexnow, community = null, 
             includeUnlisted: !forSearch,
             canonicalUrl: postUrl(blog, post),
             title: rev.fields.title,
-            summary: gated ? (rev.fields.summary || null) : (rev.fields.summary || ssr.markdownToText(rev.content, 300)),
-            body: gated ? '' : ssr.markdownToText(rev.content),
+            summary: gated ? (rev.fields.summary || null) : (rev.fields.summary || wordsOf(rev.content, 300)),
+            body: gated ? '' : bodyText(rev.content),       // blocks as the words they say, a key in one hidden
             facets: { blog: blog.handle, tags, categories, ...(series ? { series: series.slug } : {}) },
             authorship: rec,
             // The Search document takes at most 50 provenance references (openvibe-publishing): the first 48 sources,
@@ -250,6 +251,16 @@ function createPublication({ store, config, outbox, indexnow, community = null, 
     }
 
     /**
+     * A post's files follow who may read it (domain/file-visibility.js): queued in the change's own transaction when that
+     * changes, so a publish never waits for Media and a post taken back never leaves its files open.
+     */
+    async function queueFiles(before, postOrId) {
+        if (!files) return;
+        const post = typeof postOrId === 'string' ? await db.prepare('SELECT id, state, visibility FROM blog_posts WHERE id = ?').get(postOrId) : postOrId;
+        if (post && (!before || files.visibilityFor(before) !== files.visibilityFor(post))) await files.queuePost(post.id);
+    }
+
+    /**
      * Emit the product event for a transition (blog.post.published|updated|unpublished|deleted),
      * and re-sync Search. Inside the caller's transaction, after the row changed.
      */
@@ -278,6 +289,7 @@ function createPublication({ store, config, outbox, indexnow, community = null, 
         // AI at work (item 172): inside the caller's transaction, so the receipt commits with the change.
         if (activity) await recordActivity(before, post, blog, { quiet });
         if (community && before && openToAll(before) !== openToAll(after)) db.afterCommit(() => { syncThread(post.id); });
+        await queueFiles(before, post);
         const indexChanged = await syncIndex(blog, post, { traceparent });
         // A review can make a published page indexable without changing its publication state.
         // A withdrawal may nominate only the URL that was formerly eligible, not a new private path.
@@ -297,7 +309,7 @@ function createPublication({ store, config, outbox, indexnow, community = null, 
         POLICY, OWNER, GATE_VISIBILITY,
         blogPath, postPath, postUrl, abs, feedId,
         gateFacts, needsReview, canPublish, approvedReview, disclosure,
-        decide, visibleRevision, documentFor, syncIndex, beforeChange, afterChange, recordActivity, authorshipOf, reviewOf, reviewsOf, termsOf,
+        decide, visibleRevision, documentFor, syncIndex, beforeChange, afterChange, recordActivity, queueFiles, authorshipOf, reviewOf, reviewsOf, termsOf,
     };
 }
 

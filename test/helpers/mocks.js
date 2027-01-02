@@ -6,7 +6,7 @@
  *              /internal/ai-training/check (needs network.ai_training.read; everyone on until aiTraining.set(subject,
  *              false); aiTraining.down = true answers 503; aiTraining.calls counts the checks)
  *   Community  /api/v1/comments/threads/resolve, GET thread, POST comment, PUT visibility
- *   Media      /api/v2/<app>/objects/:id → 200 | 404 | 410 by a table the test controls
+ *   Media      /api/v2/<app>/objects/:id → 200 | 404 | 410 by a table the test controls; PUT …/:id/visibility (media.visibility)
  * userToken()/serviceToken() mint the tokens browsers and services present to Blog.
  */
 const http = require('http');
@@ -249,9 +249,27 @@ async function startCommunity({ network }) {
 async function startMedia({ network }) {
     const objects = new Map();   // id → 'ready' | 'deleted' | 'gone' (404), or explicit fixture projection
     const asked = [];
-    let down = false;
+    const visibility = [];        // every PUT …/visibility that was answered: { app, id, visibility }
+    const refuse = new Map();     // id → [status, code]: how Media answers a visibility change of that object
+    let down = false, hold = null;   // hold: (id) => a promise the next visibility answer waits for
     const srv = await listen((req, raw, json, res) => {
         if (down) return json(503, { code: 'down' });
+        const put = req.method === 'PUT' && req.url.match(/^\/api\/v2\/([a-z0-9-]+)\/objects\/(med_[0-9A-Z]+)\/visibility$/);
+        if (put) {
+            const token = String(req.headers.authorization || '').slice(7);
+            const v = serviceAuth.verifyServiceToken(token, { publicKey: network.publicPem, issuer: network.url, audience: 'openvibe.media' });
+            if (!v.ok || !(v.claims.cap || []).includes('media.object.upload')) return json(403, { code: 'capability.denied' });
+            if (refuse.has(put[2])) { const [status, code] = refuse.get(put[2]); return json(status, { code, detail: code }); }
+            const want = JSON.parse(raw || '{}').visibility;
+            if (!['public', 'unlisted', 'private'].includes(want)) return json(400, { code: 'media.object.invalid' });
+            const st = objects.get(put[2]);
+            if (!st || st === 'gone') return json(404, { code: 'media.object.not_found' });
+            if (st === 'deleted') return json(410, { code: 'media.object.deleted' });
+            const answer = () => { visibility.push({ app: put[1], id: put[2], visibility: want }); json(200, { id: put[2], visibility: want, lifecycle_status: 'ready' }); };
+            if (!hold) return answer();
+            const wait = hold; hold = null;
+            return Promise.resolve(wait(put[2])).then(answer);
+        }
         const m = req.url.match(/^\/api\/v2\/([a-z0-9-]+)\/objects\/(med_[0-9A-Z]+)$/);
         if (!m) return json(404, { code: 'route.not_found' });
         const token = String(req.headers.authorization || '').slice(7);
@@ -267,7 +285,7 @@ async function startMedia({ network }) {
         if (st === 'deleted') return json(410, { code: 'media.object.deleted' });
         return json(200, { id: m[2], lifecycle_status: 'ready' });
     });
-    return { ...srv, objects, asked, setDown: (v) => { down = v; } };
+    return { ...srv, objects, asked, visibility, refuse, setDown: (v) => { down = v; }, holdNext: (fn) => { hold = fn; } };
 }
 
 module.exports = { startNetwork, startCommunity, startMedia, listen };

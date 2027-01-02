@@ -175,6 +175,8 @@ not exist, a picture OpenVibe.Media does not have. The text is saved all the sam
 | \`fold\` | Words that stay folded until pressed | \`:::fold{title="How we measured it"}\` … \`:::\` |
 | \`button\` | A link that looks like a button | \`:::button{href="https://openvibe.live/" label="Go live" look="main"}:::\` |
 | \`divider\` | A break between two parts | \`:::divider{look="dots"}:::\` |
+| \`request\` | A call to an API and its answer, with Copy as curl, fetch or Python | \`:::request{method="POST" url="https://…" status="201" time="84 ms"}\`, a fence for what is sent, a fence for the answer, \`:::\`; a key in it is shown as YOUR_KEY |
+| \`terminal\` | A terminal that types itself once | \`:::terminal{title="On the server"}\`, then lines: \`$ npm test\` is a command, the rest what it printed |
 | \`quote\` | Somebody's words, large | \`:::quote{by="…" kind="pull"}\`, then the words; \`kind="report" label="…"\` for a pasted report |
 | \`chat\` | A chat as bubbles | lines like \`Anna (Kick) · 9:55 pm: it waved!\`; \`!! 9:56 pm: the arm fell over\` for an event |
 | \`hero\` | A large opening picture | \`:::hero{art="med_…" kicker="Devblog"}\`, then \`# Title\` and one sentence |
@@ -196,6 +198,67 @@ it. Open it in a browser of your own (its styles load from ${b}) and look at it 
 
 **The whole blog's look.** \`PUT /api/v1/blogs/{handle}/theme\` with \`{"theme": "…"}\`: \`vibe\` (follows each reader's own
 theme), \`paper\`, \`slate\`, \`sand\`, \`nord\` or \`high-contrast\`. Only the blog's owner can.
+
+### Code
+
+Code in a post is in colour. The fence (three backticks) names its language, or a file, which is the title too. What stands after
+that on the same line sets how it is shown, and marks in the code's own comments explain it. They are in neither the shown nor the copied code.
+
+~~~
+\`\`\`js title="send.js" {2} "One message for each post"
+const post = await load(id);
+await send(post.title); // [!note The title only, never the text]
+await sned(post);       // [!error "sned" Did you mean send?]
+\`\`\`
+~~~
+
+| After the language | |
+|---|---|
+| \`title="send.js"\` | a name over it |
+| \`{3,5-7}\` | these lines are lit |
+| \`+9 -8\` | lines that were added and removed |
+| \`lines\`, \`nolines\`, \`start=40\` | line numbers (on by themselves from 7 lines) |
+| \`wrap\`, \`max=20\` | long lines wrap; the rest folds under a button |
+| \`json lint\` | mistakes are found and said: JSON, and brackets, quotes, HTML tags and YAML in the others |
+| \`"…"\` | a caption under it |
+
+| At the end of a line, in a comment | |
+|---|---|
+| \`// [!note words]\`, \`[!tip …]\`, \`[!warn …]\`, \`[!error …]\` | words under that line |
+| \`// [!error "word" why]\` | the same, with a wavy line under the word |
+| \`// [!lit]\`, \`[!+]\`, \`[!-]\`, \`[!focus]\` | lit, added, removed; the other lines step back |
+
+\`#\`, \`--\`, \`/* */\` and \`<!-- -->\` work too. A fence of \`console\` is a terminal: lines that start with \`$ \` are commands, the others what they
+answered. In a sentence: \`\`\` \`const a = 1\`{js} \`\`\`. Words lit as with a marker: \`==words==\`, \`=={good}words==\` (also accent, warn, bad,
+info). Every line of code has an address: \`#code-1:L3-5\`. The languages and an example of each: \`GET ${b}/api/v1/blocks\`, \`writing\`.
+
+### Files
+
+Any file can go with a post: a JSON file, a report, a spreadsheet, a log. Send it the same way, with its name:
+
+\`\`\`bash
+curl -s -X POST "${b}/api/v1/posts/pst_…/files?name=stats.json&title=Errors%20per%20day" \\
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" --data-binary @stats.json
+curl -s -X POST "${b}/api/v1/posts/pst_…/files?name=report.md&size=open" \\
+  -H "Authorization: Bearer $KEY" -H "Content-Type: text/markdown" --data-binary @report.md
+curl -s -X POST "${b}/api/v1/posts/pst_…/files?name=signups.csv&caption=Who%20signed%20up&cover=1" \\
+  -H "Authorization: Bearer $KEY" -H "Content-Type: text/csv" --data-binary @signups.csv
+\`\`\`
+
+At most 25 MB. The answer says what is in it (\`file.kind\`, \`file.facts\` such as "Rows 1,204") and has the line for the body:
+
+\`\`\`
+:::file{src="med_…" title="Errors per day"}:::
+\`\`\`
+
+\`size\` is \`card\` (the default), \`open\` (all of it in the page) or \`chip\` (one line). A picture sent here is taken as by \`/images\`
+(send \`title\`: it is the picture's \`alt\`).
+
+**Personal data.** A file that holds e-mail addresses, IP addresses, phone or card numbers is refused (\`422 file.personal_data\`)
+with what was found, how many and where, never the values. Send it again with \`cover=1\` to attach a copy with them covered
+(\`a•••@g•••.com\`; the original stays private), or with \`allow_personal=1\` to attach it as it is. \`findings\` in the answer is
+for you only. Keys and tokens (\`file.has_key\`) and programs (\`file.program\`) are never taken. A file of a post that is not
+public yet is kept private.
 
 ## 5. Publish
 

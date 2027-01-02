@@ -8,6 +8,8 @@
  *   media verification      at most once a minute between batches: ask OpenVibe.Media whether the
  *                           objects attached to published posts still exist; gone → the explicit
  *                           broken-asset state; an outage changes nothing (check_failed)
+ *   file visibility      with each schedule tick: the files whose post was published or taken back are opened or
+ *                           closed in Media (domain/file-visibility.js), asked again later while Media is slow
  *   telemetry retention     openvibe-sdk/telemetry startTelemetryRetention(): a minute after start, then once a day,
  *                           telemetry_samples rows older than 14 days are deleted (a redeploy never pushes it a day out)
  */
@@ -18,7 +20,7 @@ const MEDIA_WINDOW_MS = 60_000;
 // Reserve both, even when only one is used, to keep the verification worker under 60 reads/min.
 const MEDIA_OBJECTS_PER_WINDOW = 30;
 
-function createWorker({ config, store, posts, media, outbox, log = console }) {
+function createWorker({ config, store, posts, media, outbox, log = console, files = null }) {
     let scheduleTimer = null;
     let mediaTimer = null;
     let retention = null;
@@ -32,6 +34,8 @@ function createWorker({ config, store, posts, media, outbox, log = console }) {
         if (running) return null;
         running = true;
         try {
+            // Files first: a failing schedule must not keep a taken-back post's files open.
+            if (files) await files.run();
             const summary = await posts.runScheduled(config.worker.id);
             if (summary.done.length || summary.failed.length) await outbox.kick();
             return summary;
@@ -113,6 +117,7 @@ function createWorker({ config, store, posts, media, outbox, log = console }) {
         verifyMedia,
         start() {
             if (!config.worker.enabled) return;
+            if (files) files.start();
             scheduleTimer = setInterval(scheduleTick, config.worker.intervalMs);
             scheduleTimer.unref();
             if (media.enabled) {
@@ -122,7 +127,7 @@ function createWorker({ config, store, posts, media, outbox, log = console }) {
             retention = startTelemetryRetention({ db: store.db, log, olderThanDays: 14 });
             setTimeout(scheduleTick, 1000).unref();
         },
-        async stop() { clearInterval(scheduleTimer); clearInterval(mediaTimer); if (retention) await retention.stop(); },
+        async stop() { clearInterval(scheduleTimer); clearInterval(mediaTimer); if (files) await files.stop(); if (retention) await retention.stop(); },
     };
 }
 

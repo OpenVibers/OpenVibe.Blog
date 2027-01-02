@@ -27,6 +27,7 @@ const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const PUBLISHING_FILES = {
     'css/publishing-blocks.css': require.resolve('openvibe-publishing/blocks.css'),
     'js/publishing-audio.js': require.resolve('openvibe-publishing/blocks-audio.js'),
+    'js/publishing-code.js': require.resolve('openvibe-publishing/blocks-code.js'),
 };
 
 const hashes = new Map();
@@ -39,7 +40,9 @@ function assetVersion(rel) {
 }
 const asset = (rel) => `/${rel}?v=${assetVersion(rel)}`;
 /** The audio block's player, for a page whose text has a recording; without it the browser's own player shows. */
-const audioPlayer = (html) => (String(html || '').includes('data-ov-audio') ? `<script src="${asset('js/publishing-audio.js')}" defer></script>` : '');
+const audioPlayer = (html) => (String(html || '').includes('data-ov-audio') ? `<script src="${asset('js/publishing-audio.js')}" defer></script>` : '')
+    // A terminal that plays itself (openvibe-publishing/blocks-code.js), only where a post has one.
+    + (String(html || '').includes('data-ov-code-block') ? `<script src="${asset('js/publishing-code.js')}" defer></script>` : '');
 
 // The deployed release (app.js sets it from openvibe-shared/release): openvibe-shared/boost swaps a page in place only
 // between pages of the same release, and does a normal load across a deploy.

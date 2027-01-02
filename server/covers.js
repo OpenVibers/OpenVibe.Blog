@@ -261,14 +261,20 @@ function createCovers({ config = {}, posts, media, fetchImpl = globalThis.fetch,
     return { make, enabled: on, promptFor, styleFor };
 }
 
-/** The Media upload for covers: Blog's namespace, a token for media.object.upload (Network grants it, #1341). */
-function mediaUploader(config, fetchImpl = globalThis.fetch, media = null) {
+/** Blog's own objects in Media: Blog's namespace, a token for media.object.upload (Network grants it, #1341). */
+function mediaObjects(config, fetchImpl = globalThis.fetch) {
     if (!(config.oauth && config.oauth.clientSecret && config.media && config.media.internalUrl)) return null;
     const { createServiceTokenClient } = require('openvibe-sdk/auth');
     const { createObjectsClient } = require('openvibe-sdk/media');
     const tokenClient = createServiceTokenClient({ tokenUrl: `${config.networkInternalUrl}/oauth/token`, clientId: config.oauth.clientId,
         clientSecret: config.oauth.clientSecret, audience: 'openvibe.media', scope: 'media.object.upload', fetch: fetchImpl });
-    const objects = createObjectsClient({ app: config.media.app || 'blog', baseUrl: config.media.internalUrl, tokenClient, fetch: fetchImpl });
+    return createObjectsClient({ app: config.media.app || 'blog', baseUrl: config.media.internalUrl, tokenClient, fetch: fetchImpl });
+}
+
+/** The Media upload for covers, pictures and files. */
+function mediaUploader(config, fetchImpl = globalThis.fetch, media = null) {
+    const objects = mediaObjects(config, fetchImpl);
+    if (!objects) return null;
     return async (buf, opts) => {
         const obj = await objects.upload(buf, { kind: 'file', ...opts });
         if (obj?.id) media?.forget?.(obj.id);
@@ -276,4 +282,21 @@ function mediaUploader(config, fetchImpl = globalThis.fetch, media = null) {
     };
 }
 
-module.exports = { createCovers, mediaUploader, promptFor, drawnArt, artHasText, COVER_MAX_USD, STYLES, styleFor, conceptMessages, hasWriting };
+/**
+ * Who sees one of Blog's objects (PUT /api/v2/blog/objects/:id/visibility, OpenVibe.Media #1057): the SDK's
+ * objects.setVisibility once the pinned release has it (OpenVibe.SDK #541), the same PUT through the SDK client until then.
+ * A refusal throws the SDK's error, with its status and code (server/domain/file-visibility.js reads them).
+ */
+function mediaVisibility(config, fetchImpl = globalThis.fetch, media = null) {
+    const objects = mediaObjects(config, fetchImpl);
+    if (!objects) return null;
+    return async (id, visibility) => {
+        const obj = typeof objects.setVisibility === 'function' ? await objects.setVisibility(id, visibility)
+            : (await objects.client.request({ service: 'media', audience: 'openvibe.media', baseUrl: await objects.baseUrl(), method: 'PUT',
+                path: `/api/v2/${encodeURIComponent(objects.app)}/objects/${encodeURIComponent(id)}/visibility`, json: { visibility }, timeoutMs: 15000 })).data;
+        media?.forget?.(id);
+        return obj;
+    };
+}
+
+module.exports = { createCovers, mediaUploader, mediaVisibility, promptFor, drawnArt, artHasText, COVER_MAX_USD, STYLES, styleFor, conceptMessages, hasWriting };

@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **A post's date is the reader's own.** The day and the time a post first went out are written in the reader's time zone and clock
+  (the device's, or the one chosen for OpenVibe); the day stood in UTC, so a post of January 1, 7:05 PM said January 2. A revision
+  never changes it, and "Updated" is not said where both days are one for the reader. Without script it says UTC.
+  `test/post-time-zone-chrome.test.js`.
+- **A post's files open and close with the post.** A file attached with the role `file` is public in OpenVibe.Media only while
+  a post that has it is published for everyone. Publish, unpublish, members-only or private, delete, the Share sheet and
+  taking a file off a post queue it in the change's own transaction (`blog_file_visibility`, migration 0030). The worker then
+  tells Media (`PUT /api/v2/blog/objects/:id/visibility`, OpenVibe.Media #1057) through the SDK's objects client, and asks
+  again after 15 s, 30 s … 30 min while Media is slow. A publish never waits for Media. Until the file is open, the post page
+  says "On its way" instead of linking to nothing; a file a review closed says "Not available". A covered file's original
+  is never attached, so it stays private. `server/domain/file-visibility.js`; `test/file-visibility.test.js`.
+- **Two blocks for code.** `:::request` shows a call to an API and its answer as one card, with Copy as curl, fetch or Python (a key in
+  it is shown as YOUR_KEY); `:::terminal` types itself once when it is first seen (openvibe-publishing v1.23.0). The cards on the home
+  page and in lists say the reader's own day (openvibe-shared v4.612.0).
+- **Code in a post is in colour.** A fence takes a title, lit, added and removed lines, numbers, wrap, a fold, a check for
+  mistakes and a caption after its language; marks in the code's own comments put words under a line or a wavy line under a
+  word. A terminal, code in a sentence (`` `const a = 1`{js} ``), words lit as with a marker (`==words==`). Copy gives the clean
+  code and every line has an address. Feeds and the JSON twin keep the plain code. `GET /api/v1/blocks` lists it under
+  `writing`; the API guide has a Code part. openvibe-shared v4.610.0, openvibe-publishing v1.22.0. `test/post-code.test.js`.
+- The date under a post's title stands on the line of its words (it was 4 px too high), and the view count there is words, not a
+  plate with the dot inside it.
+- **Any file for a post, with what is in it.** `POST /api/v1/posts/:id/files?name&title&caption&size&cover&allow_personal`
+  takes the file's bytes (any type, 25 MB, also with a blog key), reads it with openvibe-shared/files' `readSafe` (its own
+  thread, a hard stop), keeps it in OpenVibe.Media with its name and type and attaches it with the role `file` (only this
+  door may give that role). The answer is `{ file, findings, attachment, block }`. E-mail addresses, IPs, phone and card
+  numbers are refused with what, how many and where, never a value; `cover=1` attaches a copy made by `coverSafe` and keeps
+  the original private; `allow_personal=1` takes it as it is. Keys, tokens and programs are refused always. A draft's file
+  is private in Media. A picture sent here is taken as by `/images`. The API guide has a Files part, each example tried.
+  `server/domain/post-files.js`; `test/post-files.test.js`.
 - **A post can look like a report, a guide or a story.** A revision's new `look` field (beside `layout` and `art`) is a
   preset (`story`, `devblog`, `report`, `evidence`, `guide`, `data`, `note`) with knobs over it: accent, width, font,
   density, contents, numbers, opening, shelf and backdrop. It goes through POST and PATCH (kept or cleared as art is),

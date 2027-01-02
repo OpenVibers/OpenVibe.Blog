@@ -36,6 +36,7 @@
  *   GET    /icons?q=                              public                the icons and logos a post's words may hold ([[icon:name]])
  *   GET    /blocks                                public                every block a post may hold: its settings, an example, its rows
  *   POST   /posts/:id/images?alt&caption&role     blog.post.update      the picture's bytes → kept in Media, attached
+ *   POST   /posts/:id/files?name&title&caption&size&cover&allow_personal   blog.post.update   any file's bytes → read, kept, attached
  */
 const express = require('express');
 const contracts = require('openvibe-contracts');
@@ -47,6 +48,7 @@ const { checkCapability, CAPABILITIES } = require('../auth/capabilities');
 const blockRender = require('../render/blocks');
 const tags = require('../changelog/tags');
 const { MAX_BYTES } = require('../domain/post-images');
+const FILE_MAX_BYTES = require('../domain/post-files').MAX_BYTES;
 
 function cors(origins) {
     const allowed = new Set(origins);
@@ -491,6 +493,23 @@ function createApi(ctx) {
         const word = (v) => (typeof v === 'string' ? v : undefined);
         const q = req.query || {};
         const out = await ctx.postImages.add(req.viewer, post, req.body, { alt: word(q.alt), caption: word(q.caption), role: word(q.role), position: word(q.position) });
+        await after(before, post.id, req);
+        return out;
+    }, 201));
+    // Any file as the body (any type, 25 MB), its words in the query: read, kept in Media, attached with the role 'file'.
+    const anyFile = express.raw({ type: () => true, limit: FILE_MAX_BYTES });
+    const fileBody = (req, res, next) => anyFile(req, res, (err) => {
+        if (!err) return next();
+        const big = err.status === 413 || err.type === 'entity.too.large';
+        return contracts.http.sendProblem(res, big ? 413 : 400, big ? 'file.too_large' : 'file.unreadable', { detail: big ? `A file may be at most ${FILE_MAX_BYTES / 1048576} MB` : 'The file did not arrive whole', ctx: req.ov });
+    });
+    router.post('/posts/:id/files', guard('blog.post.update'), B('blog.post.media'), fileBody, run(async (req) => {
+        const { post } = await mustPost(req);
+        const before = { ...post };
+        const word = (v) => (typeof v === 'string' ? v : undefined);
+        const q = req.query || {};
+        const out = await ctx.postFiles.add(req.viewer, post, req.body, { name: word(q.name), title: word(q.title), caption: word(q.caption), alt: word(q.alt),
+            size: word(q.size), cover: word(q.cover), allowPersonal: word(q.allow_personal) });
         await after(before, post.id, req);
         return out;
     }, 201));

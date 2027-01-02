@@ -94,6 +94,7 @@ const MED = (n) => `med_01MB${String(n).padStart(22, '0')}`;
             ':::quote{by="b" label="l" kind="pull"}\nIt waved.\n:::', ':::chat{title="t"}\nAnna (Kick) · 9:55 pm: it waved!\n!! 9:56 pm: the arm fell over\n:::',
             ':::tabs\n:::part{title="Windows"}\nPress Start.\n:::\n:::part{title="Mac"}\nOpen the menu.\n:::\n:::', ':::columns{split="wide-left"}\n:::part\nLonger.\n:::\n:::part\nShort.\n:::\n:::',
             ':::fold{title="How we measured it"}\nWith a clock.\n:::', ':::button{href="https://openvibe.live/" label="Go live" look="main"}:::', ':::divider{look="dots"}:::',
+            ':::request{method="POST" url="https://api.example.com/v1/streams" status="201" time="84 ms"}\n```json\n{ "title": "Friday" }\n```\n```json\n{ "id": "str_1" }\n```\n:::', ':::terminal{title="On the server"}\n$ npm test\n412 passed\n:::',
             ':::marks{title="Where"}\ntwitch: as before\nkick | Kick | too | https://kick.com/you\n:::', ':::embed{url="https://example.com/"}:::', '<details><summary>The long list</summary>\n\nMore words\n\n</details>'].join('\n\n');
         assert.deepStrictEqual([...new Set(blocks.parse(body).children.map((c) => c.type).filter((x) => x !== 'text'))].sort(), [...named].sort(), 'every named block is tried');
         const head = (await t.get(`/api/v1/posts/${id}`, { as: key })).json().post.revision;
