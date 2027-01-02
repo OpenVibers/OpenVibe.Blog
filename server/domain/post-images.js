@@ -14,6 +14,15 @@ const MAX_WIDTH = 2400;
 const MAX_PIXELS = 60e6; // all frames of an animation together
 const FORMATS = { jpeg: 'JPEG', png: 'PNG', webp: 'WebP', gif: 'GIF', heif: 'AVIF' };
 
+/**
+ * The Media visibility a post's picture is kept at: the post's own audience, and never wider. Only a published
+ * public post's picture may be public; an unlisted one's is unlisted (anyone with the link, as with the post);
+ * every other state or audience — a draft, a scheduled or unpublished post, members-only, private — is private,
+ * so its Media URL cannot be opened by anons who may not read the post.
+ */
+const mediaVisibilityOf = (post) => post.state === 'published' && post.visibility === 'public' ? 'public'
+    : post.state === 'published' && post.visibility === 'unlisted' ? 'unlisted' : 'private';
+
 /** Words that can stand inside a block's "…": one line, no quote or brace that would end the attribute. */
 const attr = (s) => String(s).replace(/[\r\n\t ]+/g, ' ').replace(/"/g, '\'').replace(/\{/g, '(').replace(/\}/g, ')').trim();
 
@@ -43,7 +52,7 @@ function createPostImages({ posts, access, store, upload = null, sharp = null })
         if (!posts.MEDIA_ROLES.includes(role)) throw new ApiError(422, 'media.invalid_role', `role must be one of ${posts.MEDIA_ROLES.join(', ')}`);
         const under = caption == null ? '' : attr(caption).slice(0, 500);
         const pic = await webReady(bytes);
-        const obj = await upload(pic.buf, { mimeType: 'image/webp', filename: `post-${post.id}.webp`, visibility: 'public', metadata: { kind: 'post-image', post: post.id } });
+        const obj = await upload(pic.buf, { mimeType: 'image/webp', filename: `post-${post.id}.webp`, visibility: mediaVisibilityOf(post), metadata: { kind: 'post-image', post: post.id } });
         if (!obj || !obj.id) throw new ApiError(502, 'image.not_kept', 'OpenVibe.Media kept no picture; try again');
         const attachment = await posts.attach(viewer, post, { mediaId: obj.id, role, alt: says, caption: under || null, position });
         return {

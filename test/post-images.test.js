@@ -43,7 +43,8 @@ const MED = (n) => `med_01MB${String(n).padStart(22, '0')}`;
         const m = await sharp(kept[0].buf).metadata();
         assert.deepStrictEqual([m.format, m.exif, m.orientation], ['webp', undefined, undefined]);
         assert.ok(!kept[0].buf.includes('PhoneMaker'));
-        assert.deepStrictEqual([kept[0].opts.visibility, kept[0].opts.mimeType], ['public', 'image/webp']);
+        // The post is still a draft here: its picture is kept private in Media (test/post-image-audience.test.js).
+        assert.deepStrictEqual([kept[0].opts.visibility, kept[0].opts.mimeType], ['private', 'image/webp']);
         assert.strictEqual(out.attachment.alt, 'The arm \'mid-wave\' (v2)');
         block = out.block;
         assert.strictEqual(block, `:::figure{src="${MED(1)}" alt="The arm 'mid-wave' (v2)" caption="Third try" width="1500" height="3000"}:::`);
