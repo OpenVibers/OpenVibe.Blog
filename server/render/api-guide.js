@@ -108,7 +108,8 @@ the file (place, device, time) is removed. The answer's \`block\` is the line to
 :::figure{src="med_…" alt="The arm mid-wave" caption="Third try" width="1600" height="900"}:::
 \`\`\`
 
-\`role=cover\` makes it the post's cover instead. Anyone who has a picture's address can open it, also while the post is a
+\`role=cover\` makes it the post's cover instead, large at the top. Without a cover, \`devblog\` also puts the first picture of
+the text there. Anyone who has a picture's address can open it, also while the post is a
 draft. A picture that is already online also works as \`![what it shows](https://…)\`.
 
 **Blocks.** A block starts with \`:::name{field="…"}\` and ends with \`:::\`. One with nothing inside can end on its own line.
@@ -127,7 +128,7 @@ not exist, a picture OpenVibe.Media does not have. The text is saved all the sam
 | \`steps\` | Numbered steps | lines like \`Plug it in: the light turns green\` |
 | \`timeline\` | What happened when | lines like \`10:45: it fell over\` or \`2026-12-01: version 2\` |
 | \`infobox\` | Facts in a small table | lines like \`Weight: 3 kg\` |
-| \`quote\` | Somebody's words, large | \`:::quote{by="…" label="…" kind="pull"}\`, then the words |
+| \`quote\` | Somebody's words, large | \`:::quote{by="…" kind="pull"}\`, then the words; \`kind="report" label="…"\` for a pasted report |
 | \`chat\` | A chat as bubbles | lines like \`Anna (Kick) · 9:55 pm: it waved!\`; \`!! 9:56 pm: the arm fell over\` for an event |
 | \`hero\` | A large opening picture | \`:::hero{art="med_…" kicker="Devblog"}\`, then \`# Title\` and one sentence |
 | \`embed\` | A link on its own line | \`:::embed{url="https://…"}:::\` |
