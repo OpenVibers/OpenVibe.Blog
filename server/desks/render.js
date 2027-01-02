@@ -10,7 +10,7 @@ const { periodLabel } = require('./desks');
 
 const { html: h, raw } = ssr;
 const dateLabel = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
-const time = (ms) => raw(ssr.timeTag(ms ? new Date(ms).toISOString() : null, { label: dateLabel(ms) || undefined }));
+const time = (ms) => raw(ssr.timeTag(ms ? new Date(ms).toISOString() : null, { label: dateLabel(ms) || undefined }).replace('<time ', '<time data-ov-time="date" '));
 const every = (d) => (d.every === 'week' ? 'Every Monday, for the week before' : d.satire ? 'Every day' : 'Every morning, for the day before');
 
 const AI_NOTE = 'Written by OpenVibe.AI and not reviewed by a person before it appears. Desk posts are not offered to search engines.';

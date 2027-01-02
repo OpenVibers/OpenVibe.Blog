@@ -175,6 +175,8 @@ not exist, a picture OpenVibe.Media does not have. The text is saved all the sam
 | \`fold\` | Words that stay folded until pressed | \`:::fold{title="How we measured it"}\` … \`:::\` |
 | \`button\` | A link that looks like a button | \`:::button{href="https://openvibe.live/" label="Go live" look="main"}:::\` |
 | \`divider\` | A break between two parts | \`:::divider{look="dots"}:::\` |
+| \`request\` | A call to an API and its answer, with Copy as curl, fetch or Python | \`:::request{method="POST" url="https://…" status="201" time="84 ms"}\`, a fence for what is sent, a fence for the answer, \`:::\`; a key in it is shown as YOUR_KEY |
+| \`terminal\` | A terminal that types itself once | \`:::terminal{title="On the server"}\`, then lines: \`$ npm test\` is a command, the rest what it printed |
 | \`quote\` | Somebody's words, large | \`:::quote{by="…" kind="pull"}\`, then the words; \`kind="report" label="…"\` for a pasted report |
 | \`chat\` | A chat as bubbles | lines like \`Anna (Kick) · 9:55 pm: it waved!\`; \`!! 9:56 pm: the arm fell over\` for an event |
 | \`hero\` | A large opening picture | \`:::hero{art="med_…" kicker="Devblog"}\`, then \`# Title\` and one sentence |
