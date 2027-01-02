@@ -41,7 +41,7 @@ h2 { font-size: 1.35rem; margin: 1.6rem 0 .5rem; }
 .card { border: 1px solid var(--border, #1f2d47); border-radius: 10px; padding: 12px 16px; margin: 16px 0; background: var(--bg-card, #131c2e); }
 label { display: block; margin: 10px 0 4px; font-weight: 600; font-size: .95rem; }
 label input[type=checkbox] { margin-right: 6px; }
-input, textarea, select { width: 100%; font: inherit; color: var(--text-primary); background: var(--bg-input, #0d1424); border: 1px solid var(--border-light, #2c3d5c); border-radius: 6px; padding: 8px 10px; }
+input:where(:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'])), textarea, select { width: 100%; font: inherit; color: var(--text-primary); background: var(--bg-input, #0d1424); border: 1px solid var(--border-light, #2c3d5c); border-radius: 6px; padding: 8px 10px; }
 input[type=checkbox] { width: auto; }
 textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
 /* --accent-strong / --on-accent-strong (openvibe-shared 1.13.0) read at 4.5:1 in every theme; white on --accent was 3.67:1. */
