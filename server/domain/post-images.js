@@ -6,6 +6,10 @@
  *
  * What a camera or phone writes into a file (where it was taken, by what, when) is not kept: the picture is encoded
  * anew, turned the right way up. An animated GIF or WebP stays animated.
+ *
+ * The picture is private in Media and gated (store.gatedMedia): pages link it through Blog's /files/:media_id, which
+ * opens it only for whoever may read the post at that moment, so a draft's or a members-only post's picture is not
+ * world-readable, and it follows the post through publish, unpublish and every change of who may read it.
  */
 const { ApiError } = require('../http/errors');
 
@@ -43,8 +47,11 @@ function createPostImages({ posts, access, store, upload = null, sharp = null })
         if (!posts.MEDIA_ROLES.includes(role)) throw new ApiError(422, 'media.invalid_role', `role must be one of ${posts.MEDIA_ROLES.join(', ')}`);
         const under = caption == null ? '' : attr(caption).slice(0, 500);
         const pic = await webReady(bytes);
-        const obj = await upload(pic.buf, { mimeType: 'image/webp', filename: `post-${post.id}.webp`, visibility: 'public', metadata: { kind: 'post-image', post: post.id } });
+        // Private in Media whatever the post is now: Media cannot change it later, so Blog serves it itself
+        // (GET /files/:media_id, http/public.js) to whoever may read the post when the picture is opened.
+        const obj = await upload(pic.buf, { mimeType: 'image/webp', filename: `post-${post.id}.webp`, visibility: 'private', metadata: { kind: 'post-image', post: post.id } });
         if (!obj || !obj.id) throw new ApiError(502, 'image.not_kept', 'OpenVibe.Media kept no picture; try again');
+        await store.gatedMedia.add(obj.id, post.id);
         const attachment = await posts.attach(viewer, post, { mediaId: obj.id, role, alt: says, caption: under || null, position });
         return {
             image: { media_id: obj.id, width: pic.width, height: pic.height, bytes: pic.buf.length, animated: pic.animated },

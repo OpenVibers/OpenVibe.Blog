@@ -3,7 +3,10 @@
 /**
  * OpenVibe.Media: attachments are Media object ids (med_…); the bytes stay in Media.
  *
- *   urlFor(mediaId)    the public delivery URL (GET /o/:id on the Media host)
+ *   urlFor(mediaId, att)  the delivery URL: GET /o/:id on the Media host, or Blog's own /files/:id for an attachment
+ *                      Blog keeps private in Media and serves itself (att.gated, store.gatedMedia; http/public.js)
+ *   signedUrl(mediaId) a short-lived signed URL of a private object of Blog's tenant (GET …/objects/:id/download?format=json),
+ *                      handed only to a reader Blog has just let read the post; null when Media has no such object
  *   resolve(mediaId)   for openvibe-publishing/media verify(): asks Media's object API
  *                      (GET /api/v2/<app>/objects/:id, capability media.object.read for the
  *                      namespace BLOG_MEDIA_APP, audience openvibe.media) whether the object exists:
@@ -24,6 +27,8 @@ const { serviceAuth } = require('openvibe-contracts');
 const SHOTS_APP = 'host';
 const READY_MS = 60 * 60_000, MISSING_MS = 60_000, READS_AT_ONCE = 4;
 const READ_CACHE_LIMIT = 4096;
+/** How long a signed URL Blog hands a reader opens a private object (Media clamps it to 30 s … 1 h). */
+const SIGNED_TTL_S = 120;
 
 function createMedia({ config, fetchImpl = globalThis.fetch, now = Date.now, cacheLimit = READ_CACHE_LIMIT }) {
     const enabled = Boolean(config.oauth.clientSecret && config.media.internalUrl);
@@ -187,8 +192,25 @@ function createMedia({ config, fetchImpl = globalThis.fetch, now = Date.now, cac
 
     return {
         enabled,
-        urlFor: (mediaId) => `${config.media.publicUrl}/o/${encodeURIComponent(mediaId)}`,
+        urlFor: (mediaId, att = null) => (att && att.gated
+            ? `${config.baseUrl}/files/${encodeURIComponent(mediaId)}`
+            : `${config.media.publicUrl}/o/${encodeURIComponent(mediaId)}`),
         resolve, resolveMany, forget,
+
+        /** A signed URL of one of Blog's own private objects, good for SIGNED_TTL_S: { url, expiresAt } | null. */
+        async signedUrl(mediaId) {
+            if (!tokens) throw new Error('Media is not configured');
+            const res = await fetchImpl(`${config.media.internalUrl}/api/v2/${encodeURIComponent(ownApp())}/objects/${encodeURIComponent(mediaId)}/download?format=json&ttl=${SIGNED_TTL_S}`, {
+                headers: { Accept: 'application/json', ...(await tokens.authHeaders()) },
+                redirect: 'manual',
+                signal: AbortSignal.timeout(5000),
+            });
+            if (res.status === 401 && tokens.invalidate) tokens.invalidate();
+            if ([404, 409, 410].includes(res.status)) return null;
+            if (!res.ok) throw new Error(`Media answered ${res.status}`);
+            const data = await res.json().catch(() => null);
+            return data && typeof data.url === 'string' && /^https?:\/\//.test(data.url) ? { url: data.url, expiresAt: data.expires_at || null } : null;
+        },
 
         /** The shots Host captured (plan L9): the index of the host tenant, newest first, up to `limit` of them over
          *  Media's pages (200 at most each). 11-29: it read the newest 100 only, and a round of Host's shots is 126

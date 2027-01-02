@@ -222,8 +222,17 @@ At most 25 MB. The answer says what is in it (\`file.kind\`, \`file.facts\` such
 **Personal data.** A file that holds e-mail addresses, IP addresses, phone or card numbers is refused (\`422 file.personal_data\`)
 with what was found, how many and where, never the values. Send it again with \`cover=1\` to attach a copy with them covered
 (\`a•••@g•••.com\`; the original stays private), or with \`allow_personal=1\` to attach it as it is. \`findings\` in the answer is
-for you only. Keys and tokens (\`file.has_key\`) and programs (\`file.program\`) are never taken. A file of a post that is not
-public yet is kept private.
+for you only. Keys and tokens (\`file.has_key\`) and programs (\`file.program\`) are never taken.
+
+**What is checked.** Tables, JSON, Markdown, code, logs and text are read word by word. A PDF, a recording, a video, a font
+or a 3D model is not, so it is refused (\`422 file.not_checked\`) until you look at it yourself and send it again with
+\`unchecked=1\`. An archive (zip, tar) or a file of no known type is never taken (\`422 file.opaque\`): send the files in it
+one by one.
+
+**Who can open it.** Every file is private in OpenVibe.Media. \`file.url\` (\`${b}/files/med_…\`) opens it for whoever may read
+the post at that moment, so you can attach files to a draft and publish it afterwards: they open for readers once it is
+published, and stop opening when it is unpublished, deleted or made members-only or private. Pictures sent to \`/images\`
+work the same way.
 
 ## 5. Publish
 

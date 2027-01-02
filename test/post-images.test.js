@@ -43,7 +43,8 @@ const MED = (n) => `med_01MB${String(n).padStart(22, '0')}`;
         const m = await sharp(kept[0].buf).metadata();
         assert.deepStrictEqual([m.format, m.exif, m.orientation], ['webp', undefined, undefined]);
         assert.ok(!kept[0].buf.includes('PhoneMaker'));
-        assert.deepStrictEqual([kept[0].opts.visibility, kept[0].opts.mimeType], ['public', 'image/webp']);
+        // Private in Media, whatever the post: Blog opens it (GET /files/:id) for whoever may read the post then.
+        assert.deepStrictEqual([kept[0].opts.visibility, kept[0].opts.mimeType], ['private', 'image/webp']);
         assert.strictEqual(out.attachment.alt, 'The arm \'mid-wave\' (v2)');
         block = out.block;
         assert.strictEqual(block, `:::figure{src="${MED(1)}" alt="The arm 'mid-wave' (v2)" caption="Third try" width="1500" height="3000"}:::`);
@@ -55,10 +56,29 @@ const MED = (n) => `med_01MB${String(n).padStart(22, '0')}`;
     await check('the line goes into the body and the picture stands on the page', async () => {
         const saved = await t.get(`/api/v1/posts/${id}`, { as: key, method: 'PATCH', json: { expectedRevision: 1, body: `First words.\n\n${block}\n\nLast words.` } });
         assert.strictEqual(saved.status, 200, saved.text.slice(0, 300));
+        const opened = async (as) => { const r = await t.get(`/files/${MED(1)}`, as ? { as } : {}); return [r.status, r.headers.get('location')]; };
+        const signed = `https://openvibe.media/o/${MED(1)}?exp=${1900000000 + 120}&sig=signed-${MED(1)}`;
+        // A draft's picture is nobody's to see but its writers'.
+        assert.deepStrictEqual(await opened(), [404, null]);
+        assert.deepStrictEqual(await opened(sam), [404, null]);
+        assert.deepStrictEqual(await opened(maticus), [302, signed]);
         const live = await t.get(`/api/v1/posts/${id}/publish`, { as: key, method: 'POST', json: {} });
         assert.strictEqual(live.status, 200, live.text.slice(0, 300));
         const page = (await t.get(new URL(live.json().post.url).pathname)).text;
-        assert.match(page, new RegExp(`<img src="https://openvibe\\.media/o/${MED(1)}" alt="The arm &#39;mid-wave&#39; \\(v2\\)" width="1500" height="3000"`));
+        assert.match(page, new RegExp(`<img src="https://openvibe\\.blog/files/${MED(1)}" alt="The arm &#39;mid-wave&#39; \\(v2\\)" width="1500" height="3000"`));
+        assert.ok(!page.includes(`openvibe.media/o/${MED(1)}`), 'never Media\'s public door');
+        assert.deepStrictEqual(await opened(), [302, signed]);
+        // Members only: closed for a reader who is not one; public again: open.
+        const members = await t.get(`/api/v1/posts/${id}`, { as: key, method: 'PATCH', json: { visibility: 'members', entitlement_key: 'vip:maticus' } });
+        assert.strictEqual(members.status, 200, members.text.slice(0, 300));
+        assert.deepStrictEqual(await opened(), [404, null]);
+        assert.deepStrictEqual(await opened(sam), [404, null]);
+        const back = await t.get(`/api/v1/posts/${id}`, { as: key, method: 'PATCH', json: { visibility: 'public' } });
+        assert.strictEqual(back.status, 200, back.text.slice(0, 300));
+        assert.deepStrictEqual(await opened(), [302, signed]);
+        const json = (await t.get(`${new URL(live.json().post.url).pathname}.json`)).json();
+        const listed = JSON.stringify(json);
+        assert.ok(listed.includes(`https://openvibe.blog/files/${MED(1)}`) && !listed.includes(`openvibe.media/o/${MED(1)}`), listed.slice(0, 400));
         assert.match(page, /<figcaption>Third try/);
     });
 

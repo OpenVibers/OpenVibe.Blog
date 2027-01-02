@@ -96,10 +96,13 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
                 if (!attached.has(r.entity_id)) attached.set(r.entity_id, new Set());
                 attached.get(r.entity_id).add(r.media_id);
             }
+            // A picture Blog keeps private in Media is linked through Blog's /files/:id (clients/media.js urlFor).
+            const gated = store.gatedMedia ? await store.gatedMedia.which(found.map((r) => r.media_id)) : new Set();
             for (const i of items) {
                 const id = covers.get(i.post.id);
-                if (id) i.art = { mediaId: id, url: media.urlFor(id) };
+                if (id) i.art = { mediaId: id, url: media.urlFor(id, { gated: gated.has(id) }) };
                 else if (i.art && !attached.get(i.post.id)?.has(i.art.mediaId)) i.art = null;
+                else if (i.art) i.art = { ...i.art, url: media.urlFor(i.art.mediaId, { gated: gated.has(i.art.mediaId) }) };
             }
         }
         return items;
@@ -134,7 +137,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
                 decision,
                 authors: person && person.known ? [{ name: person.name, url: publication.abs(urls.author(person, blog)) }] : [],
                 tags: (await termsView(post, blog)).tags.map((t) => t.name),
-                image: cover ? media.urlFor(cover.mediaId) : null,
+                image: cover ? media.urlFor(cover.mediaId, cover) : null,
             });
         }
         return out;
@@ -173,14 +176,14 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
             tags: tags.map((t) => t.name),
             categories: categories.map((c) => c.name),
             series: series ? { title: series.title, url: publication.abs(urls.series(blog, series)), position: post.series_position } : null,
-            media: (await store.attachments.list(post.id)).map((a) => ({ media_id: a.mediaId, role: a.role, alt: a.alt, caption: a.caption, state: a.state, broken_reason: a.brokenReason, url: a.broken ? null : media.urlFor(a.mediaId) })),
+            media: (await store.attachments.list(post.id)).map((a) => ({ media_id: a.mediaId, role: a.role, alt: a.alt, caption: a.caption, state: a.state, broken_reason: a.brokenReason, url: a.broken ? null : media.urlFor(a.mediaId, a) })),
             citations: (await store.citations.forRevision(post.id, rev.number)).map((c) => ({ url: c.url, title: c.title, source_item_id: c.sourceItemId, retrieved_at: c.retrievedAt, quote: c.quote ? c.quote.text : null })),
             indexability: { indexable: decision.indexable, robots: decision.robots, reasons: decision.codes },
         };
     }
 
     /** BlogPosting JSON-LD from real fields only (missing → omitted). */
-    function postJsonLd({ blog, post, rev, person, tags, citations, sections = [], art = null }) {
+    function postJsonLd({ blog, post, rev, person, tags, citations, sections = [], art = null, artAttachment = null }) {
         const url = publication.postUrl(blog, post);
         return seo.structuredData.article({
             type: 'BlogPosting',
@@ -191,7 +194,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
             dateModified: post.published_revision ? rev.createdAt : null,
             authors: person && person.known ? [{ name: person.name, url: publication.abs(urls.author(person, blog)) }] : [],
             publisher: blog.kind === 'official' ? { name: 'OpenVibe', url: 'https://openvibe.network' } : null,
-            image: art ? media.urlFor(art) : null,
+            image: art ? media.urlFor(art, artAttachment) : null,
             keywords: tags.map((t) => t.name),
             inLanguage: blog.language,
             citations: citations.filter((c) => c.url).map((c) => ({ url: c.url, title: c.title })),

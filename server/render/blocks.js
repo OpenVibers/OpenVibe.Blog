@@ -121,7 +121,9 @@ function renderBody(content, attachments = [], options = {}) {
     const tree = blocks.parse(content);
     const byId = new Map((attachments || []).map((a) => [a.mediaId, a]));
     const used = new Set();
-    const urlFor = options.urlFor || (() => null);
+    // The attachment goes along: one Blog keeps private in Media (att.gated) is linked through Blog's /files/:id.
+    const givenUrlFor = options.urlFor || (() => null);
+    const urlFor = (mediaId, att) => givenUrlFor(mediaId, byId.get(mediaId) || att);
 
     const media = (mediaId) => {
         const att = byId.get(mediaId);

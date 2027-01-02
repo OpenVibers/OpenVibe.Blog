@@ -36,7 +36,7 @@
  *   GET    /icons?q=                              public                the icons and logos a post's words may hold ([[icon:name]])
  *   GET    /blocks                                public                every block a post may hold: its settings, an example, its rows
  *   POST   /posts/:id/images?alt&caption&role     blog.post.update      the picture's bytes → kept in Media, attached
- *   POST   /posts/:id/files?name&title&caption&size&cover&allow_personal   blog.post.update   any file's bytes → read, kept, attached
+ *   POST   /posts/:id/files?name&title&caption&size&cover&allow_personal&unchecked   blog.post.update   any file's bytes → read, kept, attached
  */
 const express = require('express');
 const contracts = require('openvibe-contracts');
@@ -509,7 +509,7 @@ function createApi(ctx) {
         const word = (v) => (typeof v === 'string' ? v : undefined);
         const q = req.query || {};
         const out = await ctx.postFiles.add(req.viewer, post, req.body, { name: word(q.name), title: word(q.title), caption: word(q.caption), alt: word(q.alt),
-            size: word(q.size), cover: word(q.cover), allowPersonal: word(q.allow_personal) });
+            size: word(q.size), cover: word(q.cover), allowPersonal: word(q.allow_personal), unchecked: word(q.unchecked) });
         await after(before, post.id, req);
         return out;
     }, 201));

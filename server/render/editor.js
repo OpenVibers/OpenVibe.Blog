@@ -64,6 +64,8 @@ function keyMade({ key, record, baseUrl = 'https://openvibe.blog' }) {
 }
 
 const MEDIA_O = 'https://openvibe.media/o/';
+/** A picture's address for the writer: Blog's own /files/:id for one Blog keeps private in Media (store.gatedMedia). */
+const mediaSrc = (id, gated) => (gated ? `/files/${encodeURIComponent(id)}` : MEDIA_O + id);
 const STUDIO_TABS = [['posts', 'Posts', 'list'], ['feed', 'Feed it', 'inbox'], ['covers', 'Covers', 'image'], ['settings', 'Settings', 'gear']];
 const SHOW = [['all', 'All'], ['draft', 'Drafts'], ['scheduled', 'Scheduled'], ['published', 'Published']];
 const VIS_SHORT = { public: 'Everyone', unlisted: 'Link only', members: 'Members', private: 'Only you' };
@@ -83,7 +85,7 @@ function studioViewQuery({ tab, show }) {
  *   Covers    each post's cover; a new one where Blog draws covers (the official blog), else how to add one
  *   Settings  who reads a new post, and the blog's own settings (title, theme, feeds, members) for its owner
  */
-function blogDashboard({ blog, posts, heads, role, csrf, message, publicUrl, defaultAudience = 'public', notesHtml = '', covers = new Map(), coverStyles = null, tab = '', show = '' }) {
+function blogDashboard({ blog, posts, heads, role, csrf, message, publicUrl, defaultAudience = 'public', notesHtml = '', covers = new Map(), gatedCovers = new Set(), coverStyles = null, tab = '', show = '' }) {
     const audienceWords = { public: 'Everyone', unlisted: 'Anyone with the link', private: 'Only me' };
     const writer = role === 'owner' || role === 'editor' || role === 'author';
     const tabs = STUDIO_TABS.filter(([id]) => (id === 'feed' ? Boolean(notesHtml) : id === 'settings' ? writer : true));
@@ -91,7 +93,7 @@ function blogDashboard({ blog, posts, heads, role, csrf, message, publicUrl, def
     const icon = (name, size = 16) => raw(glyphs.svg(name, { size }));
     const base = `/write/@${blog.handle}`;
     const titleOf = (p) => (heads.get(p.id) || {}).title || p.slug;
-    const coverOf = (p) => (covers.get(p.id) ? MEDIA_O + covers.get(p.id) : null);
+    const coverOf = (p) => (covers.get(p.id) ? mediaSrc(covers.get(p.id), gatedCovers.has(covers.get(p.id))) : null);
     const count = (state) => (state === 'all' ? posts.length : posts.filter((p) => p.state === state).length);
     const tabCount = { posts: posts.length, covers: posts.filter((p) => covers.has(p.id)).length };
 
@@ -366,7 +368,7 @@ ${attachments.length ? h`<ul class="ed-media">${attachments.map((a) => h`<li><sp
     // 12-13 (Blog plan B5; the owner: covers "bland, boring"): the cover, and a new one in a chosen style.
     const coverNow = attachments.find((a) => a.role === 'cover' && !a.broken);
     const coverCard = o.coverStyles ? h`<section class="ed-card ed-cover" aria-labelledby="ed-cover-h"><h2 id="ed-cover-h">Cover</h2>
-${coverNow ? h`<img class="ed-cover-img" src="https://openvibe.media/o/${coverNow.mediaId}" alt="The current cover" loading="lazy">` : h`<p class="ed-help">No cover yet.</p>`}
+${coverNow ? h`<img class="ed-cover-img" src="${mediaSrc(coverNow.mediaId, coverNow.gated)}" alt="The current cover" loading="lazy">` : h`<p class="ed-help">No cover yet.</p>`}
 <form method="post" action="/write/posts/${post.id}/cover">${csrfField(csrf)}
 <label for="cover-style">Style</label>${select('style', [['any', 'Surprise me'], ...o.coverStyles.map((x) => [x.id, x.name])], 'any')}
 <button type="submit" class="ed-quiet ed-wide">${icon('image')} Make a new cover</button>

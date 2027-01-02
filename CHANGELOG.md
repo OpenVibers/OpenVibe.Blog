@@ -7,9 +7,19 @@
   thread, a hard stop), keeps it in OpenVibe.Media with its name and type and attaches it with the role `file` (only this
   door may give that role). The answer is `{ file, findings, attachment, block }`. E-mail addresses, IPs, phone and card
   numbers are refused with what, how many and where, never a value; `cover=1` attaches a copy made by `coverSafe` and keeps
-  the original private; `allow_personal=1` takes it as it is. Keys, tokens and programs are refused always. A draft's file
-  is private in Media. A picture sent here is taken as by `/images`. The API guide has a Files part, each example tried.
+  the original private; `allow_personal=1` takes it as it is. Keys, tokens and programs (by name, type or first bytes) are
+  refused always. Only what the reader reads word by word is checked: a PDF, recording, video, font or 3D model needs
+  `unchecked=1` (`file.not_checked`); an archive or a file of no known type is refused always (`file.opaque`). A picture
+  sent here is taken as by `/images`. The API guide has a Files part, each example tried.
   `server/domain/post-files.js`; `test/post-files.test.js`.
+- **A post's files and pictures open for whoever may read the post, when they open them.** Media cannot change an
+  object's visibility after it is kept, so a file set public or private at upload stayed that way: a draft's file gave
+  readers a 404 once the post was published, and a public post's file (or any `/images` picture, public from the start,
+  drafts and members-only posts too) stayed downloadable after the post was unpublished or closed. Files and pictures
+  sent as bytes are now private in Media and recorded in `blog_gated_media` (migration 0030); pages, feeds and JSON link
+  them to `GET /files/:media_id`, which asks `canReadPost` at every open and sends the reader on to a signed Media URL that
+  lasts two minutes (never cached), else answers 404. `server/http/public.js`, `server/clients/media.js` `signedUrl`;
+  `test/post-files.test.js`, `test/post-images.test.js`.
 - **A post can look like a report, a guide or a story.** A revision's new `look` field (beside `layout` and `art`) is a
   preset (`story`, `devblog`, `report`, `evidence`, `guide`, `data`, `note`) with knobs over it: accent, width, font,
   density, contents, numbers, opening, shelf and backdrop. It goes through POST and PATCH (kept or cleared as art is),

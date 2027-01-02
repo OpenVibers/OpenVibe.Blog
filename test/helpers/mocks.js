@@ -6,7 +6,7 @@
  *              /internal/ai-training/check (needs network.ai_training.read; everyone on until aiTraining.set(subject,
  *              false); aiTraining.down = true answers 503; aiTraining.calls counts the checks)
  *   Community  /api/v1/comments/threads/resolve, GET thread, POST comment, PUT visibility
- *   Media      /api/v2/<app>/objects/:id → 200 | 404 | 410 by a table the test controls
+ *   Media      /api/v2/<app>/objects/:id → 200 | 404 | 410 by a table the test controls; …/:id/download?format=json → a signed URL
  * userToken()/serviceToken() mint the tokens browsers and services present to Blog.
  */
 const http = require('http');
@@ -249,14 +249,26 @@ async function startCommunity({ network }) {
 async function startMedia({ network }) {
     const objects = new Map();   // id → 'ready' | 'deleted' | 'gone' (404), or explicit fixture projection
     const asked = [];
+    const signed = [];   // the signed-URL asks: { app, id, ttl, format }
     let down = false;
     const srv = await listen((req, raw, json, res) => {
         if (down) return json(503, { code: 'down' });
-        const m = req.url.match(/^\/api\/v2\/([a-z0-9-]+)\/objects\/(med_[0-9A-Z]+)$/);
-        if (!m) return json(404, { code: 'route.not_found' });
+        // A private object's short-lived signed URL (GET …/objects/:id/download?format=json&ttl=), as Media answers it.
+        const d = req.url.match(/^\/api\/v2\/([a-z0-9-]+)\/objects\/(med_[0-9A-Za-z]+)\/download\?(.*)$/);
+        const m = d ? null : req.url.match(/^\/api\/v2\/([a-z0-9-]+)\/objects\/(med_[0-9A-Z]+)$/);
+        if (!m && !d) return json(404, { code: 'route.not_found' });
         const token = String(req.headers.authorization || '').slice(7);
         const v = serviceAuth.verifyServiceToken(token, { publicKey: network.publicPem, issuer: network.url, audience: 'openvibe.media' });
         if (!v.ok || !(v.claims.cap || []).includes('media.object.read')) return json(403, { code: 'capability.denied' });
+        if (d) {
+            const q = new URLSearchParams(d[3]);
+            signed.push({ app: d[1], id: d[2], ttl: Number(q.get('ttl')), format: q.get('format') });
+            const st = objects.get(d[2]);
+            if (!st || st === 'gone') return json(404, { code: 'media.object.not_found' });
+            if (st === 'deleted') return json(410, { code: 'media.object.deleted' });
+            const exp = 1900000000 + Number(q.get('ttl') || 0);
+            return json(200, { url: `https://openvibe.media/o/${d[2]}?exp=${exp}&sig=signed-${d[2]}`, expires_at: new Date(exp * 1000).toISOString(), public: false });
+        }
         asked.push({ app: m[1], id: m[2] });
         const st = objects.get(m[2]);
         if (st && typeof st === 'object') {
@@ -267,7 +279,7 @@ async function startMedia({ network }) {
         if (st === 'deleted') return json(410, { code: 'media.object.deleted' });
         return json(200, { id: m[2], lifecycle_status: 'ready' });
     });
-    return { ...srv, objects, asked, setDown: (v) => { down = v; } };
+    return { ...srv, objects, asked, signed, setDown: (v) => { down = v; } };
 }
 
 module.exports = { startNetwork, startCommunity, startMedia, listen };

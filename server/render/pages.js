@@ -244,6 +244,11 @@ function mergeSections(blockSections, markdownSections) {
 }
 
 // ── Looks (domain/looks.js): only a post that has one; a post without a look renders as it did before looks ──
+/** urlFor with the post's own attachment beside each id: one Blog keeps private (att.gated) links to Blog's /files/:id. */
+function withAttachments(urlFor, attachments) {
+    const byId = new Map((attachments || []).filter((a) => a && a.mediaId).map((a) => [a.mediaId, a]));
+    return (mediaId, att) => urlFor(mediaId, byId.get(mediaId) || att);
+}
 /** The files a post's shelf draws: attachments with the role 'file' (openvibe-shared/ov-files draws them later). */
 const shelfFiles = (attachments) => attachments.filter((a) => a && a.role === 'file' && a.mediaId && !a.broken);
 function shelfHtml(files, urlFor, where) {
@@ -278,6 +283,7 @@ function lookAttrs(look) {
 function postPage(o) {
     // Captions the pipeline wrote before 11-29 ("… 1440px, 2026-11-28.") read in plain words.
     if (Array.isArray(o.attachments)) o = { ...o, attachments: o.attachments.map((a) => (a && a.caption ? { ...a, caption: plainCaption(a.caption) } : a)) };
+    if (typeof o.urlFor === 'function') o = { ...o, urlFor: withAttachments(o.urlFor, o.attachments) };
     const { blog, blogUrl, post, rev, author, tags, categories, series, attachments, citations, disclosure, decisionNote, comments, canEdit, urlFor, shareUrl } = o;
     const rel = blog.kind === 'official' ? 'noopener' : 'nofollow ugc noopener';
     // The newest unbroken cover at the first position, as the index and the feed Network reads (12-12, Codex's note 604: a

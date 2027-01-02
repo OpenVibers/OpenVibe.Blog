@@ -69,6 +69,17 @@ async function openDb(config, { log = console, registry } = {}) {
  */
 function createStore(db, { now = () => Date.now(), leaseMs = 60000 } = {}) {
     const revisions = createRevisionStore(db, { prefix: 'blog_post', now });
+    const gatedMedia = createGatedMedia(db, { now });
+    const attachments = createAttachmentStore(db, { prefix: 'blog_post', now });
+    // Every list of a post's attachments says which ones Blog serves itself (gated: true), so each page, feed and
+    // JSON that draws them links to /files/:media_id instead of Media's public URL (clients/media.js urlFor).
+    const listAttachments = attachments.list.bind(attachments);
+    attachments.list = async (...args) => {
+        const rows = await listAttachments(...args);
+        if (!rows.length) return rows;
+        const gated = await gatedMedia.which(rows.map((a) => a.mediaId));
+        return rows.map((a) => (gated.has(a.mediaId) ? { ...a, gated: true } : a));
+    };
     return {
         db,
         now,
@@ -77,7 +88,8 @@ function createStore(db, { now = () => Date.now(), leaseMs = 60000 } = {}) {
         taxonomy: createTaxonomy(db, { prefix: 'blog', now }),
         // Few attempts: a scheduled publish that cannot happen should say so soon (blog.schedule.failed).
         scheduler: createScheduler(db, { prefix: 'blog', now, leaseMs, maxAttempts: 3, backoffMs: [30000, 120000] }),
-        attachments: createAttachmentStore(db, { prefix: 'blog_post', now }),
+        attachments,
+        gatedMedia,
         discussion: createDiscussionRefs(db, { prefix: 'blog_post', now }),
         // The shared log records a person's review; the product adds the ai_editor kind and keeps the kinds of both.
         reviews: createReviewKindLog(createReviewLog(db, { prefix: 'blog_post', now }), { db, prefix: 'blog_post', now }),
@@ -85,6 +97,30 @@ function createStore(db, { now = () => Date.now(), leaseMs = 60000 } = {}) {
         sequencer: createIndexSequencer(db, { prefix: 'blog', now }),
         tx: async (fn) => await db.tx(() => fn()),
         close: () => db.close(),
+    };
+}
+
+/**
+ * The Media objects Blog keeps private and serves itself (migrations/0030_gated_media.sql): the files and pictures a
+ * writer sends as bytes. add(mediaId, postId) before the object is attached; get(mediaId) → { mediaId, postId } | null;
+ * which(ids) → the Set of those ids that are gated.
+ */
+function createGatedMedia(db, { now = () => Date.now() } = {}) {
+    return {
+        async add(mediaId, postId) {
+            await db.prepare('INSERT INTO blog_gated_media (media_id, post_id, created_at) VALUES (?, ?, ?) ON CONFLICT (media_id) DO NOTHING')
+                .run(String(mediaId), String(postId), now());
+        },
+        async get(mediaId) {
+            const row = await db.prepare('SELECT media_id, post_id FROM blog_gated_media WHERE media_id = ?').get(String(mediaId));
+            return row ? { mediaId: row.media_id, postId: row.post_id } : null;
+        },
+        async which(ids) {
+            const list = [...new Set((ids || []).filter(Boolean).map(String))];
+            if (!list.length) return new Set();
+            const rows = await db.prepare(`SELECT media_id FROM blog_gated_media WHERE media_id IN (${list.map(() => '?').join(',')})`).all(...list);
+            return new Set(rows.map((r) => r.media_id));
+        },
     };
 }
 
@@ -96,4 +132,4 @@ async function openStore(config, { now, leaseMs, log } = {}) {
 const CHARTER_TABLES = ['blogs', 'blog_memberships', 'blog_posts', 'blog_post_revisions', 'blog_series',
     'blog_taxonomy', 'blog_post_terms', 'blog_schedules', 'blog_redirects', 'blog_feed_settings'];
 
-module.exports = { openDb, openStore, createStore, CHARTER_TABLES, MIGRATIONS };
+module.exports = { openDb, openStore, createStore, createGatedMedia, CHARTER_TABLES, MIGRATIONS };

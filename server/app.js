@@ -115,8 +115,9 @@ async function createApp(opts = {}) {
     // A writer's own picture, sent as bytes with the blog key (POST /api/v1/posts/:id/images).
     const mediaUpload = opts.imageUpload || require('./covers').mediaUploader(config, fetchImpl, media);
     const postImages = require('./domain/post-images').createPostImages({ posts, access, store, sharp, upload: mediaUpload });
-    // Any file for a post (POST /api/v1/posts/:id/files): read by openvibe-shared/files, kept in Media, a picture as above.
-    const postFiles = require('./domain/post-files').createPostFiles({ posts, access, store, upload: mediaUpload, images: postImages });
+    // Any file for a post (POST /api/v1/posts/:id/files): read by openvibe-shared/files, kept private in Media and served
+    // by Blog's GET /files/:media_id to whoever may read the post (http/public.js), a picture as above.
+    const postFiles = require('./domain/post-files').createPostFiles({ posts, access, store, upload: mediaUpload, images: postImages, urlFor: media.urlFor });
     const patchNotes = opts.patchNotes || require('./patch-notes').createPatchNotes({ config, store, blogs, posts, publication, aiDrafts, media, covers, fetchImpl, log });
     // The changelog's tags: housekeeping is internal without a model; the rest ask OpenVibe.AI's
     // blog.changelog.tag task (server/changelog/tagger.js), whose owner-chosen model answers.

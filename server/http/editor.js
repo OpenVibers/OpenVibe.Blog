@@ -253,10 +253,11 @@ function createEditorRoutes(ctx) {
         // The Studio (12-13, plan §11b B5): one page per blog in tabs that work without JavaScript (?tab=…): the posts with
         // their covers, what feeds it, the covers, and its settings.
         const covers = posts.coversOf ? await posts.coversOf(list.map((p) => p.id)).catch(() => new Map()) : new Map();
+        const gatedCovers = store.gatedMedia ? await store.gatedMedia.which([...covers.values()]).catch(() => new Set()) : new Set();
         // A new cover where Blog draws covers on its own budget: the official blog, for someone who may edit there (as the
         // post editor's Cover card decides).
         const coverStyles = blog.kind === 'official' && ctx.covers && ctx.covers.enabled && await access.canWrite(store, req.viewer, blog, 'edit') ? COVER_STYLES : null;
-        page(req, res, blog.title, editor.blogDashboard({ blog, notesHtml, posts: list, heads, covers, coverStyles, tab: String(req.query.tab || ''), show: String(req.query.show || ''), role: await access.effectiveRole(store, req.viewer, blog) || 'staff', csrf: csrf(req), message: flashOf(req), publicUrl: publication.blogPath(blog), defaultAudience }));
+        page(req, res, blog.title, editor.blogDashboard({ blog, notesHtml, posts: list, heads, covers, gatedCovers, coverStyles, tab: String(req.query.tab || ''), show: String(req.query.show || ''), role: await access.effectiveRole(store, req.viewer, blog) || 'staff', csrf: csrf(req), message: flashOf(req), publicUrl: publication.blogPath(blog), defaultAudience }));
     }));
 
     const titleOwner = async req => {

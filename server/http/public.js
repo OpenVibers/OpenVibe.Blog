@@ -562,7 +562,7 @@ function createPublicRoutes(ctx) {
             canonical: publication.postUrl(blog, post),
             type: 'article',
             author: person.known ? person.name : undefined,
-            image: postArt ? media.urlFor(postArt) : titlePicture ? publication.abs(titlePicturePath(blog, post, rev)) : null,
+            image: postArt ? media.urlFor(postArt, attachments.find((a) => a.mediaId === postArt)) : titlePicture ? publication.abs(titlePicturePath(blog, post, rev)) : null,
             ...(titlePicture ? { imageAlt: rev.fields.title, imageWidth: 1200, imageHeight: 630 } : {}),
             published: post.first_published_at ? new Date(post.first_published_at).toISOString() : null,
             modified: post.published_revision ? rev.createdAt : null,
@@ -597,7 +597,7 @@ function createPublicRoutes(ctx) {
                 terms: termLinks,
             }),
             // After body (properties run in order): the article's JSON-LD names the terms the body linked.
-            jsonLd: preview ? [] : [withMentions(reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt }), termLinks), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
+            jsonLd: preview ? [] : [withMentions(reading.postJsonLd({ blog, post, rev, person, tags, citations, sections: bodySections, art: postArt, artAttachment: attachments.find((a) => a.mediaId === postArt) }), termLinks), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : publication.postUrl(blog, post) })))],
             styles: ['kit.css'],
         }, { cacheable });
     }
@@ -673,6 +673,37 @@ function createPublicRoutes(ctx) {
     }
 
     // Read exactly the same post/visible revision as the page, before touching the shared image bytes.
+    // A file or picture Blog keeps private in Media (store.gatedMedia: sent as bytes to /files or /images). Whoever may
+    // read its post right now (the same canReadPost as the page: published and public or unlisted, a member, an entitled
+    // VIP reader, a person it is shared with, a writer of the draft) is sent on to a signed Media URL that lasts two
+    // minutes; anyone else gets the same 404 as for a missing file. Asked anew on every open and never cached, so a
+    // draft's file opens once the post is published and stops opening once it is unpublished, deleted or closed.
+    router.get('/files/:mediaId', wrap(async (req, res) => {
+        res.vary('Cookie');
+        res.vary('Authorization');
+        res.set('Cache-Control', 'private, no-store');
+        res.set('X-Robots-Tag', 'noindex');
+        const gone = () => res.status(404).type('text/plain').send('Not found');
+        const mediaId = String(req.params.mediaId || '');
+        if (!/^med_[0-9A-Za-z]{10,40}$/.test(mediaId)) return gone();
+        const gate = await store.gatedMedia.get(mediaId);
+        if (!gate) return gone();
+        // Still on its post (taken off, it is no longer the post's to hand out), and the post readable by this reader now.
+        const may = async () => {
+            const p = await posts.get(gate.postId);
+            const b = p && await blogs.get(p.blog_id);
+            if (!b || !(await store.attachments.list(p.id)).some((a) => a.mediaId === mediaId && !a.broken)) return false;
+            return (await access.canReadPost(store, req.viewer, b, p, entitlements, sharing)).allowed === true;
+        };
+        if (!await may()) return gone();
+        let signed = null;
+        try { signed = await media.signedUrl(mediaId); } catch { return res.status(503).type('text/plain').send('The file cannot be opened right now'); }
+        if (!signed) return gone();
+        // The post may have been unpublished, closed or lost the file while Media answered: asked again before handing it out.
+        if (!await may()) return gone();
+        return res.redirect(302, signed.url);
+    }));
+
     router.get('/@:handle/:slug/title-picture/:revision.png', wrap(async (req, res) => {
         const number = Number(req.params.revision);
         if (!/^[1-9][0-9]*$/.test(req.params.revision) || !Number.isSafeInteger(number)) return notFound(req, res);
