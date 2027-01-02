@@ -379,6 +379,20 @@ route('post', '/posts/{id}/images', {
         image: { type: 'object', properties: { media_id: str(), width: { type: 'integer' }, height: { type: 'integer' }, bytes: { type: 'integer' }, animated: { type: 'boolean' } } },
         attachment: { type: 'object' }, block: nullable('string') } }), ...errors() },
 });
+route('post', '/posts/{id}/files', {
+    operationId: 'addPostFile', summary: 'Send any file: read, kept in OpenVibe.Media and attached to the post', tags: ['media'], security: PERSON, parameters: [POST,
+        { ...query('name', str({ maxLength: 160 }), 'The file\'s name with its ending: report.csv'), required: true }, query('title', str(), 'A title over the file'),
+        query('caption', str(), 'A line under the file'), query('size', { type: 'string', enum: ['card', 'open', 'chip'], default: 'card' }, 'How the block shows it'),
+        query('cover', { type: 'string', enum: ['1'] }, 'Attach a copy with personal data covered; the original stays private'),
+        query('allow_personal', { type: 'string', enum: ['1'] }, 'Attach it with the personal data it holds, on purpose')],
+    description: 'blog.post.update, also with a blog key. The body is the file itself, any type, at most 25 MB. What is in it is read (openvibe-shared/files): a file holding e-mail addresses, IPs, phone or card numbers is refused with what, how many and where (never a value) unless cover=1 or allow_personal=1; keys, tokens and programs are refused always. A picture is taken as by /images. It stays private in Media while the post is not public. `findings` is for the writer who sent it only. `block` is the line to put into the post\'s body.',
+    requestBody: { required: true, content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } },
+    responses: { 201: json('The file, what was found in it, its attachment and its block', { type: 'object', properties: {
+        file: { type: 'object', properties: { media_id: str(), name: str(), kind: str(), mime: str(), bytes: { type: 'integer' }, title: nullable('string'), facts: arrayOf({ type: 'object', properties: { label: str(), value: str() } }),
+            problem: nullable('string'), visibility: { type: 'string', enum: ['public', 'private'] }, covered: { type: 'boolean' }, original_id: nullable('string') } },
+        findings: arrayOf({ type: 'object', properties: { what: { type: 'string', enum: ['email', 'ip', 'phone', 'card', 'key'] }, count: { type: 'integer' }, where: arrayOf(str()) } }),
+        attachment: { type: 'object' }, block: str() } }), ...errors([400, 401, 403, 404, 413, 422, 429, 502, 503]) },
+});
 route('delete', '/posts/{id}/attachments/{aid}', {
     operationId: 'detachMedia', summary: 'Remove an attachment from a post', tags: ['media'], security: PERSON, parameters: [POST, ATTACHMENT],
     description: 'blog.post.update.',

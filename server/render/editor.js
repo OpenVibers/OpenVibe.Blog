@@ -258,7 +258,7 @@ function postForm({ blog, post, head, terms, series, csrf, message, action, base
     const owned = split ? ' form="post-form"' : '';
     const own = raw(owned);
     const main = h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}"><link rel="stylesheet" href="/shared/ov-code.css">
 <link rel="stylesheet" href="${asset('css/editor.css')}">
 <script src="${asset('js/publishing-audio.js')}" defer></script>
 ${flash(message)}

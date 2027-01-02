@@ -1132,12 +1132,13 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             });
         },
 
-        async attach(viewer, post, { mediaId, role = 'inline', alt = null, caption = null, position = 0 } = {}, { coverMode = null } = {}) {
+        // The role 'file' is only for a file the reader has looked at (domain/post-files.js), never an id sent in by hand.
+        async attach(viewer, post, { mediaId, role = 'inline', alt = null, caption = null, position = 0 } = {}, { coverMode = null, read = false } = {}) {
             actingSubject(viewer);
             if (!await access.canWrite(store, viewer, await blogOf(post), 'edit', post)) throw new ApiError(403, 'post.forbidden', 'You cannot edit this post');
             const id = String(mediaId || '').trim();
             if (!isMediaId(id) || !id.startsWith('med_')) throw new ApiError(422, 'media.invalid_id', 'Attach an OpenVibe.Media object id (med_…)');
-            if (!MEDIA_ROLES.includes(role)) throw new ApiError(422, 'media.invalid_role', `role must be one of ${MEDIA_ROLES.join(', ')}`);
+            if (!MEDIA_ROLES.includes(role) && !(role === 'file' && read)) throw new ApiError(422, 'media.invalid_role', `role must be one of ${MEDIA_ROLES.join(', ')}`);
             const pos = parseInt(position, 10);
             const attach = () => store.attachments.attach({
                 entityId: post.id, mediaId: id, role, alt: alt || null, caption: caption || null, position: Number.isInteger(pos) ? pos : 0,

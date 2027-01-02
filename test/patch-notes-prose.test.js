@@ -121,7 +121,7 @@ const cleanCopy = {
         for (const body of [
             `2 changes on **Live\nand Run**; each is in the full list below.`,
             `<blockquote>\n${legacyCopy}\n</blockquote>`,
-            `~~~text example\n${legacyCopy}\n~~~~`,
+            `\`\`\`text \`example\n${legacyCopy}\n~~~~`,      // a backtick after the three: no fence, so these are words people read
             `    > ${legacyCopy}`,
             `<details>${legacyCopy}</details>`,
         ]) assert.ok(scan({ body: intro + '\n\n' + body }).blocking.some((b) => b.code === 'slop.patch_template'), body);
@@ -424,7 +424,7 @@ const cleanCopy = {
             const cases = [
                 ['wrapped template', intro + '\n\n2 changes on Live\nand Run; each is in the full list below.', {}, false],
                 ['displayed quote tags', `${intro}\n\n<blockquote>\n${legacyCopy}\n</blockquote>`, {}, false],
-                ['displayed malformed fence', `${intro}\n\n~~~text example\n${legacyCopy}\n~~~~`, {}, false],
+                ['displayed malformed fence', `${intro}\n\n\`\`\`text \`example\n${legacyCopy}\n~~~~`, {}, false],
                 ['source-only', sourceList, { series: 'Patch notes' }, false],
                 ['dash counts', '## The weekly list\n\n- Live — 2 changes\n- Run — 1 change', { tags: ['patch-notes'] }, false],
                 ['table counts', countsTable, { series: 'Patch notes' }, false],
@@ -462,7 +462,7 @@ const cleanCopy = {
                 assert.equal(page.status, allow ? 200 : 404, label);
                 if (allow && label === 'real prose with examples and sources') {
                     assert.match(page.text, /<blockquote>/);
-                    assert.match(page.text, /<pre><code class="language-text">/);
+                    assert.match(page.text, /<pre class="ovc-pre"/);
                     assert.match(page.text, /class="md-table"/);
                     assert.match(page.text, /<details/);
                 }
