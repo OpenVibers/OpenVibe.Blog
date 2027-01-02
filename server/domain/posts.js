@@ -966,9 +966,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                     // read or wait for it (their schedule then re-reads the row and sets 'scheduled' itself). State
                     // alone cannot tell a stale reset from a live one: cancelled and scheduled again, the post is
                     // 'scheduled' again for the new job, and drafting it would show a draft that publishes anyway.
-                    // Reset only when the failed job is still the current one: no other job pending or running.
+                    // Reset only when the failed job is still the current one: no other publish pending or running. Only a
+                    // publish makes the post 'scheduled' (schedule()); a pending unpublish of a post that never published
+                    // does nothing when due (applyUnpublish), so it does not keep the post scheduled.
                     const post = await lockedPost(job.entityId);
-                    const superseded = post && await db.prepare(`SELECT id FROM ${JOBS} WHERE entity_id = ? AND status IN ('pending', 'running') AND id <> ? LIMIT 1`).get(post.id, String(job.id));
+                    const superseded = post && await db.prepare(`SELECT id FROM ${JOBS} WHERE entity_id = ? AND action = 'publish' AND status IN ('pending', 'running') AND id <> ? LIMIT 1`).get(post.id, String(job.id));
                     if (post && post.state === 'scheduled' && !superseded) await db.prepare("UPDATE blog_posts SET state = 'draft', updated_at = ? WHERE id = ? AND state = 'scheduled'").run(store.now(), post.id);
                     await outbox.emit({
                         event_type: 'blog.schedule.failed', actor: { type: 'service', id: 'blog' }, visibility: 'internal', priority: 'important',

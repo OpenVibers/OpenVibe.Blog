@@ -5,6 +5,8 @@
 // scheduled post still returns to draft. Under test:pg the old read and the newer
 // cancel+reschedule use separate transactions; on PGlite (one connection) the old read is retained
 // across the intervening committed change, as in schedule-failure-reset-race.test.js.
+// unpublish-only: only a publish keeps the post scheduled. A failed publish with a later pending unpublish for the same
+// post (which does nothing when due: the post never published) returns it to draft; a running publish keeps it scheduled.
 const assert = require('node:assert/strict');
 const { createTestDb } = require('openvibe-sdk/testing');
 const { createPosts } = require('../server/domain/posts');
@@ -13,12 +15,15 @@ async function main() {
     const t = await createTestDb({
         service: 'blogreschedule',
         store: process.env.BLOG_TEST_STORE || 'pglite',
-        seedKey: 'schedule-failure-after-reschedule-state-v1',
+        seedKey: 'schedule-failure-after-reschedule-state-v2',
         seed: async (db) => {
             await db.exec('CREATE TABLE blog_posts (id text PRIMARY KEY, state text NOT NULL, updated_at bigint NOT NULL)');
-            await db.exec('CREATE TABLE blog_schedule_jobs (id text PRIMARY KEY, entity_id text NOT NULL, status text NOT NULL)');
-            await db.exec("INSERT INTO blog_posts VALUES ('race', 'scheduled', 10), ('ordinary', 'scheduled', 10)");
-            await db.exec("INSERT INTO blog_schedule_jobs VALUES ('old-job', 'race', 'failed'), ('ordinary-job', 'ordinary', 'failed')");
+            // The real action column (openvibe-publishing/schedule): publish or unpublish.
+            await db.exec("CREATE TABLE blog_schedule_jobs (id text PRIMARY KEY, entity_id text NOT NULL, action text NOT NULL CHECK (action IN ('publish','unpublish')), status text NOT NULL)");
+            await db.exec("INSERT INTO blog_posts VALUES ('race', 'scheduled', 10), ('ordinary', 'scheduled', 10), ('unpub', 'scheduled', 10), ('running', 'scheduled', 10)");
+            await db.exec(`INSERT INTO blog_schedule_jobs VALUES ('old-job', 'race', 'publish', 'failed'), ('ordinary-job', 'ordinary', 'publish', 'failed'),
+                ('unpub-job', 'unpub', 'publish', 'failed'), ('unpub-later', 'unpub', 'unpublish', 'pending'),
+                ('running-old', 'running', 'publish', 'failed'), ('running-new', 'running', 'publish', 'running')`);
         },
     });
     const db = t.db, editor = t.open ? t.open() : db;
@@ -29,7 +34,7 @@ async function main() {
     // ended (openvibe-sdk/db), so it would not be the committed change the stale failure must see.
     const reschedule = async () => {
         await editor.prepare("UPDATE blog_posts SET state = 'scheduled', updated_at = ? WHERE id = ?").run(20, 'race');
-        await editor.prepare("INSERT INTO blog_schedule_jobs VALUES ('new-job', 'race', 'pending')").run();
+        await editor.prepare("INSERT INTO blog_schedule_jobs VALUES ('new-job', 'race', 'publish', 'pending')").run();
     };
     // Before the stale failure goes on: the reschedule has committed, row and new job both.
     const rescheduled = async () => {
@@ -95,8 +100,18 @@ async function main() {
         await posts.runScheduled('fixture');
         const ordinary = await read(db, 'ordinary');
         assert.deepEqual([ordinary.state, Number(ordinary.updated_at)], ['draft', 30], 'an unchanged scheduled row still returns to draft');
-        assert.equal(receipts, 2, 'each failed receipt is still recorded');
-        console.log('schedule-failure-after-reschedule-race: ' + t.store + ' rescheduled post stays scheduled; unchanged scheduled row reset');
+        // unpublish-only: the only publish failed for good; the later pending unpublish does not replace it.
+        failedJob = { id: 'unpub-job', entityId: 'unpub', action: 'publish', revision: null, runAt: null, attempts: 5, lastError: 'fixture refusal' };
+        await posts.runScheduled('fixture');
+        const unpub = await read(db, 'unpub');
+        assert.deepEqual([unpub.state, Number(unpub.updated_at)], ['draft', 30], 'a pending unpublish alone does not keep a post scheduled whose only publish failed');
+        // A publish still running for the post is a replacement: it stays scheduled.
+        failedJob = { id: 'running-old', entityId: 'running', action: 'publish', revision: null, runAt: null, attempts: 5, lastError: 'fixture refusal' };
+        await posts.runScheduled('fixture');
+        const running = await read(db, 'running');
+        assert.deepEqual([running.state, Number(running.updated_at)], ['scheduled', 10], 'a running publish for the post keeps it scheduled');
+        assert.equal(receipts, 4, 'each failed receipt is still recorded, one per failed job');
+        console.log('schedule-failure-after-reschedule-race: ' + t.store + ' rescheduled post stays scheduled; unchanged scheduled row reset; unpublish-only reset; running publish kept');
     } finally {
         if (editor !== db) await editor.close();
         await t.close();
