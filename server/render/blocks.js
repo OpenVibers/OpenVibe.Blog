@@ -201,6 +201,34 @@ function renderBody(content, attachments = [], options = {}) {
     };
 }
 
+/**
+ * What a writer should know about the blocks of a body they saved: [{ block, message }], empty when all is well. The body
+ * is kept either way (a half-typed block must not lose somebody's text); a block its renderer cannot read is drawn
+ * without its bad rows, and a picture that does not exist stands as "no longer available". exists(id) → false when Media
+ * has no such object; when it cannot say (null, a throw) nothing is said about the picture.
+ */
+async function problemsOf(content, { exists = async () => null } = {}) {
+    const tree = blocks.parse(content);
+    const out = blocks.validate(tree).errors.map((e) => ({ block: e.path, message: e.message }));
+    const named = new Map(); // id → the block that names it first
+    const names = (block, ids) => { for (const id of ids) if (/^med_[0-9A-HJKMNP-TV-Z]{26}$/.test(String(id)) && !named.has(id)) named.set(id, block); };
+    blocks.walk(tree, (node) => {
+        const a = node.attrs || {};
+        if (node.type === 'text') names('media', [...String(node.value).matchAll(new RegExp(MEDIA_LINE.source, 'gm'))].map((m) => m[1]));
+        else if (node.type === 'figure' || node.type === 'audio') names(node.type, [a.src]);
+        else if (node.type === 'pic') names('pic', [a.id]);
+        else if (node.type === 'hero') names('hero', [a.art]);
+        else if (node.type === 'compare') names('compare', [a.before, a.after]);
+        else if (node.type === 'gallery') names('gallery', String(a.items || '').split(/[\s,]+/));
+    });
+    await Promise.all([...named].slice(0, 40).map(async ([id, block]) => {
+        let there = null;
+        try { there = await exists(id); } catch { there = null; }
+        if (there === false) out.push({ block, message: `OpenVibe.Media has no picture ${id}` });
+    }));
+    return out.slice(0, 50);
+}
+
 /** The plain text of a body: what a feed, a search document and an AI reader get. */
 function bodyText(content) {
     return blocks.toText(blocks.parse(content));
@@ -211,4 +239,4 @@ function bodyBlocks(content) {
     return blocks.parse(content);
 }
 
-module.exports = { renderBody, bodyText, bodyBlocks, sectionsOf, firstHeading, heroOf, patchNoteWindows, renderProse };
+module.exports = { problemsOf, renderBody, bodyText, bodyBlocks, sectionsOf, firstHeading, heroOf, patchNoteWindows, renderProse };

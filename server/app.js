@@ -112,6 +112,9 @@ async function createApp(opts = {}) {
     try { sharp = require('sharp'); } catch { sharp = null; }
     const covers = opts.covers || require('./covers').createCovers({ config, posts, media, fetchImpl, log, sharp,
         upload: config.covers === false ? null : require('./covers').mediaUploader(config, fetchImpl, media) });
+    // A writer's own picture, sent as bytes with the blog key (POST /api/v1/posts/:id/images).
+    const postImages = require('./domain/post-images').createPostImages({ posts, access, store, sharp,
+        upload: opts.imageUpload || require('./covers').mediaUploader(config, fetchImpl, media) });
     const patchNotes = opts.patchNotes || require('./patch-notes').createPatchNotes({ config, store, blogs, posts, publication, aiDrafts, media, covers, fetchImpl, log });
     // The changelog's tags: housekeeping is internal without a model; the rest ask OpenVibe.AI's
     // blog.changelog.tag task (server/changelog/tagger.js), whose owner-chosen model answers.
@@ -130,7 +133,7 @@ async function createApp(opts = {}) {
     const aiTraining = require('./domain/ai-training').createPostTraining({ store, config, fetchImpl, log });
     // Network's term registry, linked into public post prose by the shared linker (never blocks a page; off in a drill).
     const terms = opts.terms || require('openvibe-shared/ov-terms-linker').createLinker({ url: config.networkInternalUrl, site: 'blog', fetch: fetchImpl, log, drill: config.analytics.drill });
-    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks, aiTraining, terms };
+    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, postImages, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks, aiTraining, terms };
 
     const app = express();
     app.disable('x-powered-by');

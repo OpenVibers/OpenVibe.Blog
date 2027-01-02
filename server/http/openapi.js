@@ -225,7 +225,7 @@ route('post', '/blogs/{handle}/posts', {
         tags: arrayOf(str({ maxLength: 50 })), categories: arrayOf(str()), series: nullable('string'), series_position: nullable('integer', { minimum: 1 }),
         allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, autolink: { type: 'boolean', description: 'False: no automatic term links on this post.' }, citations: arrayOf(citation), message: str(),
     } }),
-    responses: { 201: json('The post and its revision number', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' } } }), ...errors() },
+    responses: { 201: json('The post, its revision number and what is wrong with its blocks (saved all the same)', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' }, block_problems: arrayOf({ type: 'object', properties: { block: str(), message: str() } }) } }), ...errors() },
 });
 route('get', '/blogs/{handle}/feed', {
     operationId: 'getBlogFeed', summary: 'The blog\'s JSON Feed', tags: ['feeds'], security: ANONYMOUS, parameters: [HANDLE],
@@ -250,7 +250,7 @@ route('patch', '/posts/{id}', {
         tags: arrayOf(str()), categories: arrayOf(str()), series: nullable('string'), series_position: nullable('integer'),
         allow_comments: { type: 'boolean' }, noindex: { type: 'boolean' }, autolink: { type: 'boolean', description: 'False: no automatic term links on this post.' }, citations: arrayOf(citation), message: str(),
     } }),
-    responses: { 200: json('The post, the revision and whether one was created', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' }, created: { type: 'boolean' } } }), ...errors([412]) },
+    responses: { 200: json('The post, the revision, whether one was created, and what is wrong with its blocks (saved all the same)', { type: 'object', properties: { post: ref('Post'), revision: { type: 'integer' }, created: { type: 'boolean' }, block_problems: arrayOf({ type: 'object', properties: { block: str(), message: str() } }) } }), ...errors([412]) },
 });
 const receipt = (type) => ({ type, properties: {
     post_id: str(), revision: { type: 'integer' }, url: str({ format: 'uri' }), visibility: str(), public: { type: 'boolean' },
@@ -341,6 +341,22 @@ route('post', '/posts/{id}/attachments', {
         alt: nullable('string'), caption: nullable('string'), position: { type: 'integer', minimum: 0, default: 0 },
     } }),
     responses: { 201: json('The attachment', { type: 'object', properties: { attachment: { type: 'object' } } }), ...errors() },
+});
+route('get', '/posts/{id}/preview', {
+    operationId: 'previewPost', summary: 'The post\'s page as it would be read', tags: ['posts'], security: PERSON, parameters: [POST,
+        query('revision', { type: 'integer', minimum: 1 }, 'A revision other than the newest')],
+    description: 'blog.post.read, for who may edit the post: the whole page as HTML, drafts too. Nobody else sees it and no view is counted.',
+    responses: { 200: { description: 'The page', content: { 'text/html': { schema: str() } } }, ...errors([401, 403, 404, 429]) },
+});
+route('post', '/posts/{id}/images', {
+    operationId: 'addPostImage', summary: 'Send a picture: kept in OpenVibe.Media and attached to the post', tags: ['media'], security: PERSON, parameters: [POST,
+        { ...query('alt', str(), 'What the picture shows'), required: true }, query('caption', str(), 'A line under the picture'),
+        query('role', { type: 'string', enum: ['cover', 'inline', 'gallery'], default: 'inline' }), query('position', { type: 'integer', minimum: 0, default: 0 })],
+    description: 'blog.post.update, also with a blog key. The body is the picture itself (PNG, JPEG, WebP, GIF or AVIF, at most 15 MB). It is encoded anew as WebP, at most 2400 pixels wide, without what a camera wrote into it. `block` is the line to put into the post\'s body.',
+    requestBody: { required: true, content: Object.fromEntries(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'].map((t) => [t, { schema: { type: 'string', format: 'binary' } }])) },
+    responses: { 201: json('The picture, its attachment and its block', { type: 'object', properties: {
+        image: { type: 'object', properties: { media_id: str(), width: { type: 'integer' }, height: { type: 'integer' }, bytes: { type: 'integer' }, animated: { type: 'boolean' } } },
+        attachment: { type: 'object' }, block: nullable('string') } }), ...errors() },
 });
 route('delete', '/posts/{id}/attachments/{aid}', {
     operationId: 'detachMedia', summary: 'Remove an attachment from a post', tags: ['media'], security: PERSON, parameters: [POST, ATTACHMENT],

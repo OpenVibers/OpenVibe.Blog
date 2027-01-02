@@ -32,6 +32,8 @@
  *   POST   /posts/:id/reviews                     people only           { revision, decision, note? }
  *   POST   /posts/:id/attachments                 blog.post.update      { media_id, role, alt, caption, position }
  *   DELETE /posts/:id/attachments/:aid            blog.post.update
+ *   GET    /posts/:id/preview?revision            blog.post.read        its page as HTML, for who may edit it (a draft too)
+ *   POST   /posts/:id/images?alt&caption&role     blog.post.update      the picture's bytes → kept in Media, attached
  */
 const express = require('express');
 const contracts = require('openvibe-contracts');
@@ -42,6 +44,7 @@ const { guard } = require('../auth/viewer');
 const { checkCapability, CAPABILITIES } = require('../auth/capabilities');
 const blockRender = require('../render/blocks');
 const tags = require('../changelog/tags');
+const { MAX_BYTES } = require('../domain/post-images');
 
 function cors(origins) {
     const allowed = new Set(origins);
@@ -85,6 +88,8 @@ function createApi(ctx) {
         if (!blog || (blog.status !== 'active' && !access.isStaff(req.viewer))) throw new ApiError(404, 'blog.not_found', 'No such blog');
         return blog;
     }
+    // What is wrong with the blocks of the text just saved (render/blocks.js problemsOf); it was saved all the same.
+    const problems = async (rev) => (rev ? blockRender.problemsOf(rev.content, { exists: async (id) => (ctx.media && ctx.media.enabled ? (await ctx.media.resolve(id)).exists : null) }) : []);
     const isMember = async (blog, viewer) => Boolean(await access.effectiveRole(store, viewer, blog)) || access.isStaff(viewer);
 
     async function blogDto(blog, { full = false } = {}) {
@@ -338,7 +343,7 @@ function createApi(ctx) {
         const blog = await mustBlog(req);
         const { post, revision } = await posts.create(req.viewer, blog, req.body || {}, tp(req));
         await after(null, post.id, req);
-        return { post: await postDto(post, { full: true, revision }), revision: revision.number };
+        return { post: await postDto(post, { full: true, revision }), revision: revision.number, block_problems: await problems(revision) };
     }, 201));
 
     router.get('/blogs/:handle/feed', guard('blog.feed.read'), run(async (req, res) => {
@@ -391,7 +396,7 @@ function createApi(ctx) {
     write('patch', '/posts/:id', guard('blog.post.update'), B('blog.post.update'), async (req, post, b) => {
         const input = { ...b, expectedRevision: b.expected_revision ?? b.expectedRevision };
         const out = await posts.update(req.viewer, post, input, tp(req));
-        return { post: await postDto(out.post, { full: true, revision: out.revision }), revision: out.revision.number, created: out.created };
+        return { post: await postDto(out.post, { full: true, revision: out.revision }), revision: out.revision.number, created: out.created, block_problems: await problems(out.revision) };
     });
     write('post', '/posts/:id/publish', guard('blog.post.publish'), B('blog.post.publish'), async (req, post, b) => {
         const out = await posts.publish(req.viewer, post, { revision: b.revision }, tp(req));
@@ -440,6 +445,34 @@ function createApi(ctx) {
     write('post', '/posts/:id/attachments', guard('blog.post.update'), B('blog.post.media'), async (req, post, b) => ({
         attachment: await posts.attach(req.viewer, post, { mediaId: b.media_id ?? b.mediaId, role: b.role, alt: b.alt, caption: b.caption, position: b.position }),
     }), 201);
+    // The post's page as it would be read, for who may edit it: a bot sees its draft before anybody else does.
+    router.get('/posts/:id/preview', guard('blog.post.read'), B('blog.post.preview'), async (req, res, next) => {
+        try {
+            const { post, blog } = await mustPost(req);
+            if (!await access.canWrite(store, req.viewer, blog, 'edit', post)) throw new ApiError(404, 'post.not_found', 'No such post');
+            const n = Number(req.query.revision);
+            const rev = Number.isSafeInteger(n) && n > 0 ? await posts.revision(post, n) : await posts.head(post);
+            if (!rev) throw new ApiError(404, 'revision.not_found', 'No such revision');
+            await ctx.publicRoutes.renderPost(req, res, { blog, post, rev, preview: true });
+        } catch (err) { run(async () => { throw err; })(req, res, next); }
+    });
+
+    // The picture itself as the body (image/…, 15 MB), its words in the query: a bot with a blog key needs no other key.
+    const picture = express.raw({ type: ['image/*', 'application/octet-stream'], limit: MAX_BYTES });
+    const pictureBody = (req, res, next) => picture(req, res, (err) => {
+        if (!err) return next();
+        const big = err.status === 413 || err.type === 'entity.too.large';
+        return contracts.http.sendProblem(res, big ? 413 : 400, big ? 'image.too_large' : 'image.unreadable', { detail: big ? `A picture may be at most ${MAX_BYTES / 1048576} MB` : 'The picture did not arrive whole', ctx: req.ov });
+    });
+    router.post('/posts/:id/images', guard('blog.post.update'), B('blog.post.media'), pictureBody, run(async (req) => {
+        const { post } = await mustPost(req);
+        const before = { ...post };
+        const word = (v) => (typeof v === 'string' ? v : undefined);
+        const q = req.query || {};
+        const out = await ctx.postImages.add(req.viewer, post, req.body, { alt: word(q.alt), caption: word(q.caption), role: word(q.role), position: word(q.position) });
+        await after(before, post.id, req);
+        return out;
+    }, 201));
     write('delete', '/posts/:id/attachments/:aid', guard('blog.post.update'), B('blog.post.media'), async (req, post) => ({ removed: await posts.detach(req.viewer, post, req.params.aid) }));
     // Short links (12-17): openvibe.blog/<slug> → this post. OpenVibe admins (viewer.staff) only; the domain refuses others.
     router.get('/posts/:id/short-link', run(async (req) => {
