@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A post's date is the reader's own.** The day and the time a post first went out are written in the reader's time zone and clock
+  (the device's, or the one chosen for OpenVibe); the day stood in UTC, so a post of January 1, 7:05 PM said January 2. A revision
+  never changes it, and "Updated" is not said where both days are one for the reader. Without script it says UTC.
+  `test/post-time-zone-chrome.test.js`.
 - **Code in a post is in colour.** A fence takes a title, lit, added and removed lines, numbers, wrap, a fold, a check for
   mistakes and a caption after its language; marks in the code's own comments put words under a line or a wavy line under a
   word. A terminal, code in a sentence (`` `const a = 1`{js} ``), words lit as with a marker (`==words==`). Copy gives the clean

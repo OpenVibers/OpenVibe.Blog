@@ -18,7 +18,8 @@ const views = require('./views');
 // one of them, and the parts a reader rarely needs are folds.
 const { pickList, foldBlock } = require('./short');
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
-const time = (v) => raw(ssr.timeTag(v == null ? null : new Date(v).toISOString(), { label: dateLabel(v) || undefined }));
+// data-ov-time: openvibe-shared's theme-loader.js writes it in the reader's own time zone and clock.
+const time = (v) => raw(ssr.timeTag(v == null ? null : new Date(v).toISOString(), { label: dateLabel(v) || undefined }).replace('<time ', '<time data-ov-time="date" '));
 const num = (n) => Number(n || 0).toLocaleString('en-US');
 const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 

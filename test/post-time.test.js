@@ -105,7 +105,7 @@ function runScript(source, html) {
         exactStamp(original, first);
         assert.match(original.text, /Thursday, December 17, 2026 at 10:00 AM UTC/);
         assert.match(original.text, /class="ov-ts-ic"/);
-        assert.match(original.text, /December 17, 2026<\/time>/);
+        assert.match(original.text, /<span class="ov-ts-w">December 17, 2026 at 10:00 AM UTC<\/span><\/time>/);
         assert.doesNotMatch(original.text, /Updated <time/);
 
         t.clock.advance(60 * second);

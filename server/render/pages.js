@@ -104,16 +104,19 @@ function seriesFoot(series) {
     const more = items.length > 1 ? h`<details class="series-more"><summary>More in ${series.title}${series.total ? h` <span>${series.total} parts</span>` : ''}</summary><ol start="${series.start || 1}">${items.map((x) => (x.current ? h`<li aria-current="page">${x.title}</li>` : h`<li><a href="${x.url}">${x.title}</a></li>`))}</ol><p><a href="${series.url}">${series.total ? `All ${series.total} parts` : 'The whole series'}</a></p></details>` : '';
     return String(h`${nav}${more}`);
 }
-const time = (v) => raw(ssr.timeTag(v == null ? null : new Date(v).toISOString(), { label: dateLabel(v) || undefined }));
-// A post's time, readable (12-18, the owner: "add nice timestamp"): a calendar glyph and "December 18, 2026", the exact time
-// on hover, and public/js/post-time.js adds "2 h ago" within a week in the reader's own time zone. `quiet` drops that chip.
+// data-ov-time: openvibe-shared's theme-loader.js writes it in the reader's own time zone and clock.
+const time = (v) => raw(ssr.timeTag(v == null ? null : new Date(v).toISOString(), { label: dateLabel(v) || undefined }).replace('<time ', '<time data-ov-time="date" '));
+// A post's time, readable (12-18, the owner: "add nice timestamp"): a calendar glyph, the day and the time it first went out.
+// The server writes them in UTC and says so; public/js/post-time.js writes them in the reader's own time zone (2027-01-02: the day stood
+// in UTC, so a post of January 1, 7:05 PM said January 2) and adds "2 h ago" within a week. `quiet` is the day alone, without that chip.
 const LONG_DATE = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+const LONG_TIME = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC' });
 const FULL_TIME = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC' });
 const CAL = '<svg class="ov-ts-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>';
-const stamp = (v, { quiet = false } = {}) => {
+const stamp = (v, { quiet = false, first = null } = {}) => {
     if (v == null || !Number.isFinite(Number(new Date(v)))) return '';
     const d = new Date(v);
-    return raw(`<time class="ov-ts${quiet ? ' ov-ts-quiet' : ''}" datetime="${d.toISOString()}" title="${esc(FULL_TIME.format(d))} UTC">${quiet ? '' : CAL}${esc(LONG_DATE.format(d))}</time>`);
+    return raw(`<time class="ov-ts${quiet ? ' ov-ts-quiet' : ''}" datetime="${d.toISOString()}"${first ? ` data-first="${new Date(first).toISOString()}"` : ''} title="${esc(FULL_TIME.format(d))} UTC">${quiet ? '' : CAL}<span class="ov-ts-w">${esc(quiet ? LONG_DATE.format(d) : LONG_TIME.format(d) + ' UTC')}</span></time>`);
 };
 // Compare the publication dates readers see (UTC). Draft saves never change this date. Publishing
 // the same already-public revision is a no-op; restoring an unpublished post publishes it again.
@@ -121,7 +124,8 @@ function publicUpdate(post) {
     const day = (v) => v == null || !Number.isFinite(+new Date(v)) ? '' : new Date(v).toISOString().slice(0, 10);
     const first = day(post.first_published_at || post.published_at);
     const last = day(post.published_at);
-    return first && last > first ? stamp(post.published_at, { quiet: true }) : '';
+    // data-first: where both are the same day for the reader, post-time.js takes the "Updated" away.
+    return first && last > first ? stamp(post.published_at, { quiet: true, first: post.first_published_at || post.published_at }) : '';
 }
 
 // Boost does a full load when the script set changes, and a post-to-post swap reuses this script.
@@ -254,7 +258,7 @@ function shelfHtml(files, urlFor, where) {
 /** The report's facts: what a reader wants to know before the text. */
 function lookFacts({ post, rev, minutes, sections, files }) {
     const when = post.first_published_at || post.published_at;
-    const rows = [['Published', when ? LONG_DATE.format(new Date(when)) : 'Not yet'], ['Reading', `${minutes} min`],
+    const rows = [['Published', when ? stamp(when, { quiet: true }) : 'Not yet'], ['Reading', `${minutes} min`],
         ...(sections ? [['Sections', String(sections)]] : []), ...(files ? [['Files', String(files)]] : []), ['Revision', String(rev.number)]];
     return String(h`<dl class="look-facts">${rows.map(([k, v]) => h`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>`);
 }
@@ -327,7 +331,7 @@ ${raw(side ? side.rail : toc ? contentsHtml(toc) : '')}
 ${raw(heroHtml || '')}
 ${heroHtml && heroTitle ? '' : h`<h1 class="post-title">${rev.fields.title}</h1>`}
 ${teaser && !(heroHtml && rendered.heroProse) ? h`<p class="post-teaser">${teaser}</p>` : ''}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? h`${stamp(post.first_published_at || post.published_at)} · ` : ''}${updated ? h`Updated ${updated} · ` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${raw(postCount(post, o))}${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p>
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a> · ` : ''}${post.published_at ? h`${stamp(post.first_published_at || post.published_at)} · ` : ''}${updated ? h`<span class="ov-ts-upd">Updated ${updated} · </span>` : ''}<span class="read-time" title="At ${WORDS_PER_MINUTE} words a minute: a guide, not a promise">≈ ${minutes} min read</span>${raw(postCount(post, o))}${badge ? h` <span class="badge">${badge}</span>` : ''}${post.state !== 'published' ? h` <span class="badge">${post.state}</span>` : ''}</p>
 ${postTimeAssets()}${raw(postViewAssets(post, o))}
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
@@ -447,7 +451,7 @@ ${raw(sections.map((s) => devblog.section({ heading: s.heading, id: s.id, html: 
 <div class="post-devblog-foot">
 ${badge ? h`<p class="chips"><span class="badge">${badge}</span></p>` : ''}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
-<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a>` : ''}${firstStamp && !headerHasDate ? h`${author ? ' · ' : ''}${firstStamp}` : ''}${updated ? h`${author || (firstStamp && !headerHasDate) ? ' · ' : ''}Updated ${updated}` : ''}${headerHasDate ? '' : raw(postCount(post, o))}</p>
+<p class="byline">${author ? h`By <a href="${author.url}" rel="author"${markAttr(author)}>${author.name}</a>` : ''}${firstStamp && !headerHasDate ? h`${author ? ' · ' : ''}${firstStamp}` : ''}${updated ? h`<span class="ov-ts-upd">${author || (firstStamp && !headerHasDate) ? ' · ' : ''}Updated ${updated}</span>` : ''}${headerHasDate ? '' : raw(postCount(post, o))}</p>
 ${postTimeAssets()}${raw(postViewAssets(post, o))}
 ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => h`<a class="chip chip-cat" href="${c.url}">${c.name}</a>`)}${tags.map((t) => h`<a class="chip chip-tag" href="${t.url}" rel="tag">#${t.name}</a>`)}</p>` : ''}
 ${series ? raw(seriesLine(series)) : ''}
