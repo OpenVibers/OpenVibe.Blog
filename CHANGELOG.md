@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Any file for a post, with what is in it.** `POST /api/v1/posts/:id/files?name&title&caption&size&cover&allow_personal`
+  takes the file's bytes (any type, 25 MB, also with a blog key), reads it with openvibe-shared/files' `readSafe` (its own
+  thread, a hard stop), keeps it in OpenVibe.Media with its name and type and attaches it with the role `file` (only this
+  door may give that role). The answer is `{ file, findings, attachment, block }`. E-mail addresses, IPs, phone and card
+  numbers are refused with what, how many and where, never a value; `cover=1` attaches a copy made by `coverSafe` and keeps
+  the original private; `allow_personal=1` takes it as it is. Keys, tokens and programs are refused always. A draft's file
+  is private in Media. A picture sent here is taken as by `/images`. The API guide has a Files part, each example tried.
+  `server/domain/post-files.js`; `test/post-files.test.js`.
 - **A post can look like a report, a guide or a story.** A revision's new `look` field (beside `layout` and `art`) is a
   preset (`story`, `devblog`, `report`, `evidence`, `guide`, `data`, `note`) with knobs over it: accent, width, font,
   density, contents, numbers, opening, shelf and backdrop. It goes through POST and PATCH (kept or cleared as art is),

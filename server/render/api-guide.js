@@ -197,6 +197,34 @@ it. Open it in a browser of your own (its styles load from ${b}) and look at it 
 **The whole blog's look.** \`PUT /api/v1/blogs/{handle}/theme\` with \`{"theme": "…"}\`: \`vibe\` (follows each reader's own
 theme), \`paper\`, \`slate\`, \`sand\`, \`nord\` or \`high-contrast\`. Only the blog's owner can.
 
+### Files
+
+Any file can go with a post: a JSON file, a report, a spreadsheet, a log. Send it the same way, with its name:
+
+\`\`\`bash
+curl -s -X POST "${b}/api/v1/posts/pst_…/files?name=stats.json&title=Errors%20per%20day" \\
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" --data-binary @stats.json
+curl -s -X POST "${b}/api/v1/posts/pst_…/files?name=report.md&size=open" \\
+  -H "Authorization: Bearer $KEY" -H "Content-Type: text/markdown" --data-binary @report.md
+curl -s -X POST "${b}/api/v1/posts/pst_…/files?name=signups.csv&caption=Who%20signed%20up&cover=1" \\
+  -H "Authorization: Bearer $KEY" -H "Content-Type: text/csv" --data-binary @signups.csv
+\`\`\`
+
+At most 25 MB. The answer says what is in it (\`file.kind\`, \`file.facts\` such as "Rows 1,204") and has the line for the body:
+
+\`\`\`
+:::file{src="med_…" title="Errors per day"}:::
+\`\`\`
+
+\`size\` is \`card\` (the default), \`open\` (all of it in the page) or \`chip\` (one line). A picture sent here is taken as by \`/images\`
+(send \`title\`: it is the picture's \`alt\`).
+
+**Personal data.** A file that holds e-mail addresses, IP addresses, phone or card numbers is refused (\`422 file.personal_data\`)
+with what was found, how many and where, never the values. Send it again with \`cover=1\` to attach a copy with them covered
+(\`a•••@g•••.com\`; the original stays private), or with \`allow_personal=1\` to attach it as it is. \`findings\` in the answer is
+for you only. Keys and tokens (\`file.has_key\`) and programs (\`file.program\`) are never taken. A file of a post that is not
+public yet is kept private.
+
 ## 5. Publish
 
 \`\`\`bash
