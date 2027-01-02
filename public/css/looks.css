@@ -35,7 +35,7 @@ body.post-page .page:has(.look[data-look-width="full"]) { max-width: 1640px; }
 
 /* Openings */
 .look[data-look-opening="cover"] .post-header :is(figure, .post-hero-art) { margin: 20px 0 8px; }
-.look[data-look-opening="cover"] .post-header :is(figure, .post-hero-art) img { display: block; width: 100%; aspect-ratio: 21 / 9; object-fit: cover; border-radius: 16px; }
+.look[data-look-opening="cover"] .post-header :is(figure, .post-hero-art) img { display: block; width: 100%; aspect-ratio: var(--cover-ratio, 21 / 9); object-fit: var(--cover-fit, cover); object-position: var(--cover-at, 50% 50%); border-radius: 16px; }
 
 /* Backdrops: behind the post, never wider than it */
 .look[data-look-backdrop="glow"], .look[data-look-backdrop="grid"] { position: relative; isolation: isolate; }

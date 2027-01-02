@@ -59,6 +59,8 @@ body.post-page .page { max-width: 1160px; }
   .post-wrap.has-toc { grid-template-columns: 220px minmax(0, 720px); column-gap: 56px; justify-content: center; }
   .post-wrap.has-toc .post-main { margin: 0; }
   .post-wrap.has-toc .toc-fold { display: none; }
+  /* Beside a contents list the text's column is the widest place there is: a wide picture fills it and never leaves the page. */
+  .post-wrap.has-toc .ov-media:is(.ov-is-wide, .ov-is-full) { left: 0; width: 100%; transform: none; }
   .toc-rail { display: block; position: sticky; top: calc(var(--ovnav-real-h, 56px) + 24px); align-self: start; max-height: calc(100vh - var(--ovnav-real-h, 56px) - 48px); overflow-y: auto; margin-top: 1.4rem; padding-bottom: 16px; }
   .toc-rail h2 { margin: 0 0 8px; font-size: .75rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted, #7386a3); }
   .toc-rail ol { list-style: none; margin: 0; padding: 0; }
@@ -126,3 +128,5 @@ body.post-page .page { max-width: 1160px; }
 
 .devblog-cover { margin: 16px 0 24px; }
 .devblog-cover img { display: block; width: 100%; height: auto; border-radius: 12px; }
+/* A cover with a shape of its own (domain/covers.js): cropped to it around the part that matters, or whole with bars. */
+[data-cover-ratio] img { aspect-ratio: var(--cover-ratio); height: auto; object-fit: var(--cover-fit, cover); object-position: var(--cover-at, 50% 50%); background: #0c0e12; }

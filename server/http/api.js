@@ -34,6 +34,7 @@
  *   DELETE /posts/:id/attachments/:aid            blog.post.update
  *   GET    /posts/:id/preview?revision            blog.post.read        its page as HTML, for who may edit it (a draft too)
  *   GET    /icons?q=                              public                the icons and logos a post's words may hold ([[icon:name]])
+ *   GET    /blocks                                public                every block a post may hold: its settings, an example, its rows
  *   POST   /posts/:id/images?alt&caption&role     blog.post.update      the picture's bytes → kept in Media, attached
  */
 const express = require('express');
@@ -114,7 +115,7 @@ function createApi(ctx) {
             id: post.id, blog: { id: blog.id, handle: blog.handle }, slug: post.slug, url: publication.postUrl(blog, post),
             state: post.state, visibility: post.visibility, author_subject: post.author_subject,
             title: rev ? rev.fields.title : null, summary: rev ? rev.fields.summary || null : null,
-            art: rev?.fields.art ?? null, layout: rev?.fields.layout ?? null, look: rev?.fields.look ?? null, site: rev?.fields.site ?? null,
+            art: rev?.fields.art ?? null, layout: rev?.fields.layout ?? null, look: rev?.fields.look ?? null, cover: rev?.fields.cover ?? null, site: rev?.fields.site ?? null,
             revision: rev ? rev.number : null, published_revision: post.published_revision,
             first_published_at: post.first_published_at ? new Date(post.first_published_at).toISOString() : null,
             published_at: post.published_at ? new Date(post.published_at).toISOString() : null,
@@ -156,6 +157,13 @@ function createApi(ctx) {
         const got = [marks.find('icon', q), ...marks.near(q).map((n) => marks.find('icon', n))].filter(Boolean);
         const seen = new Set();
         return { q, icons: got.filter((f) => !seen.has(f.set + f.name) && seen.add(f.set + f.name)).map((f) => one(f.set, f.name)).filter(Boolean), all: 'https://openvibe.design/icons' };
+    }));
+
+    // Every block a post's text may hold, as the registry says it (openvibe-publishing/blocks describe()): what an editor's
+    // form or a writer's bot needs to write one right the first time.
+    router.get('/blocks', run(async (req, res) => {
+        res.set('Cache-Control', 'public, max-age=3600');
+        return { ...require('openvibe-publishing/blocks').describe(), guide: '/docs/api.md' };
     }));
 
     // ── Blogs ───────────────────────────────────────────────

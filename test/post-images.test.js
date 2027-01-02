@@ -81,7 +81,7 @@ const MED = (n) => `med_01MB${String(n).padStart(22, '0')}`;
         const part = md.slice(md.indexOf('## 4. Pictures and rich blocks'), md.indexOf('## 5. Publish'));
         const named = [...part.matchAll(/^\| `([a-z]+)` \|/gm)].map((m) => m[1]);
         // Written by OpenVibe's own posts only, or a link and nothing more.
-        const left = ['section', 'clip', 'pic', 'video', 'stat', 'patchnotes', 'file', 'files', 'chart'];   // files: their own part of the guide, once posts take them
+        const left = ['section', 'clip', 'pic', 'video', 'stat', 'patchnotes', 'file', 'files', 'chart', 'part'];   // files: their own part of the guide, once posts take them
         assert.deepStrictEqual([...named].sort(), blocks.TYPE_NAMES.filter((n) => !left.includes(n)).sort());
         const A = MED(1), B = MED(2);
         const body = [`:::hero{art="${A}" kicker="Devblog"}\n# The arm waves\nIt waves back.\n:::`,
@@ -91,6 +91,8 @@ const MED = (n) => `med_01MB${String(n).padStart(22, '0')}`;
             ':::cards{title="t"}\ngood | New | It waves back | a short note\n:::', ':::steps{title="t"}\nPlug it in: the light turns green\n:::',
             ':::timeline{title="t"}\n10:45: it fell over\n2026-12-01: version 2\n:::', ':::infobox{title="t"}\nWeight: 3 kg\n:::',
             ':::quote{by="b" label="l" kind="pull"}\nIt waved.\n:::', ':::chat{title="t"}\nAnna (Kick) · 9:55 pm: it waved!\n!! 9:56 pm: the arm fell over\n:::',
+            ':::tabs\n:::part{title="Windows"}\nPress Start.\n:::\n:::part{title="Mac"}\nOpen the menu.\n:::\n:::', ':::columns{split="wide-left"}\n:::part\nLonger.\n:::\n:::part\nShort.\n:::\n:::',
+            ':::fold{title="How we measured it"}\nWith a clock.\n:::', ':::button{href="https://openvibe.live/" label="Go live" look="main"}:::', ':::divider{look="dots"}:::',
             ':::marks{title="Where"}\ntwitch: as before\nkick | Kick | too | https://kick.com/you\n:::', ':::embed{url="https://example.com/"}:::', '<details><summary>The long list</summary>\n\nMore words\n\n</details>'].join('\n\n');
         assert.deepStrictEqual([...new Set(blocks.parse(body).children.map((c) => c.type).filter((x) => x !== 'text'))].sort(), [...named].sort(), 'every named block is tried');
         const head = (await t.get(`/api/v1/posts/${id}`, { as: key })).json().post.revision;
@@ -118,6 +120,13 @@ const MED = (n) => `med_01MB${String(n).padStart(22, '0')}`;
         assert.match(page, /class="ov-mk ov-mk-tile ov-mk-m" style="--ov-mk:#9146ff/);
         assert.ok(!page.replace(/<script[\s\S]*?<\/script>/g, '').includes('[[icon:'), 'no brackets on the page');
         assert.ok(page.includes('>Going live<') || /Going live<\/a>/.test(page), 'the contents name the heading by its words');
+    });
+
+    await check('every block as data: a bot writes each from its example, and it is taken', async () => {
+        const all = (await t.get('/api/v1/blocks')).json();
+        assert.ok(all.blocks.length >= 30 && all.blocks.every((b) => b.name && b.about && b.example), JSON.stringify(all.blocks.map((b) => b.name)));
+        assert.deepStrictEqual(all.blocks.find((b) => b.name === 'columns').settings.split.choices, ['even', 'wide-left', 'wide-right']);
+        assert.ok(all.inline, 'and what stands inside the words');
     });
 
     await check('a key sees its draft as a page before anybody else does; nobody else gets it, and it counts no view', async () => {

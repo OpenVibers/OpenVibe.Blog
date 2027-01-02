@@ -113,7 +113,7 @@ function createAiDrafts({ config, store, posts, access, fetchImpl = globalThis.f
                 message: `AI draft (blog.draft_post, run ${r.runId}) requested by ${viewer.subject}`,
                 // The devblog look, as the asker chose it (a bot's journal: layout 'devblog', its art and hue, its name on
                 // each part); posts.create checks them.
-                ...Object.fromEntries(['layout', 'art', 'look', 'site', 'sections'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
+                ...Object.fromEntries(['layout', 'art', 'look', 'cover', 'site', 'sections'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
             }, { traceparent });
             if (created) await created(made.post);
             return made;
