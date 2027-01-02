@@ -217,7 +217,7 @@ await sned(post);       // [!error "sned" Did you mean send?]
 | \`+9 -8\` | lines that were added and removed |
 | \`lines\`, \`nolines\`, \`start=40\` | line numbers (on by themselves from 7 lines) |
 | \`wrap\`, \`max=20\` | long lines wrap; the rest folds under a button |
-| \`lint\` | mistakes are found and said: JSON, brackets, quotes, HTML tags, YAML |
+| \`json lint\` | mistakes are found and said: JSON, and brackets, quotes, HTML tags and YAML in the others |
 | \`"…"\` | a caption under it |
 
 | At the end of a line, in a comment | |
