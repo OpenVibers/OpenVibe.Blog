@@ -20,6 +20,7 @@ const ssr = require('openvibe-publishing/ssr');
 const sharedSeo = require('openvibe-shared/seo');
 const cache = require('openvibe-shared/cache-policy');
 const { SITE_SUMMARY } = require('../render/layout');
+const { wordsOf } = require('../render/blocks');
 
 // The date /.well-known/security.txt must be refreshed by: one year on, a person re-reads and re-commits it.
 const SECURITY_EXPIRES = '2027-10-29T00:00:00.000Z';
@@ -162,7 +163,7 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
         const posts = indexable.filter((e) => allowed.get(e.post.id) === true).map((e) => ({
             title: e.post.title,
             url: publication.postUrl(e.blog, e.post),
-            text: e.rev.fields.summary || ssr.markdownToText(e.rev.content || '', 160),
+            text: e.rev.fields.summary || wordsOf(e.rev.content || '', 160),
         }));
         // Five minutes, the reader's own recheck: an hour kept a post out of date that long after its person said no.
         res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(sharedSeo.llmsFull({

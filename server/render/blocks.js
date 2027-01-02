@@ -22,6 +22,16 @@ const { escapeHtml: esc } = ssr;
 // list there.
 const DETAILS = /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi;
 // A media line in the prose: [[media:med_…]] on its own line, the way a post names an attachment.
+// A file its post's readers cannot open yet (attachment.opening, domain/file-visibility.js): its name and why, never a link.
+const OPENING_WORDS = { coming: 'On its way: it opens here in a minute', closed: 'Not available' };
+function openingFile(att, attrs = {}) {
+    const name = esc(attrs.text || attrs.title || att.alt || 'File'), said = OPENING_WORDS[att.opening] || OPENING_WORDS.coming;
+    const data = ' data-media-id="' + esc(att.mediaId) + '" data-file-state="' + esc(att.opening) + '"';
+    if (attrs.size === 'chip') return '<span class="ov-file-chip ov-file-opening"' + data + '>' + name + ' <span class="ov-file-wait">(' + esc(said.split(':')[0].toLowerCase()) + ')</span></span>';
+    return '<figure class="ov-file-plain ov-file-opening"' + data + '><span class="ov-file-link"><span class="ov-file-name">' + name + '</span>'
+        + '<span class="ov-file-wait" role="status">' + esc(said) + '</span></span>' + (att.caption && attrs.size !== 'line' ? '<figcaption>' + esc(att.caption) + '</figcaption>' : '') + '</figure>';
+}
+
 const MEDIA_LINE = /^[ \t]*\[\[media:(med_[0-9A-HJKMNP-TV-Z]{26})\]\][ \t]*$/m;
 
 // A list item that opens with a bold lead-in (`**Lead.** text`) gets this class, and css/blocks.css draws only those as
@@ -115,6 +125,7 @@ function heroOf(tree) {
  *     person,           (subject) → { name, url }   (a section's byline)
  *     patchNotes,       (from, to) → [ { site, commits } ]   (the folded list)
  *     headingShift,     how far the Markdown headings move
+ *     file,             (mediaId, attrs) → HTML for a file block, or null for its plain link (openvibe-publishing/blocks)
  *     code,             true on a page: code in colour with its title, notes and marks (openvibe-shared/ov-code); feeds and JSON
  *                       keep the plain pre > code
  *   })
@@ -171,7 +182,14 @@ function renderBody(content, attachments = [], options = {}) {
             + caption + '</figure>';
     };
 
+    const file = (id, attrs) => {
+        const att = byId.get(id);
+        if (att && att.opening) { used.add(att.id); return openingFile(att, attrs); }
+        return typeof options.file === 'function' ? options.file(id, attrs) : null;
+    };
+
     const common = {
+        file,
         rel: options.rel,
         renderText,
         urlFor,
@@ -238,9 +256,19 @@ function bodyText(content) {
     return blocks.toText(blocks.parse(content));
 }
 
+/**
+ * A body in a line or two, for a description, a card or a list: its own words, not its blocks (a post that opens with one had
+ * ":::stats{title=…}" in its search result). A body of blocks alone is said by what they say; a key in one is hidden there.
+ */
+function wordsOf(content, max) {
+    const tree = blocks.parse(content);
+    const words = ssr.markdownToText((tree.children || []).filter((c) => c.type === 'text').map((c) => c.value).join('\n\n'), max);
+    return words || ssr.markdownToText(blocks.toText(tree), max);
+}
+
 /** The blocks of a body, as the tree the API hands out next to the Markdown. */
 function bodyBlocks(content) {
     return blocks.parse(content);
 }
 
-module.exports = { problemsOf, renderBody, bodyText, bodyBlocks, sectionsOf, firstHeading, heroOf, patchNoteWindows, renderProse };
+module.exports = { problemsOf, renderBody, bodyText, wordsOf, bodyBlocks, sectionsOf, firstHeading, heroOf, patchNoteWindows, renderProse };

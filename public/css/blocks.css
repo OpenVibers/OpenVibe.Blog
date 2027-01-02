@@ -130,3 +130,9 @@ body.post-page .page { max-width: 1160px; }
 .devblog-cover img { display: block; width: 100%; height: auto; border-radius: 12px; }
 /* A cover with a shape of its own (domain/covers.js): cropped to it around the part that matters, or whole with bars. */
 [data-cover-ratio] img { aspect-ratio: var(--cover-ratio); height: auto; object-fit: var(--cover-fit, cover); object-position: var(--cover-at, 50% 50%); background: #0c0e12; }
+/* A file Media has not opened yet for the post's readers (domain/file-visibility.js): its name, and that it is on its way. */
+.ov-file-opening .ov-file-link { flex-wrap: wrap; row-gap: 2px; color: var(--text-secondary, #96a7c2); }
+.ov-file-opening .ov-file-name { flex: 1 1 auto; min-width: 0; }
+.ov-file-opening .ov-file-link .ov-file-wait { flex: 0 1 auto; margin-left: auto; color: var(--text-muted, #7386a3); font-size: .85rem; font-weight: 500; }
+.ov-file-chip.ov-file-opening { color: var(--text-secondary, #96a7c2); }
+.ov-file-chip.ov-file-opening .ov-file-wait { color: var(--text-muted, #7386a3); font-size: .85em; font-weight: 500; }

@@ -77,12 +77,15 @@ async function createApp(opts = {}) {
     });
     const blogs = createBlogs({ store, config });
     const community = createCommunity({ store, config, fetchImpl });
-    const publication = createPublication({ store, config, outbox, indexnow, community, log });
+    const media = createMedia({ config, fetchImpl, now: store.now });
+    // A post's files open in Media with the post and close with it (domain/file-visibility.js): queued with the change, done by the worker.
+    const fileVisibility = require('./domain/file-visibility').createFileVisibility({ store, log,
+        setVisibility: opts.setVisibility !== undefined ? opts.setVisibility : require('./covers').mediaVisibility(config, fetchImpl, media) });
+    const publication = createPublication({ store, config, outbox, indexnow, community, log, files: fileVisibility });
     // Sharing (openvibe-sdk/share): the shares row next to each post, members, transfers and the one
     // access check every read path asks (domain/access.js canReadPost).
     const sharing = opts.sharing || createSharing({ db: store.db, config, outbox, publication, now: store.now, fetchImpl: opts.fetchImpl, log });
-    const media = createMedia({ config, fetchImpl, now: store.now });
-    const posts = createPosts({ store, blogs, publication, access, outbox, log, sharing, media });
+    const posts = createPosts({ store, blogs, publication, access, outbox, log, sharing, media, files: fileVisibility });
     if (typeof sharing.setAfterAudienceChange === 'function') sharing.setAfterAudienceChange(posts.afterAudienceChange);
     const people = createPeople({ store, config, fetchImpl });
     const vip = createVip({ config, fetchImpl, now: store.now, log });
@@ -101,7 +104,7 @@ async function createApp(opts = {}) {
     if (auth === sso) jwksClient(networkJwksUrl).keysForKid(null).catch(() => {});
     const apiKeys = require('./domain/api-keys').createApiKeys({ store });
     const viewers = createViewerResolver({ auth, config, people, keys: apiKeys });
-    const worker = createWorker({ config, store, posts, media, outbox, log });
+    const worker = createWorker({ config, store, posts, media, outbox, log, files: fileVisibility });
     await blogs.ensureOfficial();
 
     const aiDrafts = opts.aiDrafts || require('./domain/ai-drafts').createAiDrafts({ config, store, posts, access, fetchImpl });
@@ -116,7 +119,7 @@ async function createApp(opts = {}) {
     const mediaUpload = opts.imageUpload || require('./covers').mediaUploader(config, fetchImpl, media);
     const postImages = require('./domain/post-images').createPostImages({ posts, access, store, sharp, upload: mediaUpload });
     // Any file for a post (POST /api/v1/posts/:id/files): read by openvibe-shared/files, kept in Media, a picture as above.
-    const postFiles = require('./domain/post-files').createPostFiles({ posts, access, store, upload: mediaUpload, images: postImages });
+    const postFiles = require('./domain/post-files').createPostFiles({ posts, access, store, upload: mediaUpload, images: postImages, visibility: fileVisibility });
     const patchNotes = opts.patchNotes || require('./patch-notes').createPatchNotes({ config, store, blogs, posts, publication, aiDrafts, media, covers, fetchImpl, log });
     // The changelog's tags: housekeeping is internal without a model; the rest ask OpenVibe.AI's
     // blog.changelog.tag task (server/changelog/tagger.js), whose owner-chosen model answers.
@@ -135,7 +138,7 @@ async function createApp(opts = {}) {
     const aiTraining = require('./domain/ai-training').createPostTraining({ store, config, fetchImpl, log });
     // Network's term registry, linked into public post prose by the shared linker (never blocks a page; off in a drill).
     const terms = opts.terms || require('openvibe-shared/ov-terms-linker').createLinker({ url: config.networkInternalUrl, site: 'blog', fetch: fetchImpl, log, drill: config.analytics.drill });
-    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, postImages, postFiles, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks, aiTraining, terms };
+    const ctx = { config, store, outbox, blogs, publication, posts, people, community, media, covers, postImages, postFiles, fileVisibility, reading, effects, entitlements, vip, auth, viewers, access, worker, aiDrafts, changelog, patchNotes, devblog, desks, indexnow, sharing, apiKeys, notes, shortLinks, aiTraining, terms };
 
     const app = express();
     app.disable('x-powered-by');

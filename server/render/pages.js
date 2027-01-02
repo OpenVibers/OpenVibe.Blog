@@ -11,6 +11,7 @@ const ssr = require('openvibe-publishing/ssr');
 const { figureHtml } = require('openvibe-publishing/media');
 const { plainCaption } = require('../patch-notes/shots');
 const blockRender = require('./blocks');
+const { wordsOf } = blockRender;
 const { asset, audioPlayer } = require('./layout');
 const kit = require('openvibe-shared/kit');
 const ovServe = require('openvibe-shared/serve');
@@ -151,7 +152,7 @@ function postListItem(item) {
     return h`<li class="post-item"${raw(views.cardAttrs(post, author))}>
 <h2 class="post-item-title"><a href="${url}">${archiveLabel(rev.fields.title)}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h2>
 <p class="meta">${time(post.published_at)}${author ? h` · <a href="${author.url}"${markAttr(author)}>${author.name}</a>` : ''}${raw(views.cardCount(post))}</p>
-<p class="summary">${rev.fields.summary || ssr.markdownToText(rev.content, 220)}</p>
+<p class="summary">${rev.fields.summary || wordsOf(rev.content, 220)}</p>
 ${tags && tags.length ? h`<p class="tags">${tags.map((t) => h`<a href="${t.url}">#${t.name}</a> `)}</p>` : ''}
 </li>`;
 }
@@ -253,7 +254,10 @@ const shelfFiles = (attachments) => attachments.filter((a) => a && a.role === 'f
 function shelfHtml(files, urlFor, where) {
     if (!files.length) return '';
     return String(h`<section class="look-shelf" data-look-shelf="${where}" data-files="${files.map((a) => a.mediaId).join(' ')}" aria-label="Files"><h2>Files <span>${files.length}</span></h2>
-<ul>${files.map((a) => h`<li data-media-id="${a.mediaId}"><a href="${urlFor(a.mediaId) || '#'}">${a.caption || a.alt || a.mediaId}</a></li>`)}</ul></section>`);
+<ul>${files.map((a) => (a.opening
+        // Not open to this post's readers yet (domain/file-visibility.js): its name and why, no link to nothing.
+        ? h`<li data-media-id="${a.mediaId}" data-file-state="${a.opening}"><span class="look-shelf-wait">${a.caption || a.alt || a.mediaId} <small role="status">${a.opening === 'closed' ? 'Not available' : 'On its way'}</small></span></li>`
+        : h`<li data-media-id="${a.mediaId}"><a href="${urlFor(a.mediaId) || '#'}">${a.caption || a.alt || a.mediaId}</a></li>`))}</ul></section>`);
 }
 /** The report's facts: what a reader wants to know before the text. */
 function lookFacts({ post, rev, minutes, sections, files }) {
@@ -313,7 +317,7 @@ function postPage(o) {
     const heroHtml = rendered.heroHtml || null;
     const heroTitle = rendered.heroHeading || null;
     if (isDevblogPost(o)) {
-        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, look, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
+        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, look, teaser: teaser || (rendered.heroProse ? wordsOf(rev.content, 240) : '') });
     }
     const files = look ? shelfFiles(attachments) : [];
     const shelf = look && look.shelf !== 'none' ? shelfHtml(files, urlFor, look.shelf) : '';

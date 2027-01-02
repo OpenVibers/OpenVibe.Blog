@@ -6,6 +6,16 @@
   (the device's, or the one chosen for OpenVibe); the day stood in UTC, so a post of January 1, 7:05 PM said January 2. A revision
   never changes it, and "Updated" is not said where both days are one for the reader. Without script it says UTC.
   `test/post-time-zone-chrome.test.js`.
+- **A post's files open and close with the post.** A file attached with the role `file` is public in OpenVibe.Media only while
+  a post that has it is published for everyone. Publish, unpublish, members-only or private, delete, the Share sheet and
+  taking a file off a post queue it in the change's own transaction (`blog_file_visibility`, migration 0030). The worker then
+  tells Media (`PUT /api/v2/blog/objects/:id/visibility`, OpenVibe.Media #1057) through the SDK's objects client, and asks
+  again after 15 s, 30 s … 30 min while Media is slow. A publish never waits for Media. Until the file is open, the post page
+  says "On its way" instead of linking to nothing; a file a review closed says "Not available". A covered file's original
+  is never attached, so it stays private. `server/domain/file-visibility.js`; `test/file-visibility.test.js`.
+- **Two blocks for code.** `:::request` shows a call to an API and its answer as one card, with Copy as curl, fetch or Python (a key in
+  it is shown as YOUR_KEY); `:::terminal` types itself once when it is first seen (openvibe-publishing v1.23.0). The cards on the home
+  page and in lists say the reader's own day (openvibe-shared v4.612.0).
 - **Code in a post is in colour.** A fence takes a title, lit, added and removed lines, numbers, wrap, a fold, a check for
   mistakes and a caption after its language; marks in the code's own comments put words under a line or a wavy line under a
   word. A terminal, code in a sentence (`` `const a = 1`{js} ``), words lit as with a marker (`==words==`). Copy gives the clean

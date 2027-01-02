@@ -13,7 +13,7 @@ const path = require('path');
 
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'post-time.css'), 'utf8');
 
-assert.ok(/\.ov-ts-ic \{ width: 18px; height: 18px;/.test(css), 'the calendar glyph is 18px beside its date');
+assert.ok(/\.ov-ts-ic \{ align-self: center; width: 18px; height: 18px;/.test(css), 'the calendar glyph is 18px beside its date');
 assert.ok(!/\.ov-ts-ic \{ width: 15px/.test(css), 'no 15px glyph left');
 
 console.log('blog-audit-fixes: post-time glyph 18px (the rest of the blog audit is Shared/held, recorded in the PR)');
