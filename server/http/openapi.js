@@ -352,6 +352,11 @@ route('post', '/posts/{id}/attachments', {
     } }),
     responses: { 201: json('The attachment', { type: 'object', properties: { attachment: { type: 'object' } } }), ...errors() },
 });
+route('get', '/blocks', {
+    operationId: 'listBlocks', summary: 'Every block a post may hold, with its settings and an example', tags: ['posts'], security: [], parameters: [],
+    description: 'What to write into a post\'s body: each block\'s name, what it is for, whether it takes words or rows, its settings (type, choices, default) and an example that works as it stands.',
+    responses: { 200: json('The blocks and the inline elements', { type: 'object', properties: { blocks: arrayOf({ type: 'object', properties: { name: str(), title: str(), about: str(), body: str({ enum: ['none', 'rows', 'words'] }), settings: { type: 'object' }, example: str() } }), inline: { type: 'object' }, guide: str() } }), ...errors([429]) },
+});
 route('get', '/icons', {
     operationId: 'findIcons', summary: 'The icons and logos a post\'s words may hold', tags: ['posts'], security: [], parameters: [query('q', str({ maxLength: 64 }), 'What it is called; empty for every name')],
     description: 'Our own icons (openvibe.design/icons), brands and AI apps. `use` is what to write into the text.',
