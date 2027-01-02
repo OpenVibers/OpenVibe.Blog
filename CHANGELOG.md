@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A post's files open and close with the post.** A file attached with the role `file` is public in OpenVibe.Media only while
+  a post that has it is published for everyone. Publish, unpublish, members-only or private, delete, the Share sheet and
+  taking a file off a post queue it in the change's own transaction (`blog_file_visibility`, migration 0030). The worker then
+  tells Media (`PUT /api/v2/blog/objects/:id/visibility`, OpenVibe.Media #1057) through the SDK's objects client, and asks
+  again after 15 s, 30 s … 30 min while Media is slow. A publish never waits for Media. Until the file is open, the post page
+  says "On its way" instead of linking to nothing; a file a review closed says "Not available". A covered file's original
+  is never attached, so it stays private. `server/domain/file-visibility.js`; `test/file-visibility.test.js`.
 - **Code in a post is in colour.** A fence takes a title, lit, added and removed lines, numbers, wrap, a fold, a check for
   mistakes and a caption after its language; marks in the code's own comments put words under a line or a wavy line under a
   word. A terminal, code in a sentence (`` `const a = 1`{js} ``), words lit as with a marker (`==words==`). Copy gives the clean

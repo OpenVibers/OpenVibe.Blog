@@ -117,6 +117,8 @@ function createSharing({ db, config, outbox, publication, now = Date.now, fetchI
         // the store's db joins), so the receipt and the event commit with the audience change or roll back with it;
         // the best-effort sync below runs after the commit and must not be where the first public count lives.
         await publication.recordActivity(before, ref.id);
+        // Its files open or close with the audience, queued in this same transaction (domain/file-visibility.js).
+        if (publication.queueFiles) await publication.queueFiles(before, ref.id);
         // The SDK logs who changed the audience right after this hook, in this transaction, while it holds the share
         // row: the first audience.changed entry after the log as it stands now is this change's.
         const seen = Number(await tx.value('SELECT COALESCE(MAX(sequence), 0) FROM share_log WHERE service = $1 AND kind = $2 AND resource_id = $3', [SERVICE, KIND, ref.id]));

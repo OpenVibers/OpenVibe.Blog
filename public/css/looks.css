@@ -125,3 +125,6 @@ body.post-page .page:has(.look[data-look-width="full"]) { max-width: 1640px; }
   .look :is(figure, .md-table, blockquote, .look-facts, .look-shelf) { break-inside: avoid; }
   .look .post-body h3 { break-after: avoid; }
 }
+/* A shelf file not open yet to the post's readers: no link, its name and "On its way". */
+.look-shelf-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; padding: 4px 0; color: var(--text-secondary, #96a7c2); overflow-wrap: anywhere; font-size: .95rem; }
+.look-shelf-wait small { color: var(--text-muted, #7386a3); font-size: .8rem; }

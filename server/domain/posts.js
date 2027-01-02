@@ -96,7 +96,7 @@ function receiptDto(r) {
     };
 }
 
-function createPosts({ store, blogs, publication, access, outbox, log = console, sharing = null, media = null }) {
+function createPosts({ store, blogs, publication, access, outbox, log = console, sharing = null, media = null, files = null }) {
     const { db } = store;
     const q = {
         byId: db.prepare('SELECT * FROM blog_posts WHERE id = ?'),
@@ -1188,6 +1188,8 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const attachment = await store.attachments.get(attachmentId);
             const removed = await store.attachments.detach(post.id, attachmentId);
             if (removed && attachment?.entityId === post.id) media?.forget?.(attachment.mediaId);
+            // A file taken off a post closes in Media unless another open post still has it.
+            if (removed && attachment?.entityId === post.id && attachment.role === 'file' && files) await files.queue([attachment.mediaId]);
             return removed;
         },
     };
