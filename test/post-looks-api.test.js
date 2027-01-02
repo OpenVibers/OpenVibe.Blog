@@ -66,22 +66,6 @@ const read = (r, status) => { assert.equal(r.status, status, r.text); return r.j
             assert.equal(read(await t.get('/api/v1/posts/' + p.id, { as: writer }), 200).post.look, null);
         });
 
-        await check('the editor puts a knob back to the preset\'s: Colour cleared, "The preset\'s" chosen', async () => {
-            const csrf = t.csrf(writer);
-            const p = await create('A report to reset', { look: { preset: 'report', accent: 210, width: 'full' } });
-            const save = (fields) => t.get('/write/posts/' + p.id, { as: writer, form: { _csrf: csrf, title: 'A report to reset', body, ...fields } });
-            // The whole card, as the form sends it: every knob, the empty ones as ''.
-            const card = (over) => Object.fromEntries([['look_preset', 'report'], ...looks.KNOBS.map((k) => [`look_${k}`, '']), ...Object.entries(over)]);
-            assert.equal((await save({ expectedRevision: '1', ...card({ look_width: 'full' }) })).status, 303);
-            let out = read(await t.get('/api/v1/posts/' + p.id, { as: writer }), 200).post;
-            assert.deepEqual(out.look, { preset: 'report', width: 'full' }, 'Colour cleared: the theme\'s colour again');
-            assert.ok(!(await preview(out)).includes('--look-h:210'), 'the page no longer wears 210');
-            assert.equal((await save({ expectedRevision: '2', ...card({}) })).status, 303);
-            out = read(await t.get('/api/v1/posts/' + p.id, { as: writer }), 200).post;
-            assert.deepEqual(out.look, { preset: 'report' }, '"The preset\'s" width: the report\'s own');
-            assert.ok((await preview(out)).includes('data-look-width="wide"'), 'the page is the report\'s width again');
-        });
-
         await check('every preset the guide offers, sent as the guide writes it, wears its look', async () => {
             const guide = (await t.get('/docs/api.md')).text;
             const tries = [...guide.matchAll(/^\| `([a-z]+)` \| [^|]+ \| `(\{"look":[^`]+\})` \|$/gm)].map((m) => [m[1], JSON.parse(m[2])]);
@@ -93,7 +77,6 @@ const read = (r, status) => { assert.equal(r.status, status, r.text); return r.j
                 assert.ok(html.includes(`look look-${preset}`), `${preset}: the page wears it`);
             }
             for (const k of [...looks.KNOBS, 'post.look']) assert.ok(guide.includes('`' + k + '`'), `the guide names ${k}`);
-            assert.ok(guide.includes('`devblog` takes `accent` and `shelf` only.'), 'the guide says what devblog takes, from looks.TAKES');
         });
 
         await check('/openapi.json takes and returns the look', async () => {

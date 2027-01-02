@@ -42,7 +42,7 @@ function browserForm(html, id, set = {}) {
         if (['submit', 'button', 'file'].includes(type)) continue;
         if (type === 'checkbox' || type === 'radio') {
             const on = Object.prototype.hasOwnProperty.call(set, name) ? set[name] : has(tag, 'checked');
-            if (on) pairs.push([name, attr(tag, 'value') || 'on']);
+            if (on) pairs.push([name, attr(tag, 'value') ?? 'on']);   // value="" is sent as it is; only a missing one is "on"
             continue;
         }
         pairs.push([name, attr(tag, 'value') || '']);

@@ -310,9 +310,8 @@ function postPage(o) {
     if (isDevblogPost(o)) {
         return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, look, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
     }
-    // Files the page shows: none when the shelf is 'none', so the report's facts never count files it does not draw.
-    const files = look && look.shelf !== 'none' ? shelfFiles(attachments) : [];
-    const shelf = files.length ? shelfHtml(files, urlFor, look.shelf) : '';
+    const files = look ? shelfFiles(attachments) : [];
+    const shelf = look && look.shelf !== 'none' ? shelfHtml(files, urlFor, look.shelf) : '';
     const side = look && (look.preset === 'report' || (look.shelf === 'side' && shelf))
         ? lookSide(look, { toc, files: files.length, shelf: look.shelf === 'side' ? shelf : '', facts: look.preset === 'report' ? lookFacts({ post, rev, minutes, sections: body.sections.length, files: files.length }) : '' }) : null;
     const opening = !look || look.opening !== 'plain';

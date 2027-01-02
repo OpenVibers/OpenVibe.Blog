@@ -229,18 +229,10 @@ function lookCard(f, own) {
     const pick = (value, name, about) => h`<label class="ed-look-pick"><input type="radio" name="look_preset" value="${value}"${own}${raw((look.preset || '') === value ? ' checked' : '')}>
 <span class="lk-pic lk-${value || 'none'}" aria-hidden="true"><i class="lk-t">Aa</i><i class="lk-a"></i><i class="lk-s"></i><i class="lk-l"></i><i class="lk-l"></i><i class="lk-l"></i></span>
 <span class="ed-look-name">${name}</span><span class="ed-look-about">${about}</span></label>`;
-    // A knob a preset's page does not draw is marked, and hidden while that preset is picked (editor.css), so the card
-    // never offers what would do nothing there; the note says it without CSS too.
-    const ignoredBy = (k) => {
-        const by = Object.keys(looks.TAKES).filter((p) => !looks.takes(p).includes(k));
-        return by.length ? ` data-ignored-by="${by.join(' ')}"` : '';
-    };
-    const knobName = (k) => (k === 'accent' ? 'Colour' : KNOB_WORDS[k][0]);
-    const notes = Object.entries(looks.TAKES).map(([p, list]) => `${looks.PRESETS[p].name} takes only ${list.map(knobName).join(' and ')}.`).join(' ');
     const knob = (k) => {
         const [label, words] = KNOB_WORDS[k];
         const now = looks.SWITCHES.includes(k) ? (look[k] === true ? 'yes' : look[k] === false ? 'no' : '') : (look[k] || '');
-        return h`<div data-knob="${k}"${raw(ignoredBy(k))}><label for="look_${k}">${label}</label><select id="look_${k}" name="look_${k}"${own}><option value="">The preset's</option>${Object.entries(words).map(([v, w]) => (v === now ? h`<option value="${v}" selected>${w}</option>` : h`<option value="${v}">${w}</option>`))}</select></div>`;
+        return h`<div><label for="look_${k}">${label}</label><select id="look_${k}" name="look_${k}"${own}><option value="">The preset's</option>${Object.entries(words).map(([v, w]) => (v === now ? h`<option value="${v}" selected>${w}</option>` : h`<option value="${v}">${w}</option>`))}</select></div>`;
     };
     const attrs = raw(['width', 'font', 'backdrop'].filter((k) => look[k]).map((k) => ` data-${k}="${ssr.escapeHtml(look[k])}"`).join('') + (look.accent != null ? ` style="--pick-h:${Number(look.accent)}" data-accent` : ''));
     return String(h`<section class="ed-card ed-look" aria-labelledby="ed-look-h"><h2 id="ed-look-h">Look</h2>
@@ -248,8 +240,7 @@ function lookCard(f, own) {
 ${pick('', 'Usual', "The blog's own")}${Object.entries(looks.PRESETS).map(([k, p]) => pick(k, p.name, p.short))}
 </fieldset>
 <details class="ed-more"><summary>Fine-tune the look</summary>
-<p class="ed-help ed-look-takes">${notes}</p>
-<div data-knob="accent"${raw(ignoredBy('accent'))}><label for="look_accent">Colour <span class="meta">0 to 359, empty for the theme's</span></label><input id="look_accent" name="look_accent"${own} type="number" min="0" max="359" inputmode="numeric" value="${look.accent != null ? String(look.accent) : ''}"></div>
+<div><label for="look_accent">Colour <span class="meta">0 to 359, empty for the theme's</span></label><input id="look_accent" name="look_accent"${own} type="number" min="0" max="359" inputmode="numeric" value="${look.accent != null ? String(look.accent) : ''}"></div>
 <div class="ed-knobs">${Object.keys(KNOB_WORDS).map(knob)}</div>
 </details>
 </section>`);

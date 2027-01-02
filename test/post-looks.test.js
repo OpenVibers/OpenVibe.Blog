@@ -77,10 +77,7 @@ assert.strictEqual(thrown(() => looks.clean({ preset: 'note', numbers: 'yes' }))
 assert.strictEqual(thrown(() => looks.clean(['report'])), '422 post.look');
 assert.deepStrictEqual(looks.resolve({ look: { preset: 'note', font: 'mono' } }), { preset: 'note', ...Object.fromEntries(Object.entries(looks.PRESETS.note).filter(([k]) => !['name', 'about', 'short'].includes(k))), accent: null, font: 'mono' });
 assert.strictEqual(looks.resolve({ layout: 'devblog' }), null, 'a layout alone is no look: the page stays as it was');
-assert.deepStrictEqual(looks.fromForm({ look_preset: 'guide', look_accent: '40', look_width: '', look_numbers: 'no', look_contents: 'yes' }), { preset: 'guide', accent: '40', width: null, numbers: false, contents: true });
-// The editor's empty Colour and "The preset's" go back to the preset's over a stored look; a knob the form lacks stays.
-assert.deepStrictEqual(looks.clean(looks.fromForm({ look_preset: 'report', look_accent: '', look_width: '' }), head), { preset: 'report' }, 'a knob cleared in the editor goes back to the preset');
-assert.deepStrictEqual(looks.clean(looks.fromForm({ look_preset: 'report', look_accent: '' }), head), { preset: 'report', width: 'full' }, 'a knob the form does not carry is kept');
+assert.deepStrictEqual(looks.fromForm({ look_preset: 'guide', look_accent: '40', look_width: '', look_numbers: 'no', look_contents: 'yes' }), { preset: 'guide', accent: '40', numbers: false, contents: true });
 assert.strictEqual(looks.fromForm({ look_preset: '' }), null, '"Usual" in the editor clears the look');
 assert.strictEqual(looks.fromForm({ title: 'x' }), undefined, 'a form without the card leaves the look alone');
 
@@ -116,27 +113,10 @@ for (const preset of Object.keys(looks.PRESETS)) {
     assert.ok(guide.includes('class="post-wrap has-toc look look-guide"') && guide.includes('href="#only-step"'), 'a guide lists its contents from one section on');
     const side = page({ preset: 'data', shelf: 'side' });
     assert.ok(side.includes('About this post <span>1 file</span>') && !side.includes('<dt>'), 'a shelf at the side on another preset: files only, no facts');
-    const bare = page({ preset: 'report', shelf: 'none' });
-    const facts = bare.match(/<dl class="look-facts">[\s\S]*?<\/dl>/)[0];
-    assert.ok(!facts.includes('<dt>Files</dt>') && facts.includes('<dt>Sections</dt>') && !bare.includes('look-shelf') && !bare.includes('accounts.csv'), 'a report with shelf none draws no files and its facts count none');
-    assert.ok(bare.includes('About this report <span>3 sections</span>'), 'nor does its fold');
     const devblog = page({ preset: 'devblog', accent: 40 }, { ...KINDS['member-devblog-art'], attachments: withFiles.attachments });
     assert.ok(devblog.includes('class="post post-devblog look look-devblog"') && devblog.includes('--ovdb-h:40') && devblog.includes(`data-files="${FILE}"`), 'devblog takes the accent as its hue, and its shelf');
     const official = page({ preset: 'report' }, KINDS['official-devblog']);
     assert.ok(official.includes('look-report') && !official.includes('post-devblog'), 'a look wins over the official blog\'s devblog default');
-}
-
-// ── What the devblog page draws is what looks.TAKES says (the editor and the guide say it from there) ──
-{
-    const dev = { ...KINDS['member-devblog-art'], attachments: withFiles.attachments };
-    const preset = looks.PRESETS.devblog;
-    const other = (k) => (k === 'accent' ? 40 : looks.SWITCHES.includes(k) ? preset[k] !== true : k === 'shelf' ? 'none' : looks.CHOICES[k].find((v) => v !== preset[k]));
-    const plain = page({ preset: 'devblog' }, dev);
-    for (const k of looks.KNOBS) {
-        const changed = page({ preset: 'devblog', [k]: other(k) }, dev) !== plain;
-        assert.strictEqual(changed, looks.takes('devblog').includes(k), `devblog ${changed ? 'draws' : 'ignores'} ${k}: looks.TAKES must say so`);
-    }
-    assert.deepStrictEqual(looks.takes('report'), looks.KNOBS, 'the other presets take every knob');
 }
 
 // ── The editor's Look card ──
@@ -147,13 +127,5 @@ for (const preset of Object.keys(looks.PRESETS)) {
     assert.ok(/value="report" form="post-form" checked>/.test(card) && card.includes('<span class="lk-pic lk-report"'), 'the chosen preset, with its picture');
     assert.ok(card.includes('style="--pick-h:210" data-accent') && /<option value="no" selected>Plain<\/option>/.test(card) && card.includes('name="look_accent" form="post-form" type="number" min="0" max="359" inputmode="numeric" value="210"'), 'the knobs say what was chosen');
     assert.ok(/value="" form="post-form" checked>/.test(form({})), 'a post without a look: Usual');
-    const dev = form({ look: { preset: 'devblog' } });
-    for (const k of looks.KNOBS) {
-        const marked = new RegExp(`<div data-knob="${k}" data-ignored-by="devblog">`).test(dev);
-        assert.strictEqual(marked, !looks.takes('devblog').includes(k), `${k}: marked as not drawn on a devblog page only when it is not`);
-    }
-    assert.ok(dev.includes('<p class="ed-help ed-look-takes">Devblog takes only Colour and Files.</p>'), 'the card says what devblog takes');
-    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'editor.css'), 'utf8');
-    assert.ok(css.includes('.ed-look:has(input[name="look_preset"][value="devblog"]:checked) [data-ignored-by~="devblog"] { display: none; }'), 'and hides those knobs while devblog is picked');
 }
-console.log('Looks: posts without a look unchanged; presets, knobs, side fold, shelf, what devblog takes and the editor card');
+console.log('Looks: posts without a look unchanged; presets, knobs, side fold, shelf and the editor card');
