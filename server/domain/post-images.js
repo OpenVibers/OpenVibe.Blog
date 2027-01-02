@@ -8,25 +8,24 @@
  * anew, turned the right way up. An animated GIF or WebP stays animated.
  */
 const { ApiError } = require('../http/errors');
+const { pictureVisibilityFor } = require('./file-visibility');
 
 const MAX_BYTES = 15 * 1024 * 1024;
 const MAX_WIDTH = 2400;
 const MAX_PIXELS = 60e6; // all frames of an animation together
 const FORMATS = { jpeg: 'JPEG', png: 'PNG', webp: 'WebP', gif: 'GIF', heif: 'AVIF' };
 
-/**
- * The Media visibility a post's picture is kept at: the post's own audience, and never wider. Only a published
- * public post's picture may be public; an unlisted one's is unlisted (anyone with the link, as with the post);
- * every other state or audience — a draft, a scheduled or unpublished post, members-only, private — is private,
- * so its Media URL cannot be opened by anons who may not read the post.
- */
-const mediaVisibilityOf = (post) => post.state === 'published' && post.visibility === 'public' ? 'public'
-    : post.state === 'published' && post.visibility === 'unlisted' ? 'unlisted' : 'private';
-
 /** Words that can stand inside a block's "…": one line, no quote or brace that would end the attribute. */
 const attr = (s) => String(s).replace(/[\r\n\t ]+/g, ' ').replace(/"/g, '\'').replace(/\{/g, '(').replace(/\}/g, ')').trim();
 
-function createPostImages({ posts, access, store, upload = null, sharp = null }) {
+/**
+ * A post's picture is kept in Media at no wider an audience than the post (domain/file-visibility.js
+ * pictureVisibilityFor): public only for a published public post, unlisted for an unlisted one, private for a draft,
+ * a scheduled or unpublished post, members-only or private. From then on it follows the post (follow.kept): it opens
+ * when the post is published for everyone and closes when it is taken back, so the figure a writer saved in a draft
+ * shows once the post is out, and a draft or members picture's Media link opens for nobody who may not read the post.
+ */
+function createPostImages({ posts, access, store, upload = null, sharp = null, visibility: follow = null }) {
     const on = Boolean(upload && sharp);
 
     /** The bytes as a WebP no wider than MAX_WIDTH → { buf, width, height, animated }. */
@@ -52,9 +51,14 @@ function createPostImages({ posts, access, store, upload = null, sharp = null })
         if (!posts.MEDIA_ROLES.includes(role)) throw new ApiError(422, 'media.invalid_role', `role must be one of ${posts.MEDIA_ROLES.join(', ')}`);
         const under = caption == null ? '' : attr(caption).slice(0, 500);
         const pic = await webReady(bytes);
-        const obj = await upload(pic.buf, { mimeType: 'image/webp', filename: `post-${post.id}.webp`, visibility: mediaVisibilityOf(post), metadata: { kind: 'post-image', post: post.id } });
+        // Read again after the picture was made ready: the post may have been taken back meanwhile.
+        const current = posts.mustGet ? await posts.mustGet(post.id) : post;
+        const visibility = pictureVisibilityFor(current);
+        const obj = await upload(pic.buf, { mimeType: 'image/webp', filename: `post-${post.id}.webp`, visibility, metadata: { kind: 'post-image', post: post.id } });
         if (!obj || !obj.id) throw new ApiError(502, 'image.not_kept', 'OpenVibe.Media kept no picture; try again');
         const attachment = await posts.attach(viewer, post, { mediaId: obj.id, role, alt: says, caption: under || null, position });
+        // From here the picture follows its post, also when the post changed while it was kept.
+        if (follow) await follow.kept(obj.id, visibility, { blogId: current.blog_id || post.blog_id });
         return {
             image: { media_id: obj.id, width: pic.width, height: pic.height, bytes: pic.buf.length, animated: pic.animated },
             attachment,

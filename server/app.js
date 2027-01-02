@@ -117,7 +117,7 @@ async function createApp(opts = {}) {
         upload: config.covers === false ? null : require('./covers').mediaUploader(config, fetchImpl, media) });
     // A writer's own picture, sent as bytes with the blog key (POST /api/v1/posts/:id/images).
     const mediaUpload = opts.imageUpload || require('./covers').mediaUploader(config, fetchImpl, media);
-    const postImages = require('./domain/post-images').createPostImages({ posts, access, store, sharp, upload: mediaUpload });
+    const postImages = require('./domain/post-images').createPostImages({ posts, access, store, sharp, upload: mediaUpload, visibility: fileVisibility });
     // Any file for a post (POST /api/v1/posts/:id/files): read by openvibe-shared/files, kept in Media, a picture as above.
     const postFiles = require('./domain/post-files').createPostFiles({ posts, access, store, upload: mediaUpload, images: postImages, visibility: fileVisibility });
     const patchNotes = opts.patchNotes || require('./patch-notes').createPatchNotes({ config, store, blogs, posts, publication, aiDrafts, media, covers, fetchImpl, log });

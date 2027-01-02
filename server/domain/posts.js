@@ -1188,8 +1188,11 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             const attachment = await store.attachments.get(attachmentId);
             const removed = await store.attachments.detach(post.id, attachmentId);
             if (removed && attachment?.entityId === post.id) media?.forget?.(attachment.mediaId);
-            // A file taken off a post closes in Media unless another open post still has it.
-            if (removed && attachment?.entityId === post.id && attachment.role === 'file' && files) await files.queue([attachment.mediaId]);
+            // A file or a kept picture taken off a post closes in Media unless another open post still has it.
+            if (removed && attachment?.entityId === post.id && files) {
+                if (attachment.role === 'file') await files.queue([attachment.mediaId]);
+                else if (files.requeue) await files.requeue([attachment.mediaId]);
+            }
             return removed;
         },
     };
