@@ -8,8 +8,9 @@
  * Search document (index-hooks), so the event exists if and only if the change committed.
  *
  * Content lives in blog_post_revisions (openvibe-publishing/revisions): content = Markdown body,
- * fields = { title, summary, layout?, art?, site?, sections? }, meta = { authorship } (openvibe-publishing/authorship record).
+ * fields = { title, summary, layout?, art?, look?, site?, sections? }, meta = { authorship } (openvibe-publishing/authorship record).
  * The presentation fields (2026-11-28, the devblog look): layout 'devblog' | 'article', art { style, hue, kicker, scene, words },
+ * look { preset, …knobs } (domain/looks.js: a report, a guide, a story …),
  * site (the site or bot the post is about: its hue), sections [{ heading, author { name, url?, avatar? } }].
  * blog_posts.published_revision says which revision readers see; editing a published post adds a
  * revision without changing what readers see until that revision is published.
@@ -25,6 +26,7 @@ const seo = require('openvibe-publishing/seo');
 const authorship = require('openvibe-publishing/authorship');
 const { isMediaId } = require('openvibe-publishing/media');
 const blocks = require('openvibe-publishing/blocks');
+const looks = require('./looks');
 const { ApiError } = require('../http/errors');
 const { actorRef, canPublish } = require('./publication');
 const reviewKind = require('./review-kind');
@@ -210,6 +212,10 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
             }
             if (Object.keys(a).length) out.art = a;
         }
+        // The look (kept or cleared as art is). A layout sent alone over a look names its preset: article is story.
+        const layoutOnly = has('layout') && !has('look') && out.layout && head.look;
+        const look = looks.clean(layoutOnly ? { preset: out.layout === 'devblog' ? 'devblog' : 'story' } : input.look, head.look);
+        if (look) out.look = look;
         const site = has('site') ? input.site : head.site;
         if (site != null && line(site, 64)) out.site = line(site, 64);
         const sections = has('sections') ? input.sections : head.sections;
@@ -685,7 +691,7 @@ function createPosts({ store, blogs, publication, access, outbox, log = console,
                 let revision = head;
                 let created = false;
                 const contentChange = input.title !== undefined || input.body !== undefined || input.markdown !== undefined || input.blocks !== undefined || input.summary !== undefined
-                    || ['layout', 'art', 'site', 'sections', 'autolink'].some((k) => input[k] !== undefined);
+                    || ['layout', 'art', 'look', 'site', 'sections', 'autolink'].some((k) => input[k] !== undefined);
                 if (contentChange) {
                     const expected = input.expectedRevision ?? input.expected_revision;
                     if (expected == null || expected === '') throw new ApiError(428, 'revision.expected_required', 'Send expectedRevision (the revision you edited) so concurrent edits are not lost');

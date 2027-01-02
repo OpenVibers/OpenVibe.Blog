@@ -33,6 +33,7 @@ function askButton(shareUrl, post, rev) {
 }
 // The devblog look (openvibe-shared/devblog, 4.348.0): a post as its title art and its parts over their pictures.
 const devblog = require('openvibe-shared/devblog');
+const looks = require('../domain/looks');
 
 const { html: h, raw, escapeHtml: esc } = ssr;
 const { markAttr } = require('./name-mark');
@@ -241,6 +242,37 @@ function mergeSections(blockSections, markdownSections) {
     return out;
 }
 
+// ── Looks (domain/looks.js): only a post that has one; a post without a look renders as it did before looks ──
+/** The files a post's shelf draws: attachments with the role 'file' (openvibe-shared/ov-files draws them later). */
+const shelfFiles = (attachments) => attachments.filter((a) => a && a.role === 'file' && a.mediaId && !a.broken);
+function shelfHtml(files, urlFor, where) {
+    if (!files.length) return '';
+    return String(h`<section class="look-shelf" data-look-shelf="${where}" data-files="${files.map((a) => a.mediaId).join(' ')}" aria-label="Files"><h2>Files <span>${files.length}</span></h2>
+<ul>${files.map((a) => h`<li data-media-id="${a.mediaId}"><a href="${urlFor(a.mediaId) || '#'}">${a.caption || a.alt || a.mediaId}</a></li>`)}</ul></section>`);
+}
+/** The report's facts: what a reader wants to know before the text. */
+function lookFacts({ post, rev, minutes, sections, files }) {
+    const when = post.first_published_at || post.published_at;
+    const rows = [['Published', when ? LONG_DATE.format(new Date(when)) : 'Not yet'], ['Reading', `${minutes} min`],
+        ...(sections ? [['Sections', String(sections)]] : []), ...(files ? [['Files', String(files)]] : []), ['Revision', String(rev.number)]];
+    return String(h`<dl class="look-facts">${rows.map(([k, v]) => h`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>`);
+}
+/** The look's side column (facts, contents, files) for wide screens, and the same as one fold above the text on a phone. */
+function lookSide(look, { toc, facts, shelf, files }) {
+    const list = toc ? String(h`<ol>${toc.map((x) => h`<li><a href="#${x.id}">${x.text || x.name}</a></li>`)}</ol>`) : '';
+    const inner = `${facts}${list ? `<nav class="look-toc" aria-label="On this page"><h2>On this page</h2>${list}</nav>` : ''}${shelf}`;
+    const said = [toc ? `${toc.length} section${toc.length === 1 ? '' : 's'}` : '', shelf ? `${files} file${files === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+    return {
+        rail: `<aside class="toc-rail look-side" aria-label="About this ${look.preset === 'report' ? 'report' : 'post'}">${inner}</aside>`,
+        fold: String(h`<details class="toc-fold look-fold"><summary>About this ${look.preset === 'report' ? 'report' : 'post'}${said ? h` <span>${said}</span>` : ''}</summary><div class="look-fold-in">${raw(inner)}</div></details>`),
+    };
+}
+/** The wrapper's class and knobs, read by public/css/looks.css. */
+function lookAttrs(look) {
+    const knobs = ['width', 'font', 'density', 'opening', 'backdrop'].map((k) => ` data-look-${k}="${esc(look[k])}"`).join('');
+    return ` look look-${look.preset}"${knobs}${look.numbers ? ' data-look-numbers' : ''}${look.accent != null ? ` data-look-accent style="--look-h:${Number(look.accent)}"` : ''} data-look="${look.preset}`;
+}
+
 /** One post. */
 function postPage(o) {
     // Captions the pipeline wrote before 11-29 ("… 1440px, 2026-11-28.") read in plain words.
@@ -267,7 +299,8 @@ function postPage(o) {
     // HTML, so a link into a section lands on it.
     const marked = sectionsOf(rendered.html);
     const body = { html: marked.html, sections: mergeSections(rendered.sections, marked.sections) };
-    const toc = body.sections.length >= 3 ? body.sections : null;
+    const look = looks.resolve(rev.fields);
+    const toc = body.sections.length >= (look && look.contents ? 1 : 3) && !(look && look.contents === false) ? body.sections : null;
     const minutes = readMinutes(rev.content);
     const teaser = rev.fields.summary || '';
     // The hero is the page's banner: its "# Name" is the h1, its prose is the teaser, and the author's
@@ -275,13 +308,18 @@ function postPage(o) {
     const heroHtml = rendered.heroHtml || null;
     const heroTitle = rendered.heroHeading || null;
     if (isDevblogPost(o)) {
-        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
+        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, look, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
     }
+    const files = look ? shelfFiles(attachments) : [];
+    const shelf = look && look.shelf !== 'none' ? shelfHtml(files, urlFor, look.shelf) : '';
+    const side = look && (look.preset === 'report' || (look.shelf === 'side' && shelf))
+        ? lookSide(look, { toc, files: files.length, shelf: look.shelf === 'side' ? shelf : '', facts: look.preset === 'report' ? lookFacts({ post, rev, minutes, sections: body.sections.length, files: files.length }) : '' }) : null;
+    const opening = !look || look.opening !== 'plain';
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer(body.html))}
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${look ? h`<link rel="stylesheet" href="${asset('css/looks.css')}">` : ''}${raw(audioPlayer(body.html))}
 ${raw(ssr.breadcrumbsHtml(o.breadcrumbs))}
-<div class="post-wrap${toc ? ' has-toc' : ''}">
-${raw(toc ? contentsHtml(toc) : '')}
+<div class="post-wrap${toc || side ? ' has-toc' : ''}${raw(look ? lookAttrs(look) : '')}">
+${raw(side ? side.rail : toc ? contentsHtml(toc) : '')}
 <div class="post-main">
 <article class="post" data-post-id="${post.id}" data-revision="${rev.number}">
 <header class="post-header">
@@ -294,11 +332,11 @@ ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => 
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
 ${disclosure ? h`<p class="disclosure" role="note">${disclosure.long}</p>` : ''}
-${raw(toc ? contentsFold(toc) : '')}
-${raw(heroHtml ? '' : (heroArt ? `<figure class="post-hero-art" data-media-id="${esc(heroArt)}"><img src="${esc(urlFor(heroArt))}" alt="" loading="eager" decoding="async"></figure>` : cover.map((a) => figureHtml(a, { urlFor })).join('')))}
+${raw(side ? side.fold : toc ? contentsFold(toc) : '')}
+${raw(heroHtml || !opening ? '' : (heroArt ? `<figure class="post-hero-art" data-media-id="${esc(heroArt)}"><img src="${esc(urlFor(heroArt))}" alt="" loading="eager" decoding="async"></figure>` : cover.map((a) => figureHtml(a, { urlFor })).join('')))}
 </header>
 <div class="post-body">${raw(body.html)}</div>
-${raw(gallery.length ? `<div class="gallery">${gallery.map((a) => figureHtml(a, { urlFor })).join('')}</div>` : '')}
+${raw(shelf && !side ? shelf : '')}${raw(gallery.length ? `<div class="gallery">${gallery.map((a) => figureHtml(a, { urlFor })).join('')}</div>` : '')}
 ${citations.length ? h`<section class="sources"><h2>Sources</h2><ol>${citations.map((c) => h`<li>${c.url ? h`<a href="${c.url}" rel="noopener">${c.title || c.url}</a>` : (c.title || c.sourceItemId)}${c.quote && c.quote.text ? h` — “${c.quote.text}”` : ''}${c.retrievedAt ? h` (retrieved ${dateLabel(c.retrievedAt)})` : ''}</li>`)}</ol></section>` : ''}
 ${series ? raw(seriesFoot(series)) : ''}
 <footer class="post-footer">
@@ -331,6 +369,8 @@ function relatedPlace(post, rev) {
  * picture blurred behind a dark panel — and the post's furniture (tags, sharing, sources, comments) below.
  */
 function isDevblogPost(o) {
+    const look = looks.resolve(o.rev && o.rev.fields);
+    if (look) return look.preset === 'devblog';
     const layout = o.rev && o.rev.fields && o.rev.fields.layout;
     if (layout === 'article') return false;
     return layout === 'devblog' || (o.blog && o.blog.kind === 'official');
@@ -376,7 +416,7 @@ function linkHeroBody(terms, rendered, withHero) {
 }
 function devblogPostPage(o, parts) {
     const { blog, blogUrl, post, rev, author, tags, categories, series, citations, disclosure, decisionNote, comments, canEdit, urlFor } = o;
-    const { body, heroArt, cover, gallery, share, badge, updated, teaser } = parts;
+    const { body, heroArt, cover, gallery, share, badge, updated, teaser, look } = parts;
     const sections = placeShots(devblog.splitSections(body.html), o.attachments, urlFor);
     const intro = sections.length && !sections[0].heading ? sections.shift() : null;
     // Use the feed's cover when present, then the hero art or the first body image.
@@ -386,7 +426,10 @@ function devblogPostPage(o, parts) {
     const image = leadCover ? urlFor(leadCover.mediaId) : (heroArt ? urlFor(heroArt) : (firstPicture || (inline ? urlFor(inline.mediaId) : null)));
     const fields = rev.fields || {};
     const writer = author ? { name: author.name, url: author.url, avatar: author.avatar || null } : null;
-    const card = { title: fields.title, summary: teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art: fields.art || null };
+    // The devblog preset takes the look's accent as its hue, and its shelf.
+    const art = look && look.accent != null ? { ...(fields.art || {}), hue: look.accent } : fields.art || null;
+    const shelf = look && look.shelf !== 'none' ? shelfHtml(shelfFiles(o.attachments || []), urlFor, 'end') : '';
+    const card = { title: fields.title, summary: teaser, date: post.first_published_at || post.published_at, category: devblogCategory(o), author: writer, image, site: fields.site || null, art };
     // Keep the date in the devblog hero's metadata row, but use only our timestamp there.
     const meta = '<p class="ovdb-hero-meta">';
     const header = devblog.postHead({ ...card, date: null, image: leadCover ? null : card.image });
@@ -394,8 +437,8 @@ function devblogPostPage(o, parts) {
     const headerHasDate = Boolean(firstStamp) && header.includes(meta);
     const sectionAuthor = (s) => (Array.isArray(fields.sections) ? (fields.sections.find((x) => x && x.heading === s.heading) || {}).author : null) || writer;
     return String(h`<link rel="stylesheet" href="${asset('css/publishing-blocks.css')}">
-<link rel="stylesheet" href="${asset('css/blocks.css')}">${raw(audioPlayer([intro && intro.html, ...sections.map((s) => s.html)].join('')))}
-<article class="post post-devblog" data-post-id="${post.id}" data-revision="${rev.number}">
+<link rel="stylesheet" href="${asset('css/blocks.css')}">${look ? h`<link rel="stylesheet" href="${asset('css/looks.css')}">` : ''}${raw(audioPlayer([intro && intro.html, ...sections.map((s) => s.html)].join('')))}
+<article class="post post-devblog${look ? ' look look-devblog' : ''}" data-post-id="${post.id}" data-revision="${rev.number}">
 ${raw(headerHasDate ? header.replace(meta, () => meta + String(firstStamp) + postCount(post, o)) : header)}
 ${leadCover ? h`<figure class="devblog-cover" data-media-id="${leadCover.mediaId}"><img src="${image}" alt="${leadCover.alt || ''}" width="1600" height="900" decoding="async"></figure>` : ''}
 ${intro && intro.html ? raw(`<section class="ovdb ovdb-sec ovdb-intro" style="--ovdb-h:${card.art && card.art.hue != null ? Number(card.art.hue) : devblog.hueFor(card.site || card.title)}"><div class="ovdb-sec-in"><div class="ovdb-sec-panel">${intro.html}</div></div></section>`) : ''}
@@ -409,7 +452,7 @@ ${categories.length || tags.length ? h`<p class="chips">${categories.map((c) => 
 ${series ? raw(seriesLine(series)) : ''}
 ${share ? raw(String(share)) : ''}
 ${disclosure ? h`<p class="disclosure" role="note">${disclosure.long}</p>` : ''}
-${raw(gallery.length ? `<div class="gallery">${gallery.map((a) => figureHtml(a, { urlFor })).join('')}</div>` : '')}
+${raw(gallery.length ? `<div class="gallery">${gallery.map((a) => figureHtml(a, { urlFor })).join('')}</div>` : '')}${raw(shelf)}
 ${citations.length ? h`<section class="sources"><h2>Sources</h2><ol>${citations.map((c) => h`<li>${c.url ? h`<a href="${c.url}" rel="noopener">${c.title || c.url}</a>` : (c.title || c.sourceItemId)}</li>`)}</ol></section>` : ''}
 ${series ? raw(seriesFoot(series)) : ''}
 <footer class="post-footer">

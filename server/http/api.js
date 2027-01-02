@@ -113,7 +113,7 @@ function createApi(ctx) {
             id: post.id, blog: { id: blog.id, handle: blog.handle }, slug: post.slug, url: publication.postUrl(blog, post),
             state: post.state, visibility: post.visibility, author_subject: post.author_subject,
             title: rev ? rev.fields.title : null, summary: rev ? rev.fields.summary || null : null,
-            art: rev?.fields.art ?? null, layout: rev?.fields.layout ?? null, site: rev?.fields.site ?? null,
+            art: rev?.fields.art ?? null, layout: rev?.fields.layout ?? null, look: rev?.fields.look ?? null, site: rev?.fields.site ?? null,
             revision: rev ? rev.number : null, published_revision: post.published_revision,
             first_published_at: post.first_published_at ? new Date(post.first_published_at).toISOString() : null,
             published_at: post.published_at ? new Date(post.published_at).toISOString() : null,

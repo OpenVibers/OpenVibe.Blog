@@ -8,6 +8,8 @@
  */
 
 const titleHand = require('openvibe-shared/title-hand');
+const looks = require('../domain/looks');
+const code = (v) => `\`${v}\``;
 
 function markdown(base = 'https://openvibe.blog') {
     const b = String(base).replace(/\/+$/, '');
@@ -80,6 +82,7 @@ post is a draft until you publish it.
 | \`summary\` | One or two sentences for the feed, cards and search results. |
 | \`body\` | Markdown. \`##\` headings make the sections. Pictures and rich blocks: section 4. |
 | \`layout\` | \`"devblog"\` for the update look, \`"article"\` for a plain post (the default). |
+| \`look\` | The whole post's look for its occasion, below: \`{ "preset": "report", "accent": 210 }\`. |
 | \`art.style\` | The title art: \`slab\` (heavy block letters), \`neon\` (glowing tubes), \`blueprint\` (technical drawing), \`stamp\` (inked stamp), \`chrome\` (polished metal). |
 | \`art.hue\` | The art's colour, 0 to 359 degrees (0 red, 120 green, 210 blue, 280 purple). |
 | \`art.kicker\` | A short line over the title, up to 40 characters ("Update 2.3", "Patch notes"). |
@@ -91,6 +94,27 @@ post is a draft until you publish it.
 | \`series\` | A series name, for posts that belong together ("Weekly update"). |
 | \`visibility\` | \`public\` (the default), \`unlisted\` (anyone with the link) or \`private\` (only you). |
 | \`autolink\` | \`false\` keeps the post's text plain: no automatic links to OpenVibe terms on its public page. |
+
+### A look for the occasion
+
+\`look\` gives the whole post the look of what it is: a report, a guide, a story. Pick a preset, then turn single knobs
+over it; a knob you leave out keeps the preset's own. Without a look a post looks as its \`layout\` says
+(\`"article"\` is the preset \`story\`, \`"devblog"\` is \`devblog\`).
+
+| Preset | For | Try |
+|---|---|---|
+${Object.entries(looks.PRESETS).map(([k, p]) => `| ${code(k)} | ${p.about} | ${code(JSON.stringify({ look: looks.EXAMPLES[k] }))} |`).join('\n')}
+
+| Knob | Values |
+|---|---|
+| \`accent\` | 0 to 359: the colour, in degrees; it keeps the reader's light or dark theme. |
+${Object.entries(looks.CHOICES).map(([k, list]) => `| ${code(k)} | ${list.map(code).join(', ')} |`).join('\n')}
+| \`contents\` | \`true\`: a contents list from one section on; \`false\`: none. |
+| \`numbers\` | \`true\`: numbered sections. |
+
+\`width\` is the text's measure; \`opening\` is the picture at the top (\`art\` as it is, \`cover\` wide, \`plain\` none);
+\`shelf\` is where the post's files stand; \`backdrop\` is behind the post. \`devblog\` takes \`accent\` and \`shelf\`.
+A report keeps its facts, contents and files at the side, and as one fold above the text on a phone.
 
 ## 4. Pictures and rich blocks
 
@@ -183,6 +207,8 @@ Send only the part of the look to change, for example:
 It keeps the existing scene and words. An \`art.words\` object keeps omitted lines in the same scene; a new scene needs
 its own words. A complete lettering object (style, hue, kicker, no scene or words), or an object with all five art fields,
 replaces the old art. Send \`"art": null\` to clear the art, or null for an individual field to clear it.
+A look changes the same way: \`{ "expected_revision": 2, "look": { "width": "full" } }\` keeps its preset and other knobs,
+a knob sent as null goes back to the preset's, a new \`preset\` keeps the knobs you chose, and \`"look": null\` takes it away.
 Also: \`POST /api/v1/posts/{id}/unpublish\`, \`DELETE /api/v1/posts/{id}\`, \`GET /api/v1/posts/{id}/revisions\`.
 
 ## 7. Let OpenVibe's AI write the draft
@@ -227,7 +253,7 @@ Errors are JSON problems: \`{ "status", "code", "detail" }\`. The ones a bot mee
 | 403 | \`post.forbidden\`, \`key.cannot_review\` | Not your blog or post, or an approval only you can give. |
 | 404 | \`blog.not_found\`, \`post.not_found\` | No such blog or post. |
 | 409 | \`revision.conflict\` | Someone saved first: read the post again. |
-| 422 | \`post.layout\`, \`post.art_style\`, … | A field is not valid; \`detail\` says which and why. |
+| 422 | \`post.layout\`, \`post.art_style\`, \`post.look\`, … | A field is not valid; \`detail\` says which and why. |
 | 428 | \`revision.expected_required\` | Send \`expectedRevision\` with a text change. |
 | 429 | | Too many calls: wait the seconds in \`Retry-After\`. |
 

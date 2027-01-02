@@ -173,3 +173,53 @@ html[data-ov-motion="off"] .st-panel { animation: none; }
 .title-revisions li { min-width: 0; overflow-wrap: anywhere; }
 .title-revisions input[type="text"] { display: block; width: 100%; box-sizing: border-box; min-height: 44px; }
 .title-revisions .ed-check input { flex: none; }
+
+/* The Look card (render/editor.js lookCard): a small picture of each preset; the knobs below turn them. Theme tokens only. */
+.ed-looks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; --pick: var(--accent, #3b82f6); }
+@supports (color: oklch(from red l c h)) { .ed-looks[data-accent] { --pick: oklch(from var(--accent, #3b82f6) l c var(--pick-h)); } }
+.ed-looks legend { grid-column: 1 / -1; float: left; width: 100%; padding: 0; margin: 0 0 6px; }
+.ed-card .ed-look-pick { position: relative; display: flex; flex-direction: column; gap: 1px; min-width: 0; min-height: 44px; margin: 0; padding: 7px; border: 1px solid var(--border, #1f2d47); border-radius: 10px; background: var(--bg-primary, #0a0f1c); cursor: pointer; }
+.ed-look-pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ed-look-pick:hover { border-color: var(--border-light, #2c3d5c); }
+.ed-look-pick:has(input:checked) { border-color: var(--pick); box-shadow: inset 0 0 0 1px var(--pick); }
+.ed-look-pick:has(input:focus-visible) { outline: 3px solid var(--accent, #3b82f6); outline-offset: 2px; }
+.ed-look-name { font-weight: 700; font-size: .86rem; color: var(--text-primary); }
+.ed-look-about { font-size: .74rem; line-height: 1.3; color: var(--text-muted, #7386a3); }
+.ed-knobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; margin-top: 2px; }
+.ed-knobs select, .ed-look input[type="number"] { width: 100%; min-height: 44px; }
+
+.lk-pic { position: relative; display: block; aspect-ratio: 16 / 10; margin-bottom: 5px; overflow: hidden; border: 1px solid var(--border, #1f2d47); border-radius: 6px; background: var(--bg-card, #131c2e); }
+.lk-pic i { position: absolute; display: block; font-style: normal; }
+.lk-t { left: 10%; top: 7%; font: 700 11px/1 system-ui, sans-serif; color: var(--text-primary); }
+.lk-a { left: 10%; right: 10%; top: 24%; height: 26%; border-radius: 3px; background: color-mix(in srgb, var(--pick) 55%, transparent); }
+.lk-s { display: none; }
+.lk-l { left: 10%; right: 28%; height: 3px; border-radius: 2px; background: var(--text-muted, #7386a3); opacity: .6; }
+.lk-l:nth-child(4) { top: 60%; } .lk-l:nth-child(5) { top: 71%; right: 18%; } .lk-l:nth-child(6) { top: 82%; right: 40%; }
+.lk-none .lk-a { background: var(--border-light, #2c3d5c); }
+.lk-devblog .lk-a { left: 0; right: 0; top: 0; height: 48%; border-radius: 0; background: linear-gradient(135deg, var(--pick), color-mix(in srgb, var(--pick) 30%, var(--bg-card, #131c2e))); }
+.lk-devblog .lk-t { top: 17%; z-index: 1; font-size: 13px; }
+.lk-report .lk-a, .lk-evidence .lk-a, .lk-guide .lk-a, .lk-note .lk-a { display: none; }
+.lk-report .lk-s { display: block; right: 6%; top: 22%; bottom: 10%; width: 24%; border-radius: 3px; background: color-mix(in srgb, var(--pick) 22%, transparent); border-top: 3px solid var(--pick); }
+.lk-report .lk-l { left: 6%; right: 38%; }
+.lk-report .lk-l:nth-child(4) { top: 30%; } .lk-report .lk-l:nth-child(5) { top: 48%; right: 42%; } .lk-report .lk-l:nth-child(6) { top: 66%; right: 46%; }
+.lk-evidence .lk-s { display: block; left: 12%; top: 26%; bottom: 8%; width: 2px; background: var(--pick); }
+.lk-evidence .lk-l { left: 22%; }
+.lk-evidence .lk-l::before, .lk-guide .lk-l::before { content: ''; position: absolute; top: -3px; width: 5px; height: 5px; border: 2px solid var(--pick); border-radius: 50%; background: var(--bg-card, #131c2e); }
+.lk-evidence .lk-l::before { left: -14px; }
+.lk-evidence .lk-l:nth-child(4) { top: 34%; } .lk-evidence .lk-l:nth-child(5) { top: 56%; } .lk-evidence .lk-l:nth-child(6) { top: 78%; }
+.lk-evidence .lk-t { font-family: ui-serif, Georgia, serif; }
+.lk-evidence { box-shadow: inset 0 0 0 5px var(--bg-primary, #0a0f1c); }
+.lk-guide .lk-l { left: 24%; }
+.lk-guide .lk-l::before { left: -14px; }
+.lk-guide .lk-l:nth-child(4) { top: 34%; } .lk-guide .lk-l:nth-child(5) { top: 56%; } .lk-guide .lk-l:nth-child(6) { top: 78%; }
+.lk-data .lk-a { left: 6%; right: 6%; top: 22%; height: 40%; background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--pick) 45%, transparent) 0 4px, transparent 4px 8px); }
+.lk-data .lk-l { left: 6%; } .lk-data .lk-l:nth-child(6) { display: none; }
+.lk-data, [data-backdrop="grid"] .lk-pic { background-image: linear-gradient(var(--border, #1f2d47) 1px, transparent 1px), linear-gradient(90deg, var(--border, #1f2d47) 1px, transparent 1px); background-size: 8px 8px; }
+.lk-note .lk-t { top: 22%; font-size: 10px; } .lk-note .lk-l:nth-child(4) { top: 44%; } .lk-note .lk-l:nth-child(5) { top: 56%; } .lk-note .lk-l:nth-child(6) { display: none; }
+/* The knobs, over every picture */
+[data-width="wide"] .lk-pic .lk-l { right: 12%; } [data-width="full"] .lk-pic :is(.lk-l, .lk-a) { left: 4%; right: 4%; }
+[data-width="wide"] .lk-report .lk-l, [data-width="full"] .lk-report .lk-l { right: 34%; }
+[data-font="serif"] .lk-pic .lk-t { font-family: ui-serif, Georgia, serif; } [data-font="mono"] .lk-pic .lk-t { font-family: ui-monospace, Menlo, monospace; } [data-font="sans"] .lk-pic .lk-t { font-family: system-ui, sans-serif; }
+[data-backdrop="plain"] .lk-pic { background-image: none; box-shadow: none; }
+[data-backdrop="glow"] .lk-pic { background-image: radial-gradient(ellipse 80% 60% at 50% 0, color-mix(in srgb, var(--pick) 40%, transparent), transparent); }
+[data-backdrop="paper"] .lk-pic { box-shadow: inset 0 0 0 5px var(--bg-primary, #0a0f1c); }

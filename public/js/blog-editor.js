@@ -466,3 +466,21 @@
     slug.addEventListener('input', sync);
     sync();
 })();
+
+/** The Look card's pictures follow its knobs (render/editor.js lookCard); the form saves the same without this. */
+(function () {
+    var picker = document.querySelector('[data-look-picker]');
+    if (!picker) return;
+    function sync() {
+        ['width', 'font', 'backdrop'].forEach(function (k) {
+            var el = document.getElementById('look_' + k);
+            if (el && el.value) picker.setAttribute('data-' + k, el.value); else picker.removeAttribute('data-' + k);
+        });
+        var a = document.getElementById('look_accent'), n = a && a.value !== '' ? Number(a.value) : NaN;
+        if (isFinite(n)) { picker.style.setProperty('--pick-h', String(((Math.round(n) % 360) + 360) % 360)); picker.setAttribute('data-accent', ''); }
+        else { picker.style.removeProperty('--pick-h'); picker.removeAttribute('data-accent'); }
+    }
+    function maybe(e) { if (e.target && /^look_/.test(e.target.id || '')) sync(); }
+    document.addEventListener('input', maybe);
+    document.addEventListener('change', maybe);
+})();
