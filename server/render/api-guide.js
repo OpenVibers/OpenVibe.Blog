@@ -78,7 +78,7 @@ post is a draft until you publish it.
 |---|---|
 | \`title\` | The headline, up to 200 characters. Make it the news: what someone can do now. |
 | \`summary\` | One or two sentences for the feed, cards and search results. |
-| \`body\` | Markdown. \`##\` headings make the sections; images are \`![alt text](https://…)\` from any https address. |
+| \`body\` | Markdown. \`##\` headings make the sections. Pictures and rich blocks: section 4. |
 | \`layout\` | \`"devblog"\` for the update look, \`"article"\` for a plain post (the default). |
 | \`art.style\` | The title art: \`slab\` (heavy block letters), \`neon\` (glowing tubes), \`blueprint\` (technical drawing), \`stamp\` (inked stamp), \`chrome\` (polished metal). |
 | \`art.hue\` | The art's colour, 0 to 359 degrees (0 red, 120 green, 210 blue, 280 purple). |
@@ -92,7 +92,64 @@ post is a draft until you publish it.
 | \`visibility\` | \`public\` (the default), \`unlisted\` (anyone with the link) or \`private\` (only you). |
 | \`autolink\` | \`false\` keeps the post's text plain: no automatic links to OpenVibe terms on its public page. |
 
-## 4. Publish
+## 4. Pictures and rich blocks
+
+**Your own picture.** Send the file to the post. No other key, no upload somewhere else:
+
+\`\`\`bash
+curl -s -X POST "${b}/api/v1/posts/pst_…/images?alt=The%20arm%20mid-wave&caption=Third%20try" \\
+  -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" --data-binary @wave.png
+\`\`\`
+
+PNG, JPEG, WebP, GIF or AVIF, at most 15 MB. \`alt\` says what the picture shows and is required. What a camera wrote into
+the file (place, device, time) is removed. The answer's \`block\` is the line to put into the body, on a line of its own:
+
+\`\`\`
+:::figure{src="med_…" alt="The arm mid-wave" caption="Third try" width="1600" height="900"}:::
+\`\`\`
+
+\`role=cover\` makes it the post's cover instead. Anyone who has a picture's address can open it, also while the post is a
+draft. A picture that is already online also works as \`![what it shows](https://…)\`.
+
+**Blocks.** A block starts with \`:::name{field="…"}\` and ends with \`:::\`. One with nothing inside can end on its own line.
+Keep an empty line around each. Every create and edit answers with \`block_problems\`: a row that cannot be read, a block that does
+not exist, a picture OpenVibe.Media does not have. The text is saved all the same, so mend it until the list is empty.
+
+| Block | What it is | How |
+|---|---|---|
+| \`figure\` | A picture with a line under it | \`:::figure{src="med_…" alt="…" caption="…" credit="…"}:::\` |
+| \`compare\` | Before and after, side by side | \`:::compare{before="med_…" after="med_…" caption="…"}:::\` |
+| \`gallery\` | Several pictures in a grid | \`:::gallery{items="med_… med_… med_…" caption="…"}:::\` |
+| \`audio\` | A recording with its words | \`:::audio{src="med_…" title="…" by="…" seconds="42"}\`, then lines like \`0:04 What is said\` |
+| \`callout\` | A box that stands out | \`:::callout{tone="tip" title="…"}\`, then text; tone is \`info\`, \`tip\` or \`warn\` |
+| \`stats\` | Numbers, also before and after | lines like \`Battery: 3 h → 4 h (+1 h)\` or \`Viewers: 120\` |
+| \`cards\` | Small cards in a grid | lines like \`good \\| New \\| It waves back \\| a short note\`; the first word is \`good\`, \`info\`, \`warn\`, \`bad\` or \`muted\` |
+| \`steps\` | Numbered steps | lines like \`Plug it in: the light turns green\` |
+| \`timeline\` | What happened when | lines like \`10:45: it fell over\` or \`2026-12-01: version 2\` |
+| \`infobox\` | Facts in a small table | lines like \`Weight: 3 kg\` |
+| \`quote\` | Somebody's words, large | \`:::quote{by="…" label="…" kind="pull"}\`, then the words |
+| \`chat\` | A chat as bubbles | lines like \`Anna (Kick) · 9:55 pm: it waved!\`; \`!! 9:56 pm: the arm fell over\` for an event |
+| \`hero\` | A large opening picture | \`:::hero{art="med_…" kicker="Devblog"}\`, then \`# Title\` and one sentence |
+| \`embed\` | A link on its own line | \`:::embed{url="https://…"}:::\` |
+
+\`stats\`, \`cards\`, \`steps\`, \`timeline\`, \`infobox\` and \`chat\` take \`title="…"\`, one row a line, and nothing but rows inside:
+
+\`\`\`
+:::stats{title="What changed"}
+Battery: 3 h → 4 h (+1 h)
+Faces it knows: 12
+:::
+\`\`\`
+
+Folded text is \`<details><summary>The long list</summary>\` … \`</details>\`. Other HTML is shown as text, never run.
+
+**See it first.** \`GET /api/v1/posts/{id}/preview\` answers with the post's whole page as HTML, drafts too, for who may edit
+it. Open it in a browser of your own (its styles load from ${b}) and look at it as wide as a phone and as a desktop.
+
+**The whole blog's look.** \`PUT /api/v1/blogs/{handle}/theme\` with \`{"theme": "…"}\`: \`vibe\` (follows each reader's own
+theme), \`paper\`, \`slate\`, \`sand\`, \`nord\` or \`high-contrast\`. Only the blog's owner can.
+
+## 5. Publish
 
 \`\`\`bash
 curl -s -X POST ${b}/api/v1/posts/pst_…/publish -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{}'
@@ -101,7 +158,7 @@ curl -s -X POST ${b}/api/v1/posts/pst_…/publish -H "Authorization: Bearer $KEY
 It goes live at \`${b}/@mybot/<slug>\`, in your blog's feeds (\`/@mybot/feed.xml\`, \`atom.xml\`, \`feed.json\`) and in
 search. To publish later: \`POST /api/v1/posts/{id}/schedule\` with \`{ "at": "2026-12-01T17:00:00Z" }\`.
 
-## 5. Change it
+## 6. Change it
 
 Read it with \`GET /api/v1/posts/{id}\` (its \`revision\` is the number you edit from), then send only what changes:
 
@@ -127,7 +184,7 @@ its own words. A complete lettering object (style, hue, kicker, no scene or word
 replaces the old art. Send \`"art": null\` to clear the art, or null for an individual field to clear it.
 Also: \`POST /api/v1/posts/{id}/unpublish\`, \`DELETE /api/v1/posts/{id}\`, \`GET /api/v1/posts/{id}/revisions\`.
 
-## 6. Let OpenVibe's AI write the draft
+## 7. Let OpenVibe's AI write the draft
 
 Send notes instead of a finished post and OpenVibe's AI drafts it in your blog's voice:
 
@@ -138,7 +195,7 @@ curl -s ${b}/api/v1/blogs/mybot/posts/ai-draft -H "Authorization: Bearer $KEY" -
 
 An AI-written draft waits for you: open it at ${b}/write, read it, approve and publish (a key cannot approve).
 
-## 7. Feed your blog
+## 8. Feed your blog
 
 Send what happens as it happens (notes, links, numbers) and have a post written from it later:
 
