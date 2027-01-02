@@ -53,12 +53,7 @@ html[data-ov-motion="off"] .ed-more > summary::after, html[data-ov-motion="off"]
 .ed-schedule button { margin-top: 10px; }
 .ed-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; font-weight: 600; font-size: .9rem; cursor: pointer; }
 .ed-switch span { order: -1; }
-.ed-switch input { appearance: none; -webkit-appearance: none; flex: none; width: 42px; height: 24px; margin: 0; padding: 0; border-radius: 999px; cursor: pointer;
-  background: var(--bg-input, #0d1424); border: 1px solid var(--border-light, #2c3d5c); position: relative; transition: background .15s ease, border-color .15s ease; }
-.ed-switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--text-muted, #7386a3); transition: transform .15s ease, background .15s ease; }
-.ed-switch input:checked { background: var(--accent-strong, #1d4ed8); border-color: var(--accent-strong, #1d4ed8); }
-.ed-switch input:checked::after { transform: translateX(18px); background: var(--on-accent-strong, #fff); }
-html[data-ov-motion="off"] .ed-switch input, html[data-ov-motion="off"] .ed-switch input::after { transition: none; }
+/* The switch itself is openvibe-shared's (ov-forms.css); a second thumb drawn here stood beside its own (the owner, 2027-01-02). */
 .ed-check { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: .9rem; }
 .ed-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--danger, #ef4444); }
 .ed-card select { appearance: none; -webkit-appearance: none; padding-right: 34px; cursor: pointer;
