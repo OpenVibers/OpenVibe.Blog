@@ -39,13 +39,13 @@ require('./helpers/chrome').needChrome('editor-address-chrome'); // OV_SKIP_BROW
                     const page = await chrome.openPage(browser, ctx, { width, height: width === 390 ? 844 : 900 });
                     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: colorScheme }] });
                     await page.send('Page.addScriptToEvaluateOnNewDocument', {
-                        source: "localStorage.setItem('ov_display', JSON.stringify({ scheme: 'auto', at: Date.now() }));",
+                        source: "localStorage.setItem('ov_display', JSON.stringify({ scheme: 'auto', seasonal: 'off', at: Date.now() }));",
                     });
                     await page.send('Network.setCookie', { name: 'ov_token', value: t.network.userToken(person), url: t.base, httpOnly: true });
                     // The theme and the slug row are waited on below; the navigation needs to be loaded, not quiet for 600 ms.
                     await page.goto(editorUrl, { quietMs: 600 });
                     assert.equal(page.state.doc.status, 200);
-                    const expectedTheme = colorScheme === 'light' ? 'snowfall' : 'frost';
+                    const expectedTheme = colorScheme === 'light' ? 'cloud' : 'vibe';   // the everyday pair: seasons are off above, so no date decides this
                     await chrome.eventually(async () => assert.equal(await page.evaluate('document.documentElement.dataset.theme'), expectedTheme));
                     const fit = await page.evaluate(`(() => {
                         const input = document.querySelector('#slug');
