@@ -1,6 +1,7 @@
 /* A post's time (12-18): a calendar glyph, the date, and a small "2 h ago" chip (public/js/post-time.js). */
-.ov-ts { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: inherit; }
-.ov-ts-ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.ov-ts { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; color: inherit; }
+/* The words set the line: with the glyph first and centred, its lower edge did, and the date stood 4 px over the line (2027-01-02). */
+.ov-ts-ic { align-self: center; width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .ov-ts-ago { display: inline-flex; align-items: center; margin-left: 8px; padding: 1px 9px; border-radius: 999px; font-size: .86em; font-weight: 600; white-space: nowrap;
     color: color-mix(in srgb, var(--accent-light, var(--accent, #60a5fa)) 50%, var(--text-primary, #e6edf7)); background: color-mix(in srgb, var(--accent, #60a5fa) 10%, transparent); }
 /* The chip's words read at 4.5:1 on its tint in every built-in theme (Bright's grey accent read at 4.2:1): half accent,
@@ -13,13 +14,14 @@
    "Updated" date on the next line never share a strip (a touch area spilling past the box let the lower date take taps
    meant for the upper one). */
 @media (pointer: coarse) {
-    .ov-ts[role="button"] { min-height: 44px; }
+    .ov-ts[role="button"] { min-height: 44px; padding-block: 11px; padding-block: calc((44px - 1lh) / 2); box-sizing: border-box; }
 }
 /* The devblog hero is dark in every theme: there the date, its chip and the exact time use the hero's own ink on its
    panel (the theme's text colours are dark in Bright and Paper, 1.6 to 2.4:1 on the hero), and the panel keeps them
    readable over a light screenshot behind the hero too. */
 .ovdb .ov-ts, .ovdb .ov-ts-ago, .ovdb .ov-ts-exact { color: var(--ovdb-ink, #eef1f6); background: var(--ovdb-panel, rgb(8 10 14 / .82)); }
 .ovdb .ov-ts, .ovdb .ov-ts-exact { padding: 4px 9px; border-radius: 3px; }
+.ovdb .ov-ts { align-items: center; }   /* a panel of its own, not a word in a line */
 .ovdb .ov-ts-ago, .ovdb .ov-ts-exact { margin-left: 0; }
 .ovdb .ov-ts-exact { color: var(--ovdb-dim, #b7bfcc); }
 .ovdb .ov-ts[role="button"]:focus-visible { outline-color: var(--ovdb-ink, #eef1f6); }
