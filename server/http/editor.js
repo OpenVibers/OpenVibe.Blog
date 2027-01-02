@@ -26,6 +26,7 @@ const { csrfToken, checkCsrf } = require('../auth/forms');
 const { asApiError } = require('./errors');
 const cache = require('openvibe-shared/cache-policy');
 const glyphs = require('openvibe-shared/glyphs');
+const looks = require('../domain/looks');
 
 /** Checkbox + hidden fallback arrive as ['1','0']; a text field repeated keeps its last value. */
 const one = (v) => (Array.isArray(v) ? (v.includes('1') ? '1' : v[v.length - 1]) : v);
@@ -33,6 +34,9 @@ const one = (v) => (Array.isArray(v) ? (v.includes('1') ? '1' : v[v.length - 1])
 function formInput(body) {
     const b = {};
     for (const [k, v] of Object.entries(body || {})) b[k] = one(v);
+    // The Look card (render/editor.js): its fields as one look; "No look" clears it.
+    const look = looks.fromForm(b);
+    if (look !== undefined) b.look = look;
     return b;
 }
 
