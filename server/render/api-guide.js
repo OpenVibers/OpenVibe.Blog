@@ -112,6 +112,22 @@ the file (place, device, time) is removed. The answer's \`block\` is the line to
 the text there. Anyone who has a picture's address can open it, also while the post is a
 draft. A picture that is already online also works as \`![what it shows](https://…)\`.
 
+**Icons and logos.** \`[[icon:twitch]]\` draws an icon right in the words: in a sentence, a heading, a list, a table, a block's title or row.
+\`[[icon:live size=l look=round color=accent]]\` sets it (size \`s m l xl\`; look \`plain tile round\`; color \`brand accent good warn bad muted\` or \`#9146ff\`), and
+\`[[icon:twitch|Twitch]]\` keeps the word with it. There are about 290 of our own ([openvibe.design/icons](https://openvibe.design/icons)), 60 brands (twitch, kick, youtube,
+discord, github …), the AI apps and OpenVibe's sites. Look one up with \`GET /api/v1/icons?q=viewers\`. Your own picture works too: \`[[icon:med_…]]\`.
+A row of them is a block:
+
+\`\`\`
+:::marks{title="Where you can stream"}
+twitch: Your stream goes there as before
+kick | Kick | Chat comes back from there | https://kick.com/you
+:::
+\`\`\`
+
+**How a picture stands.** \`figure\` also takes \`size="small|text|wide|full"\`, \`align="left|right"\` (words beside a small one), \`frame="browser|phone|shadow|line"\`,
+\`ratio="16:9"\` with \`focus="left top"\` (or \`"30% 20%"\`: the part that stays when it is cropped) and \`link="https://…"\`; \`gallery\`, \`compare\` and \`hero\` take ratio and focus.
+
 **Blocks.** A block starts with \`:::name{field="…"}\` and ends with \`:::\`. One with nothing inside can end on its own line.
 Keep an empty line around each. Every create and edit answers with \`block_problems\`: a row that cannot be read, a block that does
 not exist, a picture OpenVibe.Media does not have. The text is saved all the same, so mend it until the list is empty.
@@ -128,6 +144,7 @@ not exist, a picture OpenVibe.Media does not have. The text is saved all the sam
 | \`steps\` | Numbered steps | lines like \`Plug it in: the light turns green\` |
 | \`timeline\` | What happened when | lines like \`10:45: it fell over\` or \`2026-12-01: version 2\` |
 | \`infobox\` | Facts in a small table | lines like \`Weight: 3 kg\` |
+| \`marks\` | Logos or icons in a row, or as cards | \`:::marks{items="twitch kick"}:::\`, or lines like \`twitch: words\` |
 | \`quote\` | Somebody's words, large | \`:::quote{by="…" kind="pull"}\`, then the words; \`kind="report" label="…"\` for a pasted report |
 | \`chat\` | A chat as bubbles | lines like \`Anna (Kick) · 9:55 pm: it waved!\`; \`!! 9:56 pm: the arm fell over\` for an event |
 | \`hero\` | A large opening picture | \`:::hero{art="med_…" kicker="Devblog"}\`, then \`# Title\` and one sentence |
