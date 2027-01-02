@@ -172,6 +172,9 @@ const PRESENTATION = {
             ...Object.fromEntries(Object.entries(looks.CHOICES).map(([k, list]) => [k, nullable('string', { enum: [...list, null] })])),
             contents: nullable('boolean', { description: 'true: a contents list from one section on; false: none' }), numbers: nullable('boolean', { description: 'Numbered sections' }),
         } },
+    cover: { type: ['object', 'null'], description: 'How the cover stands: PATCH changes only what it names, a setting sent as null goes back, null clears it', properties: {
+        focus: nullable('string', { description: 'The part that stays in view where the cover is cropped: left, right, top, bottom, left bottom … or 30% 80%' }),
+        fit: nullable('string', { enum: ['crop', 'whole', null], description: 'whole shows all of it' }), ratio: nullable('string', { description: 'Its shape on the post\'s own page, such as 16:9 or 21:9' }) } },
     site: nullable('string', { maxLength: 64, description: 'The site or bot the post is about; it picks the post\'s colour when art.hue is not set' }),
     sections: arrayOf({ type: 'object', properties: { heading: str({ maxLength: 200 }), author: { type: 'object', properties: { name: str({ maxLength: 80 }), url: str({ maxLength: 2048 }), avatar: str({ maxLength: 2048 }) } } } }),
 };
@@ -242,7 +245,7 @@ route('get', '/blogs/{handle}/feed', {
 route('get', '/posts/{id}', {
     operationId: 'getPost', summary: 'One post', tags: ['posts'], security: ANONYMOUS,
     parameters: [POST, query('format', { type: 'string', enum: ['blocks'] }, 'blocks: the body parsed as blocks, without the Markdown')],
-    description: 'blog.post.read. A member sees the full post; a reader of a members-only post gets 403 with a teaser. art, layout, look and site describe the returned revision (null if unset). For a writer the post carries the blocks next to the Markdown; ?format=blocks answers with the blocks alone.',
+    description: 'blog.post.read. A member sees the full post; a reader of a members-only post gets 403 with a teaser. art, layout, look, cover and site describe the returned revision (null if unset). For a writer the post carries the blocks next to the Markdown; ?format=blocks answers with the blocks alone.',
     responses: { 200: json('The post', { type: 'object', properties: { post: ref('Post'), blocks: { type: 'object' } } }), 403: problem, ...errors([400, 404, 429]) },
 });
 route('patch', '/posts/{id}', {
@@ -424,7 +427,7 @@ function openapi() {
                     state: { type: 'string', enum: ['draft', 'scheduled', 'published', 'unpublished', 'deleted'] },
                     visibility: { type: 'string', enum: ['public', 'unlisted', 'members', 'private'] },
                     author_subject: nullable('string'), title: nullable('string'), summary: nullable('string'),
-                    art: PRESENTATION.art, layout: PRESENTATION.layout, look: PRESENTATION.look, site: PRESENTATION.site,
+                    art: PRESENTATION.art, layout: PRESENTATION.layout, look: PRESENTATION.look, cover: PRESENTATION.cover, site: PRESENTATION.site,
                     revision: nullable('integer'), published_revision: nullable('integer'),
                     first_published_at: nullable('string', { format: 'date-time' }), published_at: nullable('string', { format: 'date-time' }),
                     tags: arrayOf(str()), categories: arrayOf(str()),

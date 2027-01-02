@@ -122,6 +122,11 @@ const PROBE = `JSON.stringify((() => {
                 }
             }
             await shoot(page, `${preset}-${scheme}-${width}`);
+            // A picture set to wide or full stays on the page and clear of the side column, whatever the look.
+            const pic = JSON.parse(await page.evaluate(`JSON.stringify((() => { const to = document.querySelector('.post-body') || document.querySelector('.ovdb-sec-panel'); const side = document.querySelector('.toc-rail');
+                const edge = side && getComputedStyle(side).display !== 'none' ? side.getBoundingClientRect().right : 0;
+                return ['ov-is-wide', 'ov-is-full'].map((k) => { const f = document.createElement('figure'); f.className = 'ov-media ov-figure ' + k; f.textContent = 'x'; to.append(f); const b = f.getBoundingClientRect(); return [k, Math.round(b.left - edge), Math.round(innerWidth - b.right)]; }); })())`));
+            for (const [k, left, right] of pic) assert.ok(left >= 0 && right >= 0, `${at}: a picture that is ${k} stays on the page (${left} px left, ${right} px right)`);
             await page.close();
         }
         // Print: the side on top, no fold, dark ink on white, in either theme.

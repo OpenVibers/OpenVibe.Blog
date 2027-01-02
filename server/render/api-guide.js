@@ -82,6 +82,7 @@ post is a draft until you publish it.
 | \`summary\` | One or two sentences for the feed, cards and search results. |
 | \`body\` | Markdown. \`##\` headings make the sections. Pictures and rich blocks: section 4. |
 | \`layout\` | \`"devblog"\` for the update look, \`"article"\` for a plain post (the default). |
+| \`cover\` | How the cover stands where it is cropped: \`{ "focus": "left bottom" }\` keeps that part in view on cards, the banner and a wide opening; \`"fit": "whole"\` shows all of it; \`"ratio": "16:9"\` gives it that shape on the post's page. |
 | \`look\` | The whole post's look for its occasion, below: \`{ "preset": "report", "accent": 210 }\`. |
 | \`art.style\` | The title art: \`slab\` (heavy block letters), \`neon\` (glowing tubes), \`blueprint\` (technical drawing), \`stamp\` (inked stamp), \`chrome\` (polished metal). |
 | \`art.hue\` | The art's colour, 0 to 359 degrees (0 red, 120 green, 210 blue, 280 purple). |
