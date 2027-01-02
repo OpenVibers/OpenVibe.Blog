@@ -257,7 +257,9 @@ function createPublication({ store, config, outbox, indexnow, community = null, 
     async function queueFiles(before, postOrId) {
         if (!files) return;
         const post = typeof postOrId === 'string' ? await db.prepare('SELECT id, state, visibility FROM blog_posts WHERE id = ?').get(postOrId) : postOrId;
-        if (post && (!before || files.visibilityFor(before) !== files.visibilityFor(post))) await files.queuePost(post.id);
+        // A picture also tells public from unlisted (domain/post-images.js), so that change is queued too.
+        const changed = (f) => f(before) !== f(post);
+        if (post && (!before || changed(files.visibilityFor) || changed(files.pictureVisibilityFor || files.visibilityFor))) await files.queuePost(post.id);
     }
 
     /**

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A post's pictures open and close with the post.** A picture sent for a post (`POST /api/v1/posts/:id/images`, or a picture
+  sent to `/files`) is kept in OpenVibe.Media no wider than the post: private for a draft, members-only or private post. It then
+  follows the post like a file does: published for everyone it opens (`unlisted` for an unlisted post, `public` for a public
+  one), taken back, made members-only, deleted or taken off the post it closes. Only open posts of the picture's own blog count
+  (`blog_file_visibility.blog_id`, migration 0031), so an id attached by hand elsewhere opens nothing; an object Blog did not
+  keep for a post is never touched. A figure saved in a draft now shows once the post is out. `test/post-image-audience.test.js`.
 - **A post's date is the reader's own.** The day and the time a post first went out are written in the reader's time zone and clock
   (the device's, or the one chosen for OpenVibe); the day stood in UTC, so a post of January 1, 7:05 PM said January 2. A revision
   never changes it, and "Updated" is not said where both days are one for the reader. Without script it says UTC.
