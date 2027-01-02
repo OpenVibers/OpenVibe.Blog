@@ -256,9 +256,19 @@ function bodyText(content) {
     return blocks.toText(blocks.parse(content));
 }
 
+/**
+ * A body in a line or two, for a description, a card or a list: its own words, not its blocks (a post that opens with one had
+ * ":::stats{title=…}" in its search result). A body of blocks alone is said by what they say; a key in one is hidden there.
+ */
+function wordsOf(content, max) {
+    const tree = blocks.parse(content);
+    const words = ssr.markdownToText((tree.children || []).filter((c) => c.type === 'text').map((c) => c.value).join('\n\n'), max);
+    return words || ssr.markdownToText(blocks.toText(tree), max);
+}
+
 /** The blocks of a body, as the tree the API hands out next to the Markdown. */
 function bodyBlocks(content) {
     return blocks.parse(content);
 }
 
-module.exports = { problemsOf, renderBody, bodyText, bodyBlocks, sectionsOf, firstHeading, heroOf, patchNoteWindows, renderProse };
+module.exports = { problemsOf, renderBody, bodyText, wordsOf, bodyBlocks, sectionsOf, firstHeading, heroOf, patchNoteWindows, renderProse };

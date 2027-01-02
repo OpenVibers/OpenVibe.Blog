@@ -18,6 +18,7 @@ const hooks = require('openvibe-publishing/index-hooks');
 const authorship = require('openvibe-publishing/authorship');
 const reviewKind = require('./review-kind');
 const { emitActivity } = require('./ai-activity');
+const { wordsOf, bodyText } = require('../render/blocks');
 
 // Blog's editorial policy for the gate: sources are optional on a blog; a very short post is
 // served and listed in feeds but not offered to search engines (reason "thin"). Blog keeps
@@ -162,8 +163,8 @@ function createPublication({ store, config, outbox, indexnow, community = null, 
             includeUnlisted: !forSearch,
             canonicalUrl: postUrl(blog, post),
             title: rev.fields.title,
-            summary: gated ? (rev.fields.summary || null) : (rev.fields.summary || ssr.markdownToText(rev.content, 300)),
-            body: gated ? '' : ssr.markdownToText(rev.content),
+            summary: gated ? (rev.fields.summary || null) : (rev.fields.summary || wordsOf(rev.content, 300)),
+            body: gated ? '' : bodyText(rev.content),       // blocks as the words they say, a key in one hidden
             facets: { blog: blog.handle, tags, categories, ...(series ? { series: series.slug } : {}) },
             authorship: rec,
             // The Search document takes at most 50 provenance references (openvibe-publishing): the first 48 sources,

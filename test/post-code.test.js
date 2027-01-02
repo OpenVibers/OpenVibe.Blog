@@ -41,6 +41,17 @@ const read = (r, status) => { assert.equal(r.status, status, r.text); return r.j
             assert.doesNotMatch(await page(out.post), /ov-code\.css/);
         });
 
+        await check('a post that opens with a block is described by its words, and a key in a request stands nowhere on its page', async () => {
+            const key = ['sk', 'live', 'notreal1'].join('_');
+            const out = await create('A call', ':::request{method="POST" url="https://api.example.com/v1/x?token=' + key + '" status="201"}\n```json\nAuthorization: Bearer ' + key + '\n\n{ "a": 1 }\n```\n```json\n{ "token": "' + key + '" }\n```\n:::\n\nThis is how a picture is sent.');
+            await publish(out.post);
+            const html = await page(out.post);
+            assert.match(html, /<meta name="description" content="This is how a picture is sent\./);
+            assert.match(html, /class="ov-req"[\s\S]*YOUR_KEY/);
+            assert.ok(!html.includes(key), 'not in the card, its copies, the description or the structured data');
+            assert.match((await t.get('/@codemaker')).text, /This is how a picture is sent/, 'and the list says the same');
+        });
+
         await check('a language nobody knows is said, and the code is shown', async () => {
             const out = await create('A slip', '```pyhton\nprint("<b>hi</b>")\n```');
             assert.match(JSON.stringify(out.block_problems), /pyhton.*near it: python/);

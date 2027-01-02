@@ -10,6 +10,7 @@ const ssr = require('openvibe-publishing/ssr');
 const blocks = require('openvibe-publishing/blocks');
 const reviewKind = require('./review-kind');
 const { renderBody } = require('../render/pages');
+const { wordsOf } = require('../render/blocks');
 
 // Match the public index and Network feed queries: first position, newest attachment at that position.
 function leadCover(attachments) {
@@ -127,7 +128,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
                 id: publication.feedId(post),
                 url: publication.postUrl(blog, post),
                 title: rev.fields.title,
-                summary: rev.fields.summary || ssr.markdownToText(rev.content, 300),
+                summary: rev.fields.summary || wordsOf(rev.content, 300),
                 contentHtml: fullContent ? renderBody(rev.content, atts, { urlFor: media.urlFor, rel }).html : null,
                 published: post.first_published_at,
                 updated: rev.createdAt,
@@ -186,7 +187,7 @@ function createReading({ store, blogs, posts: postsApi, publication, people, med
             type: 'BlogPosting',
             headline: rev.fields.title,
             url,
-            description: rev.fields.summary || ssr.markdownToText(rev.content, 200),
+            description: rev.fields.summary || wordsOf(rev.content, 200),
             datePublished: post.first_published_at || null,
             dateModified: post.published_revision ? rev.createdAt : null,
             authors: person && person.known ? [{ name: person.name, url: publication.abs(urls.author(person, blog)) }] : [],

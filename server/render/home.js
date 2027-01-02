@@ -17,6 +17,7 @@ const views = require('./views');
 // The short home (the owner's rule, 2026-10-30): the lists of the same kind are one pick block, a row of chips picks
 // one of them, and the parts a reader rarely needs are folds.
 const { pickList, foldBlock } = require('./short');
+const { wordsOf } = require('./blocks');
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 // data-ov-time: openvibe-shared's theme-loader.js writes it in the reader's own time zone and clock.
 const time = (v) => raw(ssr.timeTag(v == null ? null : new Date(v).toISOString(), { label: dateLabel(v) || undefined }).replace('<time ', '<time data-ov-time="date" '));
@@ -87,7 +88,7 @@ function asPost(item) {
     const fields = rev.fields || {};
     return {
         title: fields.title, url, date: post.first_published_at || post.published_at,
-        summary: fields.summary || ssr.markdownToText(rev.content, 240),
+        summary: fields.summary || wordsOf(rev.content, 240),
         category: cat ? { name: cat.name, url: cat.url } : { name: post.series_id || /patch notes/i.test(fields.title || '') ? 'Devblog' : (blog && blog.kind === 'member' ? 'Community' : 'News') },
         image: art ? art.url : null, ...covers.forCard(fields.cover), site: fields.site || null, art: fields.art || null,
         author: author ? { name: author.name, url: author.url } : null,
@@ -124,7 +125,7 @@ ${pager && pager.next ? h`<p class="bh-more"><a class="bh-next" href="${pager.ne
 
 function postCard(item) {
     const { post, rev, url, author, tags, badge } = item;
-    const summary = rev.fields.summary || ssr.markdownToText(rev.content, 220);
+    const summary = rev.fields.summary || wordsOf(rev.content, 220);
     return h`<li class="bh-card"${raw(views.cardAttrs(post, author))}><h3><a href="${url}">${rev.fields.title}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h3>
 <p class="meta">${time(post.published_at)}${author ? h` · <span${markAttr(author)}>${author.name}</span>` : ''}${raw(views.cardCount(post))}</p>${summary ? h`<p class="bh-sum">${summary}</p>` : ''}
 ${tags && tags.length ? h`<p class="tags">${tags.slice(0, 4).map((t) => h`<a href="${t.url}">#${t.name}</a> `)}</p>` : ''}</li>`;

@@ -11,6 +11,7 @@ const ssr = require('openvibe-publishing/ssr');
 const { figureHtml } = require('openvibe-publishing/media');
 const { plainCaption } = require('../patch-notes/shots');
 const blockRender = require('./blocks');
+const { wordsOf } = blockRender;
 const { asset, audioPlayer } = require('./layout');
 const kit = require('openvibe-shared/kit');
 const ovServe = require('openvibe-shared/serve');
@@ -151,7 +152,7 @@ function postListItem(item) {
     return h`<li class="post-item"${raw(views.cardAttrs(post, author))}>
 <h2 class="post-item-title"><a href="${url}">${archiveLabel(rev.fields.title)}</a>${badge ? h` <span class="badge">${badge}</span>` : ''}</h2>
 <p class="meta">${time(post.published_at)}${author ? h` · <a href="${author.url}"${markAttr(author)}>${author.name}</a>` : ''}${raw(views.cardCount(post))}</p>
-<p class="summary">${rev.fields.summary || ssr.markdownToText(rev.content, 220)}</p>
+<p class="summary">${rev.fields.summary || wordsOf(rev.content, 220)}</p>
 ${tags && tags.length ? h`<p class="tags">${tags.map((t) => h`<a href="${t.url}">#${t.name}</a> `)}</p>` : ''}
 </li>`;
 }
@@ -316,7 +317,7 @@ function postPage(o) {
     const heroHtml = rendered.heroHtml || null;
     const heroTitle = rendered.heroHeading || null;
     if (isDevblogPost(o)) {
-        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, look, teaser: teaser || (rendered.heroProse ? ssr.markdownToText(rev.content, 240) : '') });
+        return devblogPostPage(o, { body, heroArt, cover, gallery, share, badge, updated, look, teaser: teaser || (rendered.heroProse ? wordsOf(rev.content, 240) : '') });
     }
     const files = look ? shelfFiles(attachments) : [];
     const shelf = look && look.shelf !== 'none' ? shelfHtml(files, urlFor, look.shelf) : '';

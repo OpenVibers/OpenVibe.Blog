@@ -26,6 +26,7 @@ const cache = require('openvibe-shared/cache-policy');
 const { renderPage, SITE_SUMMARY } = require('../render/layout');
 const pages = require('../render/pages');
 const blockRender = require('../render/blocks');
+const { wordsOf } = blockRender;
 const homePage = require('../render/home');
 // The short home (the owner's rule, 2026-10-30): pick blocks and folds.
 const { foldBlock } = require('../render/short');
@@ -560,7 +561,7 @@ function createPublicRoutes(ctx) {
             // The open is said on <main> (render/layout.js): Shared counts it, also after a Boost swap, and stops it on leaving.
             viewOpen: countViews ? { post, author: writer } : null,
             train,
-            description: rev.fields.summary || ssr.markdownToText(rev.content, 160),
+            description: rev.fields.summary || wordsOf(rev.content, 160),
             decision,
             canonical: publication.postUrl(blog, post),
             type: 'article',

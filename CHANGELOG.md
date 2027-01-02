@@ -13,6 +13,9 @@
   again after 15 s, 30 s … 30 min while Media is slow. A publish never waits for Media. Until the file is open, the post page
   says "On its way" instead of linking to nothing; a file a review closed says "Not available". A covered file's original
   is never attached, so it stays private. `server/domain/file-visibility.js`; `test/file-visibility.test.js`.
+- **Two blocks for code.** `:::request` shows a call to an API and its answer as one card, with Copy as curl, fetch or Python (a key in
+  it is shown as YOUR_KEY); `:::terminal` types itself once when it is first seen (openvibe-publishing v1.23.0). The cards on the home
+  page and in lists say the reader's own day (openvibe-shared v4.612.0).
 - **Code in a post is in colour.** A fence takes a title, lit, added and removed lines, numbers, wrap, a fold, a check for
   mistakes and a caption after its language; marks in the code's own comments put words under a line or a wavy line under a
   word. A terminal, code in a sentence (`` `const a = 1`{js} ``), words lit as with a marker (`==words==`). Copy gives the clean
