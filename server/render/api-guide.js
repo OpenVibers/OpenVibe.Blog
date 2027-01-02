@@ -113,7 +113,7 @@ ${Object.entries(looks.CHOICES).map(([k, list]) => `| ${code(k)} | ${list.map(co
 | \`numbers\` | \`true\`: numbered sections. |
 
 \`width\` is the text's measure; \`opening\` is the picture at the top (\`art\` as it is, \`cover\` wide, \`plain\` none);
-\`shelf\` is where the post's files stand; \`backdrop\` is behind the post. \`devblog\` takes \`accent\` and \`shelf\`.
+\`shelf\` is where the post's files stand; \`backdrop\` is behind the post. ${Object.entries(looks.TAKES).map(([k, list]) => `${code(k)} takes ${list.map(code).join(' and ')} only.`).join(' ')}
 A report keeps its facts, contents and files at the side, and as one fold above the text on a phone.
 
 ## 4. Pictures and rich blocks

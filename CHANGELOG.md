@@ -8,7 +8,10 @@
   the preview, the JSON twin, /openapi.json, the API guide and the editor's new Look card (a small picture of each preset,
   then the knobs). A report keeps its facts, contents and files at the side; on a phone they are one fold above the text.
   Its styles are in `public/css/looks.css`, loaded only by a post with a look. A post without a look renders byte for
-  byte as before. Files with the role `file` stand on the look's shelf. `server/domain/looks.js`, `server/render/pages.js`,
+  byte as before. Files with the role `file` stand on the look's shelf; with `shelf: "none"` a report's facts count no
+  files either. In the editor an empty Colour or "The preset's" puts that knob back to the preset's (it is sent as null),
+  and while Devblog is picked the card offers only what a devblog page draws, Colour and Files (`looks.TAKES`, which the
+  API guide quotes). `server/domain/looks.js`, `server/render/pages.js`,
   `server/render/editor.js`; `test/post-looks.test.js`, `test/post-looks-api.test.js`, `test/post-looks-chrome.test.js`.
 - **The home opens faster on a phone.** The home's post cards are blocks of openvibe-shared's fold (docs/fold.md): on a
   fresh visit a card far below the first screen keeps its place and is drawn when the reader comes near it. They were

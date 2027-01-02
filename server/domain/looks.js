@@ -27,6 +27,11 @@ const PRESETS = {
     data: { short: 'Tables and charts', name: 'Data', about: 'Wide: tables and charts first, the words around them.', width: 'wide', font: 'sans', density: 'dense', contents: false, numbers: false, opening: 'plain', shelf: 'end', backdrop: 'grid' },
     note: { short: 'A few words', name: 'Note', about: 'Short: no opening picture, the words at once.', width: 'text', font: 'sans', density: 'calm', contents: false, numbers: false, opening: 'plain', shelf: 'end', backdrop: 'plain' },
 };
+// The knobs a preset's page can draw, where that is not all of them: the devblog page is the shared update layout (title
+// art over full-width parts), so it takes the colour as its hue and the files, nothing else. The editor and the API guide
+// say this from here.
+const TAKES = { devblog: ['accent', 'shelf'] };
+const takes = (preset) => TAKES[preset] || KNOBS;
 const bad = (detail) => new ApiError(422, 'post.look', detail);
 
 /**
@@ -70,14 +75,19 @@ function resolve(fields) {
     return out;
 }
 
-/** The editor's form fields (look_preset, look_width, …) as a look; '' as the preset is "no look". */
+/**
+ * The editor's form fields (look_preset, look_width, …) as a look; '' as the preset is "no look". A knob left empty
+ * (Colour cleared, "The preset's") is sent as null, so it goes back to the preset's instead of keeping the stored one;
+ * a knob the form does not carry is left out and stays as it was.
+ */
 function fromForm(b) {
     if (b.look_preset === undefined) return undefined;
     if (!b.look_preset) return null;
     const look = { preset: String(b.look_preset) };
     for (const k of KNOBS) {
         const v = b[`look_${k}`];
-        if (v === undefined || v === '') continue;
+        if (v === undefined) continue;
+        if (v === '') { look[k] = null; continue; }
         look[k] = SWITCHES.includes(k) ? (v === 'yes' ? true : v === 'no' ? false : v) : v;
     }
     return look;
@@ -94,4 +104,4 @@ const EXAMPLES = {
     note: { preset: 'note', font: 'mono' },
 };
 
-module.exports = { PRESETS, CHOICES, SWITCHES, KNOBS, EXAMPLES, clean, resolve, fromForm };
+module.exports = { PRESETS, CHOICES, SWITCHES, KNOBS, TAKES, EXAMPLES, takes, clean, resolve, fromForm };
