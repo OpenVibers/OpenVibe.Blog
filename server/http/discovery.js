@@ -204,8 +204,10 @@ curl -fsS -H "Accept: text/markdown" "${abs('/')}" | head -20
             const path = publication.blogPath(blog);
             entries.push({ loc: abs(path), lastmod, decision: listing(path) });
         }
+        // The IDs are already distinct; a single read supplies their rows in any order.
+        const series = new Map((await blogs.seriesByIds([...bySeries.keys()])).map((s) => [s.id, s]));
         for (const [id, { blog, lastmod }] of bySeries) {
-            const s = await blogs.seriesById(id);
+            const s = series.get(id);
             if (!s) continue;
             const path = reading.urls.series(blog, s);
             entries.push({ loc: abs(path), lastmod, decision: listing(path) });

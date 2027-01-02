@@ -54,6 +54,7 @@ function createBlogs({ store, config }) {
         series: db.prepare('SELECT * FROM blog_series WHERE blog_id = ? ORDER BY title'),
         seriesBySlug: db.prepare('SELECT * FROM blog_series WHERE blog_id = ? AND slug = ?'),
         seriesById: db.prepare('SELECT * FROM blog_series WHERE id = ?'),
+        seriesByIds: db.prepare('SELECT * FROM blog_series WHERE id = ANY(?)'),
     };
 
     async function create({ kind, handle, owner, title, description = null, theme = 'vibe', language = 'en' }) {
@@ -184,6 +185,7 @@ function createBlogs({ store, config }) {
         series: async (blog) => await q.series.all(blog.id),
         seriesBySlug: async (blog, slug) => await q.seriesBySlug.get(blog.id, slug) || null,
         seriesById: async (id) => (id ? await q.seriesById.get(id) || null : null),
+        seriesByIds: async (ids) => (ids.length ? await q.seriesByIds.all(ids) : []),
 
         /** Get-or-create a series by title. */
         async ensureSeries(blog, title, description = null) {
